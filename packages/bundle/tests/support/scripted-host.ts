@@ -31,6 +31,7 @@ import { createRouterRelay } from '../../src/platform/supervisor/router-relay.js
 import type { SpawnCommand } from '../../src/platform/supervisor/spawn.js';
 import {
   type Supervisor,
+  type SupervisorOptions,
   startSupervisor,
 } from '../../src/platform/supervisor/supervisor.js';
 import {
@@ -152,7 +153,9 @@ export interface Script {
     | 'identity-fails'
     | 'serve-hooks'
     | 'start-step'
-    | 'start-step-fails';
+    | 'start-step-fails'
+    | 'serve-kv-empty'
+    | 'kv-fails';
   readonly ms?: number;
   readonly count?: number;
 }
@@ -178,12 +181,14 @@ const defaultDirOf = (id: string): string => `/bundles/${id}`;
  * The candidate `core` of the fixture resolutions: a version 1 manifest that
  * provides `hooks/v1`, `tools/v1` and `skills/v1` at 1.0.0, with its
  * descriptor, installed in `dirOf('core')` (`/bundles/core`, which does not
- * exist, when undefined). `commandsOf` runs it as an `alive` script.
+ * exist, when undefined), requiring `requires` (none when undefined).
+ * `commandsOf` runs it as an `alive` script.
  */
 export const coreCandidate = (
   dirOf: (id: string) => string = defaultDirOf,
+  requires: readonly string[] = [],
 ): CatalogCandidate => {
-  const source = manifest('core', { provides: basics });
+  const source = manifest('core', { provides: basics, requires });
 
   return {
     id: 'core',
@@ -229,17 +234,20 @@ const candidateV2 = (
  * The host resolution of `core` (an `alive` fixture) and `bundles`, every
  * one enabled but those in `options.disabled`; each bundle installed in
  * `options.dirOf(id)` (`/bundles/<id>`, which does not exist, when
- * undefined).
+ * undefined); `core` requires `options.coreRequires` (none when undefined),
+ * and the composition chooses `options.providers` (none when undefined).
  */
 export const resolveHost = (
   bundles: Readonly<Record<string, FixtureBundle>>,
   options: {
     readonly disabled?: readonly string[];
     readonly dirOf?: (id: string) => string;
+    readonly coreRequires?: readonly string[];
+    readonly providers?: Readonly<Record<string, string>>;
   } = {},
 ): ResolvedEnvironment => {
   const candidates = [
-    coreCandidate(options.dirOf),
+    coreCandidate(options.dirOf, options.coreRequires),
     ...Object.entries(bundles).map(([id, bundle]) =>
       candidateV2(id, bundle, options.dirOf),
     ),
@@ -253,7 +261,7 @@ export const resolveHost = (
         enabled: candidates
           .map(({ id }) => id)
           .filter((id) => !(options.disabled ?? []).includes(id)),
-        providers: {},
+        providers: { ...options.providers },
       },
       platformVersion: '1.0.0',
       generation: 1,
@@ -357,6 +365,18 @@ export interface SupervisorHost {
   readonly quarantines: string[];
 }
 
+/** What {@link setupSupervisor} passes beyond its bundles and timings. */
+export interface SupervisorSetupOptions {
+  /** `resolveHost`'s `coreRequires`. */
+  readonly coreRequires?: readonly string[];
+  /** `resolveHost`'s `providers`. */
+  readonly providers?: Readonly<Record<string, string>>;
+  /** `SupervisorOptions.afterBackends`. */
+  readonly afterBackends?: SupervisorOptions['afterBackends'];
+  /** `SupervisorOptions.beforeBackendsStop`. */
+  readonly beforeBackendsStop?: SupervisorOptions['beforeBackendsStop'];
+}
+
 /**
  * Starts a router, with the routes of the resolution, and a supervisor of
  * `core` and `bundles`, without booting; shuts both down in `after`.
@@ -365,9 +385,17 @@ export const setupSupervisor = async (
   t: TestContext,
   bundles: Readonly<Record<string, FixtureBundle>>,
   overrides: Partial<Timings> = {},
+  options: SupervisorSetupOptions = {},
 ): Promise<SupervisorHost> => {
   const log = fixtureLog(t);
-  const resolved = resolveHost(bundles);
+  const resolved = resolveHost(bundles, {
+    ...(options.coreRequires === undefined
+      ? {}
+      : { coreRequires: options.coreRequires }),
+    ...(options.providers === undefined
+      ? {}
+      : { providers: options.providers }),
+  });
   const diagnostics = new DiagnosticsStore({ generation: 1 });
 
   diagnostics.load(resolved);
@@ -400,6 +428,12 @@ export const setupSupervisor = async (
     diagnostics,
     onQuarantine: (bundleId, reason) =>
       quarantines.push(`${bundleId} ${reason.code}`),
+    ...(options.afterBackends === undefined
+      ? {}
+      : { afterBackends: options.afterBackends }),
+    ...(options.beforeBackendsStop === undefined
+      ? {}
+      : { beforeBackendsStop: options.beforeBackendsStop }),
   });
 
   t.after(async () => {
@@ -451,6 +485,12 @@ export interface PlatformSetupOptions {
   readonly dirOf?: (id: string) => string;
   /** `PlatformOptions.composition`. */
   readonly composition?: PlatformOptions['composition'];
+  /** `resolveHost`'s `coreRequires` for the boot's resolution. */
+  readonly coreRequires?: readonly string[];
+  /** `resolveHost`'s `providers` for the boot's resolution. */
+  readonly providers?: Readonly<Record<string, string>>;
+  /** `PlatformOptions.platformKeys`. */
+  readonly platformKeys?: PlatformOptions['platformKeys'];
 }
 
 /** A platform whose `startPlatform` has been called, settled or not. */
@@ -469,10 +509,15 @@ export const bootPlatform = (
   options: PlatformSetupOptions = {},
 ): BootingPlatform => {
   const log = fixtureLog(t);
-  const resolved = resolveHost(
-    bundles,
-    options.dirOf === undefined ? {} : { dirOf: options.dirOf },
-  );
+  const resolved = resolveHost(bundles, {
+    ...(options.dirOf === undefined ? {} : { dirOf: options.dirOf }),
+    ...(options.coreRequires === undefined
+      ? {}
+      : { coreRequires: options.coreRequires }),
+    ...(options.providers === undefined
+      ? {}
+      : { providers: options.providers }),
+  });
   const diagnostics = new DiagnosticsStore({ generation: 1 });
 
   diagnostics.load(resolved);
@@ -514,6 +559,9 @@ export const bootPlatform = (
     ...(options.composition === undefined
       ? {}
       : { composition: options.composition }),
+    ...(options.platformKeys === undefined
+      ? {}
+      : { platformKeys: options.platformKeys }),
     exit: (code) => {
       exits.push(code);
     },

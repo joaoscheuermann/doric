@@ -15,6 +15,7 @@ import type {
 } from '../router/instances.js';
 import type { Router } from '../router/listener.js';
 import { callRoutesOf } from '../router/route.js';
+import { backendsTier, createBackendsGate } from './backends.js';
 import { bootBundle } from './boot.js';
 import {
   drainInstance,
@@ -23,7 +24,7 @@ import {
   onLost,
   stopInstance,
 } from './lifecycle.js';
-import { kill, within } from './process.js';
+import { kill, messageOf, within } from './process.js';
 import { type PublishTarget, signatureOf } from './publish.js';
 import type { RouterRelay } from './router-relay.js';
 import type { SpawnCommand } from './spawn.js';
@@ -95,6 +96,26 @@ export interface SupervisorOptions {
    * `required` check listens here. Must not throw.
    */
   readonly onQuarantine?: (bundleId: string, reason: QuarantineReason) => void;
+  /**
+   * Runs once in `boot`, when the backends tier is not empty and every one of
+   * its bundles is `active`. The tier: the scheduled entries of phase
+   * `foundation` that provide `storage.kv/v1` or `storage/v2` in
+   * `resolved.contracts`. Until it resolves no bundle outside the tier gets
+   * `Activate` at the boot (a bundle at its Hello waits `connected`). Not run
+   * when a tier bundle is quarantined first, nor when the tier is empty: then
+   * the boot goes on as without it. On a rejection `boot()` rejects with that
+   * value at once and no bundle outside the tier is activated. Undefined: no
+   * gate.
+   */
+  readonly afterBackends?: () => Promise<void>;
+  /**
+   * Runs once in `shutdown`, after every level but the backends tier stopped
+   * and before the tier, the last level, gets `Stop`, bounded by what is left
+   * of the shutdown deadline. A rejection is logged with `console.warn`
+   * (`beforeBackendsStop failed`, `{ message }`) and ignored. The tier stops
+   * last whether or not this is set.
+   */
+  readonly beforeBackendsStop?: () => Promise<void>;
 }
 
 /**
@@ -154,7 +175,9 @@ export interface Supervisor extends PublishTarget {
    * scheduled bundle is `active` or quarantined, after the restarts of an
    * instance lost while it booted, or the shutdown starts, with its state in the
    * diagnostics (`active` with its activation time, or `quarantined`).
-   * Never rejects for a bundle's failure; rejects with a `TypeError` when
+   * With `afterBackends`, the bundles outside the backends tier wait for it
+   * before their `Activate`. Rejects only with `afterBackends`' rejection,
+   * at once; never for a bundle's failure; rejects with a `TypeError` when
    * called a second time.
    */
   boot(): Promise<void>;
@@ -194,6 +217,16 @@ export const startSupervisor = (options: SupervisorOptions): Supervisor => {
   const timings = options.timings ?? platformTimings;
   const digestOf = options.digestOf ?? (() => '');
   let startShutdown: () => void = () => {};
+  const stopped = new Promise<void>((resolve) => {
+    startShutdown = resolve;
+  });
+  const tier = backendsTier(options.resolved);
+  const gate = createBackendsGate({
+    tier,
+    afterBackends: options.afterBackends,
+    outcome: (bundleId) => outcomeOf(state, bundleId).settled,
+    stopped,
+  });
   const state: SupervisorState = {
     options,
     timings,
@@ -214,9 +247,9 @@ export const startSupervisor = (options: SupervisorOptions): Supervisor => {
     stops: new Map(),
     slots: createSlots(timings.spawnConcurrency),
     shuttingDown: undefined,
-    stopped: new Promise<void>((resolve) => {
-      startShutdown = resolve;
-    }),
+    stopped,
+    tier,
+    gate: gate.opened,
   };
   let booting: Promise<void> | undefined;
 
@@ -360,13 +393,14 @@ export const startSupervisor = (options: SupervisorOptions): Supervisor => {
         });
       }
 
-      booting = Promise.all(
-        state.scheduled.map(async (id) => {
+      booting = Promise.all([
+        gate.run(),
+        ...state.scheduled.map(async (id) => {
           await bootBundle(state, id, 1, 1);
           // A bundle lost while it booted is active or quarantined later.
           await Promise.race([outcomeOf(state, id).settled, state.stopped]);
         }),
-      ).then(() => {});
+      ]).then(() => {});
 
       return booting;
     },
@@ -390,19 +424,42 @@ export const startSupervisor = (options: SupervisorOptions): Supervisor => {
         state.restarts.clear();
 
         const { processes } = state;
+        const stopLevel = (ids: readonly string[]): Promise<unknown> =>
+          Promise.all(
+            ids.flatMap((id) =>
+              [...processes.values()]
+                .filter(({ bundleId }) => bundleId === id)
+                .map(({ key }) => stopInstance(state, key)),
+            ),
+          );
         const stopLevels = async (): Promise<void> => {
-          for (const ids of levels(state.scheduled, state.entries)) {
-            await Promise.all(
-              ids.flatMap((id) =>
-                [...processes.values()]
-                  .filter(({ bundleId }) => bundleId === id)
-                  .map(({ key }) => stopInstance(state, key)),
-              ),
-            );
+          const others = state.scheduled.filter((id) => !state.tier.has(id));
+
+          for (const ids of levels(others, state.entries)) {
+            await stopLevel(ids);
           }
         };
+        const { beforeBackendsStop } = options;
 
         await within(stopLevels(), deadline - Date.now());
+
+        if (beforeBackendsStop !== undefined) {
+          await within(
+            Promise.resolve()
+              .then(beforeBackendsStop)
+              .catch((error: unknown) => {
+                console.warn('beforeBackendsStop failed', {
+                  message: messageOf(error),
+                });
+              }),
+            deadline - Date.now(),
+          );
+        }
+
+        await within(
+          stopLevel(state.scheduled.filter((id) => state.tier.has(id))),
+          deadline - Date.now(),
+        );
 
         for (const bundleProcess of processes.values()) {
           kill(bundleProcess);

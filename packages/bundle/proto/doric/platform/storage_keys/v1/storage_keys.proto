@@ -1,0 +1,84 @@
+// The values of the platform's own keys in `storage.kv/v1` (phase 4, S83):
+// the keys under `doric/` that the platform, and `storage-migrate.mjs`, read
+// and write as the caller `doric`. Each key's tuple is fixed by
+// `packages/bundle/src/platform/storage-keys.ts`:
+//
+// - `doric/("meta","layout")`: a `LayoutMarker`, written once the store holds
+//   the platform's layout; a host with `platformKeys` boots only over a
+//   marker of `version` 1;
+// - `doric/("meta","migration")`: a `MigrationProgress`, present while a
+//   migration runs;
+// - `doric/("meta","identity")`: a `StorageIdentity`, the store's identity;
+// - `doric/("meta","host")`: a `HostHeartbeat`, written by the running host.
+//
+// No contract option: no bundle serves or calls these messages. Every time is
+// epoch milliseconds as a `double`; no field is a 64-bit integer.
+syntax = "proto3";
+
+package doric.platform.storage_keys.v1;
+
+// The store's identity: `doric.catalog/v1.Get` answers it.
+message StorageIdentity {
+  // The store's host id, a UUID.
+  string host_id = 1;
+  // The store's generation, from 1.
+  uint32 storage_generation = 2;
+}
+
+// What a migration read from its source, to tell the source apart later.
+message SourceFingerprint {
+  // The last position the source held.
+  double last_position = 1;
+  // How many credentials the source held.
+  uint32 credential_count = 2;
+  // When the newest credential was updated, as an ISO 8601 string.
+  string credential_updated_at = 3;
+  // The digest of the source's blobs.
+  string blob_digest = 4;
+  // The digest of the source's types.
+  string type_digest = 5;
+}
+
+// How many records of each kind a migration wrote for one bundle.
+message LayoutCounts {
+  // The documents written.
+  uint32 documents = 1;
+  // The entries written.
+  uint32 entries = 2;
+  // The blobs written.
+  uint32 blobs = 3;
+}
+
+// The layout marker: the store holds the platform's layout.
+message LayoutMarker {
+  // The layout's version; 1.
+  uint32 version = 1;
+  // Where the data came from: `none` for a fresh store.
+  string migrated_from = 2;
+  // When the marker was written, epoch ms.
+  double migrated_at = 3;
+  // The platform version that wrote the marker.
+  string platform_version = 4;
+  // The source a migration read; unset for a fresh store.
+  SourceFingerprint source = 5;
+  // The counts a migration wrote, by bundle prefix id.
+  map<string, LayoutCounts> counts = 6;
+}
+
+// A migration in progress.
+message MigrationProgress {
+  // When the migration started, epoch ms.
+  double started_at = 1;
+  // The source it reads.
+  SourceFingerprint source = 2;
+}
+
+// The running host's heartbeat.
+message HostHeartbeat {
+  // When the host started, epoch ms.
+  double started_at = 1;
+  // When the host last committed this heartbeat, epoch ms.
+  double heartbeat_at = 2;
+  // The host's hostname.
+  string hostname = 3;
+}

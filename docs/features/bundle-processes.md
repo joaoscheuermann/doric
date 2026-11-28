@@ -2,7 +2,7 @@
 
 - Status: `accepted` (phases 0–3 built; phase 3 closed by the owner's decision
   A75 with T8, AC3.6 and the host and desktop end-to-end tests on `postgres`
-  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S82b built, see
+  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S83a built, see
   "Phase 4"; phases 5–8 to come)
 
 ## Problem
@@ -50,6 +50,12 @@ written in `.proto`.
   stream heads from SQLite inside the writer's transaction, and
   `DORIC_SQLITE_CACHE`, RK38 and T4.25 are gone; S90 measures the uncached path
   only. This revokes A80.
+- **S83c measures in the sandbox (A86, owner, 2026-11-28, on Q5 of S83's
+  plan).** RK22's baseline and the host and desktop end-to-end runs on
+  `postgres` at S83's HEAD are measured in the sandbox, and those numbers count,
+  as in S77c: a Ryzen 9 3900X with 24 CPUs and 31 GiB, running WSL2 Debian 12
+  with Node 22.23.5. S90 measures phase 4 in the same sandbox, and S84 follows
+  S83c without a pause.
 
 ## Phase 0: measurements
 
@@ -2089,6 +2095,44 @@ S82b's verification: `core`'s memory run 236 of 236; the `sqlite` settings run
 13 of 13, with the Watch cases; `build`, `lint:test`, tsc and biome clean; no
 engine process left running.
 
+Slice S83a (spec version 6.76; S72–S82b committed in `3f728f93`, S83a not yet
+committed) adds the platform's keys and the supervisor's hooks to
+`packages/bundle`; S83 is split into S83a, S83b (`storage-migrate.mjs init`) and
+S83c (RK22's harness and baseline and the end-to-end runs on `postgres`, in the
+sandbox by A86), each committed apart.
+`proto/doric/platform/storage_keys/v1/storage_keys.proto` defines
+`StorageIdentity`, `SourceFingerprint`, `LayoutCounts`, `LayoutMarker`,
+`MigrationProgress` and `HostHeartbeat`, with no contract option; every time
+field is a `double` of epoch milliseconds (Q2). `src/platform/storage-keys.ts`,
+exported by `bundle/platform`, holds the four keys (`doric/` followed by the
+golden tuples), `layoutVersion` 1 and `storageNotMigratedMessage`;
+`readPlatformKeys` does one KV `Get` and answers `storage_not_migrated` for a
+missing marker, a version other than 1 or a missing identity, and
+`invalid_output` for a value that does not decode or an identity that fails
+`storageIdentitySchema`; `startHeartbeat` commits once, then every 15 s, logs a
+failure at `warn`, and its `delete()` waits for a commit in flight;
+`checkPlatformKeys` combines the two. `supervisor/backends.ts` holds
+`backendsTier`, computed once from `resolved` as the scheduled foundation
+providers of `storage.kv/v1` or `storage/v2` (foundation only when the
+composition names the bundle as provider), and the gate: while it is closed,
+every activation outside the tier waits, restarts included. The gate opens
+without the hook when there is no hook, the tier is empty, or a tier bundle is
+quarantined (Q3); `boot()` rejects only with the hook's rejection. On shutdown
+the tier stops last and `beforeBackendsStop` runs within the deadline left; its
+rejection is logged at `warn` and ignored. `PlatformOptions.platformKeys` wires
+both hooks over `doric`: `storage_not_migrated` becomes `structuralFault` and no
+listener starts, any other rejection shuts down and rejects, and there is no
+identity read and no `database_client` stage (Q4). Nothing in the app sets it
+before S84. `error.ts` adds `storage_not_migrated`. Tests:
+`tests/platform/storage-keys.test.ts` (K1–K9),
+`tests/platform/backends-tier.test.ts` (B1–B8 and one resolution case),
+`tests/support/staged-sqlite.ts`, options in `scripted-host.ts` and the
+scripted fixture's modes `serve-kv-empty` and `kv-fails`; K8, K9, B2, B5 and B8
+pin today's behaviour.
+
+S83a's verification: `bundle` 1440 of 1440; all 33 bundles build; tsc and
+biome clean; no process left running.
+
 ## Evolution
 
 - 2026-11-22: phase 0 of
@@ -3455,3 +3499,10 @@ sandbox pool` then `Sandbox pool configured` with the `logSandboxPool`
   S72–S82a committed in `63bd80a4`: `core`'s settings codecs in
   `src/host/storage-codecs.ts`, not wired before S84; `core`'s settings router
   cases also run on `sqlite` through `DORIC_TEST_STORAGE`. S82 is complete.
+- 2026-11-28: phase 4, slice S83a, and owner answer A86, of
+  [the spec](../designs/grpc-processes.md) (version 6.76), not yet committed;
+  S72–S82b committed in `3f728f93`: the platform's keys in
+  `src/platform/storage-keys.ts` and its proto, the backends tier and the hooks
+  `afterBackends` and `beforeBackendsStop`, and `PlatformOptions.platformKeys`,
+  not set before S84; S83 split into S83a, S83b and S83c; S83c measures in the
+  sandbox and its numbers count (A86).

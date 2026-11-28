@@ -112,10 +112,11 @@ export const contractErrorCodes = [
   'model_catalog_unreadable',
   'compaction_failed',
   'internal_error',
-  // storage.kv/v1 and the sqlite engine (phase 4, S74b)
+  // storage.kv/v1, the sqlite engine and the platform's keys (phase 4, S74b, S83)
   'condition_failed',
   'storage_path_missing',
   'storage_format_unsupported',
+  'storage_not_migrated',
 ] as const;
 
 export type ContractErrorCode = (typeof contractErrorCodes)[number];

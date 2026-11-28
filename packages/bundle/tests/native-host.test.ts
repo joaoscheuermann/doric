@@ -16,9 +16,8 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 
 import { file_doric_models_provider_v1_provider } from 'bundle/contracts/gen/doric/models/provider/v1/provider_pb.js';
 import { file_doric_platform_app_hooks_v1_hooks } from 'bundle/contracts/gen/doric/platform/app/hooks/v1/hooks_pb.js';
@@ -34,12 +33,7 @@ import {
 import { file_doric_ui_v1_ui } from 'bundle/contracts/gen/doric/ui/v1/ui_pb.js';
 
 import { nativeProvides } from '../src/build/host-provides.js';
-import {
-  BuildError,
-  buildBundle,
-  discoverBundles,
-  stageBundles,
-} from '../src/index.js';
+import { BuildError, buildBundle, stageBundles } from '../src/index.js';
 import {
   createCatalogIndex,
   readStagedCatalogIndex,
@@ -48,7 +42,6 @@ import {
   withBasicContracts,
 } from '../src/platform/index.js';
 import {
-  type CatalogCandidate,
   DiagnosticsStore,
   type Manifest,
   parseManifest,
@@ -67,6 +60,7 @@ import {
   testTimings,
   within,
 } from './support/scripted-host.js';
+import { repositoryRoot, stagedCandidate } from './support/staged-sqlite.js';
 
 const exists = async (path: string) => {
   try {
@@ -436,36 +430,6 @@ void test('staging a native part whose executable is missing rejects naming it a
 });
 
 // platform (S75b) -------------------------------------------------------------
-
-const repositoryRoot = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  '..',
-  '..',
-  '..',
-  '..',
-);
-
-/** The staged bundle `id` of `bundlesDir` as a catalog candidate. */
-const stagedCandidate = async (
-  bundlesDir: string,
-  id: string,
-): Promise<CatalogCandidate> => {
-  const bundle = (await discoverBundles(bundlesDir)).find(
-    ({ read }) => read?.manifest.id === id,
-  );
-
-  assert.ok(bundle !== undefined, `${id} is staged in ${bundlesDir}`);
-
-  return {
-    id,
-    source: { kind: 'installed', dir: bundle.dir },
-    ...(bundle.read === undefined ? {} : { manifest: bundle.read.manifest }),
-    ...(bundle.descriptor === undefined
-      ? {}
-      : { descriptor: bundle.descriptor }),
-    errors: bundle.errors,
-  };
-};
 
 void test('T4.22: the staged sqlite bundle runs on the platform beside core and serves a committed put through storage.kv/v1 in DORIC_STORAGE_PATH', async (t) => {
   const staging = await mkdtemp(join(tmpdir(), 'doric-s75b-staging-'));

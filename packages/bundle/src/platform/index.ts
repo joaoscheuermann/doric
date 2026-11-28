@@ -63,6 +63,7 @@ import {
   type StartupSink,
 } from './router/platform-services.js';
 import { callRoutesOf } from './router/route.js';
+import { checkPlatformKeys, type Heartbeat } from './storage-keys.js';
 import {
   type PublishResult,
   type PublishTarget,
@@ -96,6 +97,7 @@ export {
   stagedCommandOf,
   stagedHostPart,
 } from './staged.js';
+export * from './storage-keys.js';
 export type { PublishResult } from './supervisor/publish.js';
 export type { SpawnCommand } from './supervisor/spawn.js';
 
@@ -231,6 +233,18 @@ export interface PlatformOptions {
    * `UNIMPLEMENTED` `unknown_contract`.
    */
   readonly composition?: PlatformCompositionOptions;
+  /**
+   * Boots over the platform's keys (`storage-keys.ts`) instead of
+   * `storage.backend/v1.Identity`: the supervisor's `afterBackends` runs
+   * `checkPlatformKeys` as `doric`, whose identity `doric.catalog/v1.Get`
+   * then answers, and its `beforeBackendsStop` deletes the heartbeat. No
+   * `Identity` read and no `stage('database_client')`. A `storage_not_migrated`
+   * rejection of the boot sets {@link Platform.structuralFault} to its message
+   * (no `beforeListen`, no public listener); any other rejection shuts down
+   * the supervisor and the router, then rejects `startPlatform` with it.
+   * Undefined: today's identity read.
+   */
+  readonly platformKeys?: true;
 }
 
 /** A booted platform. Its `client` is the `doric` caller of {@link DoricCaller}. */
@@ -457,6 +471,11 @@ export const startPlatform = async (
     );
   let booted = false;
   let exited = false;
+  const doric: DoricCaller = {
+    client: (service) => createClient(service, doricTransport(router)),
+  };
+  // With `platformKeys`, the heartbeat `afterBackends` started.
+  let heartbeat: Heartbeat | undefined;
   const supervisor = startSupervisor({
     router,
     relay,
@@ -478,14 +497,39 @@ export const startPlatform = async (
         exit(1);
       }
     },
-  });
+    ...(options.platformKeys === undefined
+      ? {}
+      : {
+          afterBackends: async () => {
+            const keys = await checkPlatformKeys(doric);
 
-  await supervisor.boot();
+            storage = keys.identity;
+            heartbeat = keys.heartbeat;
+          },
+          beforeBackendsStop: async () => {
+            await heartbeat?.delete();
+          },
+        }),
+  });
+  let notMigrated: string | undefined;
+
+  try {
+    await supervisor.boot();
+  } catch (error) {
+    if (
+      !(error instanceof ContractError) ||
+      error.code !== 'storage_not_migrated'
+    ) {
+      await supervisor.shutdown();
+      await router.close();
+      throw error;
+    }
+
+    notMigrated = error.message;
+  }
+
   booted = true;
 
-  const doric: DoricCaller = {
-    client: (service) => createClient(service, doricTransport(router)),
-  };
   const isActive = (bundleId: string): boolean =>
     diagnostics.state(bundleId) === 'active';
   const missing = [
@@ -500,14 +544,19 @@ export const startPlatform = async (
     ...required.bundles.filter((id) => !isActive(id)),
   ];
   const structuralFault =
-    missing.length === 0
+    notMigrated ??
+    (missing.length === 0
       ? undefined
-      : `structural providers unavailable: ${missing.join(', ')}`;
+      : `structural providers unavailable: ${missing.join(', ')}`);
   const storageActive = resolved.contracts
     .find((contract) => contract.id === StorageBackendV1.id)
     ?.providers.some(({ bundleId }) => isActive(bundleId));
 
-  if (structuralFault === undefined && storageActive === true) {
+  if (
+    structuralFault === undefined &&
+    storageActive === true &&
+    options.platformKeys === undefined
+  ) {
     startup.stage('database_client');
 
     try {

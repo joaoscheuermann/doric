@@ -109,6 +109,13 @@ export interface SupervisorState {
   shuttingDown: Promise<void> | undefined;
   /** Resolves when the shutdown starts. */
   readonly stopped: Promise<void>;
+  /** The backends tier of `options.resolved` (`backends.ts`). */
+  readonly tier: ReadonlySet<string>;
+  /**
+   * Resolves when the bundles outside the tier may get `Activate` (every
+   * activation waits for it): at once without `options.afterBackends`.
+   */
+  readonly gate: Promise<void>;
 }
 
 /**

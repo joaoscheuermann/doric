@@ -99,6 +99,12 @@
 // - `identity-fails`: serves `Identity` only, which logs
 //   `identity:<caller bundle id>` and fails with `limit_exceeded`, message
 //   `fixture identity failed`;
+// - `serve-kv-empty`: serves `storage.kv/v1`'s `KvService` as an empty
+//   store: `Get` logs `kv-get:<caller bundle id>` and answers each key
+//   absent (no value, version 0); `Commit` reads its items, logs
+//   `kv-commit:<caller bundle id>` and answers position 1;
+// - `kv-fails`: as `serve-kv-empty`, but `Get` fails with `internal`,
+//   message `fixture kv failed`, after its log line;
 // - `serve-hooks`: a minimal `hooks/v1` (for `core`): `Define` logs
 //   `define:<bundleId>/<generation>/<incarnation>` of its stamped caller,
 //   refuses a `doric.*` contract from any caller but `doric` with
@@ -166,6 +172,7 @@ import {
 } from '../../../src/contracts/gen/doric/platform/v1/control_pb.js';
 import { SettingsService } from '../../../src/contracts/gen/doric/settings/v1/settings_pb.js';
 import { BackendService } from '../../../src/contracts/gen/doric/storage/backend/v1/backend_pb.js';
+import { KvService } from '../../../src/contracts/gen/doric/storage/kv/v1/kv_pb.js';
 import { callOf } from '../../../src/contracts/metadata.js';
 import { fromConnectError } from '../../../src/contracts/status.js';
 import { runBundle } from '../../../src/index.js';
@@ -682,6 +689,44 @@ switch (mode) {
               };
             },
           } as unknown as ServiceImpl<typeof BackendService>,
+        ] as ServiceEntry,
+      ],
+    });
+    break;
+  case 'serve-kv-empty':
+  case 'kv-fails':
+    run(() => {}, {
+      services: [
+        [
+          KvService,
+          {
+            get: async function* (
+              request: { keys: Uint8Array[] },
+              context: HandlerContext,
+            ) {
+              record(`kv-get:${callOf(context).caller.bundleId}`);
+
+              if (mode === 'kv-fails') {
+                throw new ContractError('internal', 'fixture kv failed');
+              }
+
+              for (const key of request.keys) {
+                yield { key, version: 0 };
+              }
+            },
+            commit: async (
+              requests: AsyncIterable<unknown>,
+              context: HandlerContext,
+            ) => {
+              for await (const _ of requests) {
+                // Reads every item; the store keeps nothing.
+              }
+
+              record(`kv-commit:${callOf(context).caller.bundleId}`);
+
+              return { position: 1 };
+            },
+          } as unknown as ServiceImpl<typeof KvService>,
         ] as ServiceEntry,
       ],
     });

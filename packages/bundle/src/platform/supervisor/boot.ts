@@ -185,6 +185,12 @@ export const bootBundle = async (
     }
   }
 
+  // Every instance outside the backends tier waits for the gate while it is
+  // closed (a restart included); once it is open this costs nothing.
+  if (!state.tier.has(bundleId)) {
+    await Promise.race([state.gate, state.stopped]);
+  }
+
   if (
     state.quarantined.has(bundleId) ||
     state.shuttingDown !== undefined ||

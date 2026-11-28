@@ -979,6 +979,7 @@ of `contractErrorCodes` by who raises them:
 | `unknown_session`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | `runtime.workspace/v1` in [`runtime`](../../bundles/runtime/runtime/README.md) for a session id it does not hold (`NOT_FOUND`); phase 3, slice S47 of [`grpc-processes.md`](../../docs/designs/grpc-processes.md)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `invalid_config`, `invalid_credential`, `invalid_provider`, `invalid_project`, `invalid_project_color`, `invalid_thread`, `invalid_project_path`, `invalid_execution`, `invalid_branch`, `invalid_prompt`, `invalid_steer`, `invalid_resume`, `invalid_rewind`, `invalid_interrupt`, `invalid_terminal`, `invalid_cursor`, `invalid_size`, `invalid_credential_id`, `invalid_project_id`, `invalid_thread_id`, `invalid_page`, `invalid_cwd`, `invalid_event_cursor` (`INVALID_ARGUMENT`); `credential_not_found`, `vm_not_found`, `project_not_found`, `project_path_not_found`, `thread_not_found`, `prompt_not_found`, `unknown_prompt`, `missing`, `terminal_missing` (`NOT_FOUND`); `configuration_rejected`, `model_catalog_unreadable`, `compaction_failed` (`UNAVAILABLE`); `internal_error` (`INTERNAL`) | The public API `doric.api.*` of `transport` (phase 3, slice S60 of [`grpc-processes.md`](../../docs/designs/grpc-processes.md)): its refusal reasons that have a row in the error table; its other reasons travel as `FAILED_PRECONDITION`, and `credential_name_taken` stays `ALREADY_EXISTS`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `condition_failed`, `storage_path_missing`, `storage_format_unsupported`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | The `sqlite` engine of `storage.kv/v1` ([sqlite README](../../bundles/foundation/sqlite/README.md)): a commit condition that does not hold (`ABORTED`, `details.key` in hexadecimal), a `DORIC_STORAGE_PATH` that is missing or not a directory (`details.path`) and a file of an unknown `user_version` (`details.userVersion`), both `FAILED_PRECONDITION`; phase 4, slice S74b of [`grpc-processes.md`](../../docs/designs/grpc-processes.md)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `storage_not_migrated`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | The platform's keys ([`storage-keys.ts`](src/platform/storage-keys.ts)): `readPlatformKeys` finds no layout marker, a marker whose version is not 1, or no identity, with the message `Storage is not migrated: run storage-migrate.mjs`; with `PlatformOptions.platformKeys` it ends the boot in recovery mode; phase 4, slice S83a of [`grpc-processes.md`](../../docs/designs/grpc-processes.md)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 ### Registration helpers
 
@@ -3127,6 +3128,7 @@ interface PlatformOptions {
     doric: DoricCaller,
     signal: AbortSignal,
   ) => Promise<void>;
+  readonly platformKeys?: true; // boot over the platform's keys; nothing in the app sets it before S84
 }
 interface DoricCaller {
   client<S extends DescService>(service: S): Client<S>; // calls served in process as caller `doric`
@@ -3158,6 +3160,40 @@ function stagedHostPart(bundlesDir: string): (bundleId: string) => boolean;
   reads the storage identity, awaits `beforeListen`, then binds the public
   listener. A rejecting `beforeListen` shuts everything down (no
   `beforeStop`) and `startPlatform` rejects with the same value.
+- `platformKeys` (S83a): `startPlatform` wires `checkPlatformKeys` over
+  `doric` as the supervisor's `afterBackends` and the heartbeat's `delete()` as
+  its `beforeBackendsStop`, and reads no identity through
+  `storage.backend/v1` and tells the sink no `stage('database_client')`. A
+  rejection with `storage_not_migrated` resolves with `structuralFault` set to
+  its message and binds no public listener; any other rejection shuts down and
+  rejects `startPlatform` with it.
+- The supervisor's hooks (`SupervisorOptions.afterBackends` and
+  `beforeBackendsStop`, [`supervisor/backends.ts`](src/platform/supervisor/backends.ts)):
+  `backendsTier` is computed once from `resolved`, the scheduled foundation
+  providers of `storage.kv/v1` or `storage/v2` (a bundle is foundation only
+  when the composition names it as provider). While the gate is closed, every
+  activation of a bundle outside the tier waits for it, restarts included; it
+  opens after `afterBackends` resolves once the tier is active, or with no hook
+  run when there is no hook, the tier is empty or a tier bundle is quarantined.
+  `boot()` rejects only with the hook's rejection. On shutdown the tier stops
+  last, and `beforeBackendsStop` runs before it within the deadline that
+  remains; its rejection is logged at `warn` and ignored.
+- The platform's keys ([`storage-keys.ts`](src/platform/storage-keys.ts),
+  messages of `proto/doric/platform/storage_keys/v1/storage_keys.proto`, every
+  time field a `double` of epoch ms): `platformPrefix` (`doric/`),
+  `layoutMarkerKey`, `migrationKey`, `identityKey` and `hostHeartbeatKey`
+  (`doric/` followed by the golden tuples), `layoutVersion` (1),
+  `storageNotMigratedMessage`, and the generated `LayoutMarker`,
+  `LayoutCounts`, `MigrationProgress`, `SourceFingerprint` and `HostHeartbeat`
+  with their schemas. `readPlatformKeys(doric, { signal? })` does one KV `Get`
+  and resolves the `StorageIdentity`; it rejects with `storage_not_migrated`
+  when the marker is missing, its version is not 1 or the identity is missing,
+  and with `invalid_output` when a value does not decode or the identity fails
+  `storageIdentitySchema`. `startHeartbeat(doric, options?)` commits
+  `HostHeartbeat` once, then every 15 s (`intervalMs`), logs a failed commit at
+  `warn` and never rejects for one; `Heartbeat.delete()` stops the timer, waits
+  for any commit in flight and commits the delete. `checkPlatformKeys(doric)`
+  runs both and resolves `{ identity, heartbeat }`.
 - `shutdown` fixes one deadline (`timings.shutdownDeadlineMs`), closes the
   public listener, runs `beforeStop` until that deadline (its failure is
   ignored), then stops the instances with what is left
