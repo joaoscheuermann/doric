@@ -90,6 +90,7 @@ RUN npm ci --ignore-scripts \
  && npx tsc --build packages/storage/tsconfig.lib.json app/backend/doric-host/tsconfig.lib.json --force \
  && node packages/bundle/dist/build/platform-schemas.js \
  && NX_DAEMON=false npx nx run doric-host:build-bundles --skip-nx-cache \
+ && NX_DAEMON=false npx nx run doric-host:build-storage-scripts --skip-nx-cache \
  && find dist/target -mindepth 1 -maxdepth 1 ! -name doric-sqlite -exec rm -rf {} + \
  && find dist/target/doric-sqlite -mindepth 1 -maxdepth 1 ! -name debug -exec rm -rf {} + \
  && find dist/target/doric-sqlite/debug -mindepth 1 -maxdepth 1 ! -name doric-sqlite -exec rm -rf {} +

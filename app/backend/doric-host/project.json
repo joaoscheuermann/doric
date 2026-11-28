@@ -6,7 +6,7 @@
   "targets": {
     "build": {
       "executor": "@nx/js:tsc",
-      "dependsOn": ["^build", "build-bundles"],
+      "dependsOn": ["^build", "build-bundles", "build-storage-scripts"],
       "outputs": ["{projectRoot}/dist"],
       "options": {
         "outputPath": "app/backend/doric-host/dist",
@@ -31,6 +31,17 @@
         }
       ],
       "cache": false
+    },
+    "build-storage-scripts": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["^build"],
+      "outputs": ["{projectRoot}/dist/storage-migrate.mjs"],
+      "options": {
+        "commands": [
+          "npx esbuild app/backend/doric-host/src/storage/migrate/index.ts --bundle --platform=node --format=esm --target=node26 --packages=external --outfile=app/backend/doric-host/dist/storage-migrate.mjs"
+        ],
+        "parallel": false
+      }
     },
     "migrate": {
       "executor": "nx:run-commands",
@@ -61,7 +72,7 @@
       "options": {
         "commands": [
           "tsc -p app/backend/doric-host/tsconfig.spec.json",
-          "node --test app/backend/doric-host/dist-tests/tests/*.test.js"
+          "node --test app/backend/doric-host/dist-tests/tests/*.test.js app/backend/doric-host/dist-tests/tests/storage/*.test.js"
         ],
         "parallel": false
       }

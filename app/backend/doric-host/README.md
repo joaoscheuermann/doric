@@ -182,6 +182,15 @@ The targets are defined in [`project.json`](project.json):
   every bundle into `dist/bundles` with `stage --dev`, so each staged host
   part runs from its source tree: a sea host part from its `dist/host/main.mjs`,
   a native one from its built executable; it is never cached.
+- `build-storage-scripts` bundles `src/storage/migrate/index.ts` with esbuild
+  into `dist/storage-migrate.mjs`; `build` depends on it. `node
+dist/storage-migrate.mjs init` writes a fresh identity and layout marker into
+  the store at `DORIC_STORAGE_PATH`, starting only the staged `sqlite` bundle
+  (`DORIC_BUNDLES_PATH`, or `bundles/` beside the script). It exits 0 when the
+  marker is already there or once it wrote it, and 2, writing nothing, when the
+  store holds keys without a marker or `DORIC_POSTGRES_USER` or
+  `DORIC_DATABASE_URL` is set; it never clears a store. Compose and `migrate`
+  do not run it yet: the host moves to this store in slice S84.
 - `migrate` runs `prisma migrate deploy` with
   [`prisma.config.ts`](prisma.config.ts), whose schema and migrations are the
   `postgres` bundle's, against `DORIC_DATABASE_URL`, or

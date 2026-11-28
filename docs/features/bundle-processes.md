@@ -2,7 +2,7 @@
 
 - Status: `accepted` (phases 0–3 built; phase 3 closed by the owner's decision
   A75 with T8, AC3.6 and the host and desktop end-to-end tests on `postgres`
-  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S83a built, see
+  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S83b built, see
   "Phase 4"; phases 5–8 to come)
 
 ## Problem
@@ -2133,6 +2133,39 @@ pin today's behaviour.
 S83a's verification: `bundle` 1440 of 1440; all 33 bundles build; tsc and
 biome clean; no process left running.
 
+Slice S83b (spec version 6.77; S72–S83a committed in `9dd2cf9f`, S83b not yet
+committed) adds `storage-migrate.mjs init` to `app/backend/doric-host`.
+`src/storage/engine-session.ts`'s `openEngineSession({ bundlesPath,
+storagePath, readOnly? })` starts a reduced platform with `sqlite` as core and
+answers the caller `doric` and `close()`; it rejects with `The engine bundle
+sqlite is not staged in <path>.`, with the resolution's recovery reason, or,
+when `sqlite` is not active, with its quarantine message (or `The engine bundle
+sqlite is <state>.`). `src/storage/migrate/index.ts` is the command, exit codes
+0, 1 and 2: any argument but `init` prints `usage: node storage-migrate.mjs
+init` and exits 1 without touching the store; an unset or empty
+`DORIC_STORAGE_PATH` exits 1 with `DORIC_STORAGE_PATH is not set.`; the bundles
+are `DORIC_BUNDLES_PATH`, else `bundles/` beside the script. With the session
+open: the marker present exits 0; any key without a marker exits 2 with `The
+store holds data but no layout marker; nothing was written.`, since `init`
+never clears a store (Q1); `DORIC_POSTGRES_USER` or `DORIC_DATABASE_URL` set
+(empty counts as unset) exits 2 with the spec's message; otherwise one commit,
+conditioned on the marker and the identity being absent, writes the identity (a
+random UUID, generation 1) and the marker `{ version: 1, migratedFrom: "none",
+migratedAt: now, platformVersion: PLATFORM_VERSION }` and exits 0. The new
+target `build-storage-scripts` runs esbuild to `dist/storage-migrate.mjs`;
+`build` depends on it, the image's builder runs it after `build-bundles`, and
+`test` also runs `tests/storage/*.test.js`; `tsconfig.lib.json` compiles
+`src/storage/**`. Nothing runs `init` before S84: `boot.ts`, `compose.yaml`,
+`composition.json` and the `migrate` target are unchanged. Tests:
+`tests/storage/migrate.test.ts` (M1–M7), which stages `sqlite` from the debug
+binary with `stageBundles` in dev mode, and the fixture
+`tests/fixtures/platform-bundles/kv-core`, a core that requires
+`storage.kv/v1`, so M7's platform has a non-empty backends tier.
+
+S83b's verification: `migrate` 7 of 7; the host's other tests 19 pass and 63
+skip (they need a database); `build-storage-scripts` builds; tsc and biome
+clean; no engine process left running.
+
 ## Evolution
 
 - 2026-11-22: phase 0 of
@@ -3506,3 +3539,8 @@ sandbox pool` then `Sandbox pool configured` with the `logSandboxPool`
   `afterBackends` and `beforeBackendsStop`, and `PlatformOptions.platformKeys`,
   not set before S84; S83 split into S83a, S83b and S83c; S83c measures in the
   sandbox and its numbers count (A86).
+- 2026-11-28: phase 4, slice S83b, of
+  [the spec](../designs/grpc-processes.md) (version 6.77), not yet committed;
+  S72–S83a committed in `9dd2cf9f`: `storage-migrate.mjs init` over
+  `openEngineSession`, the target `build-storage-scripts` and its step in the
+  image; `init` never clears a store (Q1); not run by compose before S84.

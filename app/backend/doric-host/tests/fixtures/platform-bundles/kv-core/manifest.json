@@ -1,0 +1,9 @@
+{
+  "manifestVersion": 1,
+  "id": "kv-core",
+  "version": "1.0.0",
+  "engines": { "doric": "^1.0.0" },
+  "description": "Test fixture: a core that serves nothing and requires storage.kv/v1, so the staged sqlite is the backends tier.",
+  "provides": [],
+  "requires": ["storage.kv/v1@^1.0.0"]
+}
