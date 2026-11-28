@@ -2,7 +2,7 @@
 
 - Status: `accepted` (phases 0–3 built; phase 3 closed by the owner's decision
   A75 with T8, AC3.6 and the host and desktop end-to-end tests on `postgres`
-  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S79 built, see
+  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S80a built, see
   "Phase 4"; phases 5–8 to come)
 
 ## Problem
@@ -1972,6 +1972,35 @@ without `buf` on the host, 1 relative `composition.json` path, 1 flaky
 `testing/process` test that passes 22 of 22 alone); all 33 bundle projects
 build; biome clean.
 
+Slice S80a (spec version 6.71; S72–S79 committed in `e078d9d9`, S80a not yet
+committed) adds the JSON edge of the `storage/v2` client, the storage part of
+T4.29; S80b, `runtime`'s codecs, follows. `packages/storage/src/client/json.ts`
+holds the contracts `JsonCodec`, `JsonCodecs` and `JsonStorage`;
+`client/json/codec.ts` holds `jsonCodec` and `client/json/storage.ts`
+`jsonStorage`; `storage` exports all five. The codec nests each flat union into
+its discriminated `oneof` case and flattens it back, writes `null` at the
+absent paths of `nullFields`, and removes `null` and `undefined` keys, except a
+`null` in a `google.protobuf.Value` field, which is kept; it never enters a
+`google.protobuf.*` message, inside which it removes only `undefined` keys
+(Q2). It finds unknown keys itself, so each `invalid_input` carries its path
+(dotted JSON names, `field[]` for lists and maps of messages); a key that is not
+a field and holds `null` is removed silently; a discriminator that is `null`,
+names no case or names a scalar case is `invalid_input` with its path.
+`nullFields` is checked at construction, and a path that names no field throws
+(Q4); a path inside a discriminated case is written only when that case is
+active. `jsonStorage` answers `invalid_input` with `{type}` or `{stream}` for a
+type or stream with no codec, turns `nextCursor` into `cursor` (left out when
+`null`) and blobs into base64. `storage` exports no `queryAll` (Q3); `pending`'s
+adapter belongs to S80b (Q1). The test proto
+`proto/doric/storage/conformance/v1/json.proto` declares `JsonRecord`
+(`conformance.record/v1`, index `byGroup`) and `JournalEntry`
+(`conformance.journal/`). Nothing in `bundles/*/src` or `app` wires the new code
+(AC4.21).
+
+S80a's verification: `storage` TS 361 tests, all pass, with
+`tests/json.test.ts`'s 10 cases; biome clean on the changed files (12 errors
+from before the slice remain in untouched files).
+
 ## Evolution
 
 - 2026-11-22: phase 0 of
@@ -3308,3 +3337,9 @@ sandbox pool` then `Sandbox pool configured` with the `logSandboxPool`
   a stream prefix of another bundle, or an index field that cannot be indexed,
   in one `BuildError` with no code (Q2); the engine's structural refusals are
   not repeated (Q1); the run-time checks stay until the switch (F1).
+- 2026-11-28: phase 4, slice S80a, of
+  [the spec](../designs/grpc-processes.md) (version 6.71), not yet committed;
+  S72–S79 committed in `e078d9d9`: `jsonCodec` and `jsonStorage` in
+  `packages/storage`, keeping `null` in a `google.protobuf.Value` field and
+  never entering `google.protobuf.*` messages (Q2), no `queryAll` export (Q3),
+  `nullFields` checked at construction (Q4); S80 split into S80a and S80b.

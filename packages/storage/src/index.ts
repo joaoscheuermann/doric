@@ -12,6 +12,13 @@ export {
   jsonBytes,
 } from './batch.js';
 export { openStorage } from './client/index.js';
+export {
+  type JsonCodec,
+  type JsonCodecs,
+  type JsonStorage,
+  jsonCodec,
+  jsonStorage,
+} from './client/json.js';
 export type {
   CommitBatch,
   CommitResult,

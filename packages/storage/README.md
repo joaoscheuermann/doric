@@ -48,6 +48,41 @@ deletes the declarations. The conformance messages `Note`, `Thread` and
 generated into `src/contracts/gen/` (`./contracts/gen/*`, target
 `generate-proto`).
 
+### The JSON edge: `jsonCodec` and `jsonStorage`
+
+Since slice S80a the package root also exports the JSON edge, for stores that
+keep each value as the JSON object of a zod type. The contracts are in
+[`src/client/json.ts`](src/client/json.ts), the code in
+[`src/client/json/codec.ts`](src/client/json/codec.ts) and
+[`src/client/json/storage.ts`](src/client/json/storage.ts). No bundle wires it
+yet.
+
+- `jsonCodec(schema, { nullFields? })` answers a `JsonCodec`. `toMessage(value,
+dropped?)` nests each flat union into its `oneof` case, chosen by the
+  `(doric.platform.v1.oneof).discriminator` key, and removes keys holding
+  `null` or `undefined`, except a `null` in a `google.protobuf.Value` field,
+  which is kept. It never enters `Value`, `Struct`, `ListValue` or any other
+  `google.protobuf.*` message, where it removes only `undefined` keys. An
+  unknown key is `invalid_input` with `details.path`, or, given `dropped`, is
+  left out and its path pushed; a key that is not a field and holds `null` is
+  removed silently. A discriminator that is `null`, names no case or names a
+  scalar case is `invalid_input` with its path. Paths are dotted JSON names,
+  with `field[]` for lists and maps of messages. `fromMessage(message)` flattens
+  the unions back and writes `null` at each absent path of `nullFields`; a path
+  inside a discriminated case is written only when that case is active. A
+  `nullFields` path that names no field throws when the codec is built.
+- `jsonStorage(storage, codecs)` wraps a `Storage` in a `JsonStorage`, today's
+  `bundle/contracts` `Storage` without `defineType`. `codecs` is
+  `{ types, streams }`, by type id and by stream prefix (`<owner>.<family>/`);
+  a type or stream with no codec is `invalid_input` with `{type}` or
+  `{stream}`, before any call. A page's `nextCursor` becomes `cursor`, left out
+  when `null`; blobs are base64 text.
+
+The test proto `proto/doric/storage/conformance/v1/json.proto` declares
+`JsonRecord` (`conformance.record/v1`, with a `group` field and the index
+`byGroup`) and `JournalEntry` (stream prefix `conformance.journal/`);
+`tests/json.test.ts` covers the edge.
+
 Since slice S77b2 the `storage/v2` conformance kit is in
 `src/conformance/v2/`, not exported; the v1 kit in `src/conformance/` is
 unchanged. `runStorageV2Conformance(options)` (`v2/index.ts`) opens a
@@ -116,16 +151,16 @@ dependencies, and it runs on Node.js (`Buffer`, `node:crypto`, `node:fs`, and
 ([`package.json`](package.json)). Each entry resolves to `src/` under the
 `@org/source` condition and to the built `dist/` otherwise.
 
-| Specifier                 | Source                                                 | Contents                                                                                                                                                                                                                                                 |
-| ------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage`                 | [`src/index.ts`](src/index.ts)                         | Index keys, query cursors, stream ids, conflict and limit errors, batch accounting; `Kv`, `kvLimits`, `kvClient`; `openStorage` and the `Storage` types (`Storage`, `StorageQuery`, `CommitBatch`, `StreamAppend` and the rest of `src/client/types.ts`) |
-| `storage/contracts/gen/*` | [`src/contracts/gen/`](src/contracts/gen/)             | The generated conformance messages `Note`, `Thread` and `Plain`                                                                                                                                                                                          |
-| `storage/memory`          | [`src/memory/index.ts`](src/memory/index.ts)           | `memoryStorageBackend`, `memorySecretsBackend`, `createMemoryStore`                                                                                                                                                                                      |
-| `storage/conformance`     | [`src/conformance/index.ts`](src/conformance/index.ts) | `runStorageConformance`, `runConformanceCase`, `conformanceCases` and the harness types; `runKvConformance`, `KvConformanceHarness`, `KvTarget`                                                                                                          |
-| `storage/rpc`             | [`src/rpc/index.ts`](src/rpc/index.ts)                 | `serveStorageBackend`, `storageBackendClient`, `serveSecretsBackend`, `secretsBackendClient`, `serveStorage`, `storageClient` and the chunked JSON codec (`encodeJson`, `decodeJson`, `chunkBytes`, `joinChunks`, `maxChunkBytes`)                       |
-| `storage/rpc/chunks`      | [`src/rpc/chunks.ts`](src/rpc/chunks.ts)               | The chunked JSON codec alone, without `node:` imports, for browser-safe callers such as `runtime/contracts`                                                                                                                                              |
-| `storage/testing`         | [`src/testing.ts`](src/testing.ts)                     | `openTestEngine`, `TestEngine`, `TestEngineOptions`, `openTestStorage`, `TestStorage`                                                                                                                                                                    |
-| `storage/package.json`    | [`package.json`](package.json)                         | The manifest                                                                                                                                                                                                                                             |
+| Specifier                 | Source                                                 | Contents                                                                                                                                                                                                                                                                                                                       |
+| ------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `storage`                 | [`src/index.ts`](src/index.ts)                         | Index keys, query cursors, stream ids, conflict and limit errors, batch accounting; `Kv`, `kvLimits`, `kvClient`; `openStorage` and the `Storage` types (`Storage`, `StorageQuery`, `CommitBatch`, `StreamAppend` and the rest of `src/client/types.ts`); `jsonCodec`, `jsonStorage`, `JsonCodec`, `JsonCodecs`, `JsonStorage` |
+| `storage/contracts/gen/*` | [`src/contracts/gen/`](src/contracts/gen/)             | The generated conformance messages `Note`, `Thread` and `Plain`                                                                                                                                                                                                                                                                |
+| `storage/memory`          | [`src/memory/index.ts`](src/memory/index.ts)           | `memoryStorageBackend`, `memorySecretsBackend`, `createMemoryStore`                                                                                                                                                                                                                                                            |
+| `storage/conformance`     | [`src/conformance/index.ts`](src/conformance/index.ts) | `runStorageConformance`, `runConformanceCase`, `conformanceCases` and the harness types; `runKvConformance`, `KvConformanceHarness`, `KvTarget`                                                                                                                                                                                |
+| `storage/rpc`             | [`src/rpc/index.ts`](src/rpc/index.ts)                 | `serveStorageBackend`, `storageBackendClient`, `serveSecretsBackend`, `secretsBackendClient`, `serveStorage`, `storageClient` and the chunked JSON codec (`encodeJson`, `decodeJson`, `chunkBytes`, `joinChunks`, `maxChunkBytes`)                                                                                             |
+| `storage/rpc/chunks`      | [`src/rpc/chunks.ts`](src/rpc/chunks.ts)               | The chunked JSON codec alone, without `node:` imports, for browser-safe callers such as `runtime/contracts`                                                                                                                                                                                                                    |
+| `storage/testing`         | [`src/testing.ts`](src/testing.ts)                     | `openTestEngine`, `TestEngine`, `TestEngineOptions`, `openTestStorage`, `TestStorage`                                                                                                                                                                                                                                          |
+| `storage/package.json`    | [`package.json`](package.json)                         | The manifest                                                                                                                                                                                                                                                                                                                   |
 
 Every error the helpers and the memory backends raise is a `ContractError` of
 `bundle/contracts`, `new ContractError(code, message, details?)`, recognized

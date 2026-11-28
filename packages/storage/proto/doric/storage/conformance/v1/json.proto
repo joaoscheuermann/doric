@@ -1,0 +1,77 @@
+// The storage types of the JSON edge's cases (`packages/storage/tests/json.test.ts`,
+// spec `docs/designs/grpc-processes.md`, T4.29): test data of the bundle id
+// `conformance`, never a contract, so the file has no
+// `(doric.platform.v1.contract)` option. Kept apart from `conformance.proto`
+// so the `storage/v2` suites' files do not change.
+syntax = "proto3";
+
+package doric.storage.conformance.v1;
+
+import "doric/platform/v1/options.proto";
+import "google/protobuf/struct.proto";
+
+// A document whose JSON form has a nullable field, an optional one that is
+// not nullable, a list of steps, a flat discriminated union, free JSON and a
+// number; `byGroup` lets a query page through many of them.
+message JsonRecord {
+  option (doric.platform.v1.storage_type) = {
+    type: "conformance.record/v1"
+    indexes: [
+      {
+        name: "byGroup"
+        fields: ["group"]
+      }
+    ]
+  };
+  // Shared by the documents one query pages through.
+  string group = 1;
+  // In the codec's `nullFields`: `null` in JSON when absent.
+  optional string finished_at = 2;
+  // Not in `nullFields`: absent in JSON when absent.
+  optional string note = 3;
+  // Each with a nullable `finishedAt` of its own.
+  repeated Step items = 4;
+  // A flat union in JSON, discriminated by `kind`.
+  Source source = 5;
+  // Free JSON, nulls included.
+  google.protobuf.Struct data = 6;
+  // Any number.
+  double score = 7;
+}
+
+// One step of a record.
+message Step {
+  string name = 1;
+  // In the codec's `nullFields` as `items[].finishedAt`.
+  optional string finished_at = 2;
+}
+
+// Where a record or an entry came from, `{ kind: 'user' }` or
+// `{ kind: 'bundle', bundleId }` in JSON.
+message Source {
+  oneof kind {
+    option (doric.platform.v1.oneof).discriminator = "kind";
+    // A case with no fields.
+    UserSource user = 1;
+    // A case with fields.
+    BundleSource bundle = 2;
+  }
+}
+
+// The union's case with no fields.
+message UserSource {}
+
+// The union's case with fields.
+message BundleSource {
+  string bundle_id = 1;
+}
+
+// One entry of a `conformance.journal/<key>` stream.
+message JournalEntry {
+  option (doric.platform.v1.stream_entry).prefix = "conformance.journal/";
+  string text = 1;
+  // A flat union in JSON, discriminated by `kind`.
+  Source source = 2;
+  // In the codec's `nullFields`.
+  optional string finished_at = 3;
+}
