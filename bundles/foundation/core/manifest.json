@@ -18,6 +18,7 @@
     "models/v1@1.5.0",
     "core.settings/v1@1.1.0",
     "core.settings-generation/v1@1.1.0",
+    "core.credential/v1@1.0.0",
     "commands/v1@1.0.0",
     "windows/v1@1.1.0",
     "menus/v1@1.0.0",

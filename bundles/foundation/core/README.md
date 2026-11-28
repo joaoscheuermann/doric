@@ -80,6 +80,7 @@ feature docs, which state each contract at the level the feature needs:
 | `models/v1@1.5.0`                   | service |  ✓   |             |               |
 | `core.settings/v1@1.1.0`            | storage |  ✓   |             |               |
 | `core.settings-generation/v1@1.1.0` | storage |  ✓   |             |               |
+| `core.credential/v1@1.0.0`          | storage |  ✓   |             |               |
 | `core.event-hooks/v1@1.1.0`         | hooks   |  ✓   |             |               |
 | `commands/v1@1.0.0`                 | service |      |      ✓      |       ✓       |
 | `core.commands/v1@1.0.0`            | service |      |      ✓      |               |
@@ -1263,7 +1264,10 @@ holds:
 
 - **Host storage:** the documents of `core.settings/v1` and
   `core.settings-generation/v1`; the rows `events/v1.append` writes to the
-  sink's streams; credentials through `secrets.backend/v1`. Everything else
+  sink's streams; credentials through `secrets.backend/v1`. `core.credential/v1`
+  is provided for the switch (S84): `src/host/secrets/records.ts` and
+  `src/host/secrets/envelope.ts`, credential documents sealed with a copy of
+  `postgres`' envelope, are not wired until then. Everything else
   the core keeps (registries, the credential cache, the settings cache, the
   provider sets) is in memory and starts empty in each process.
 - **Desktop file:** `settings.json` in the core's `doric.cache/v1` directory,

@@ -2,7 +2,7 @@
 
 - Status: `accepted` (phases 0–3 built; phase 3 closed by the owner's decision
   A75 with T8, AC3.6 and the host and desktop end-to-end tests on `postgres`
-  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S81 built, see
+  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S82a built, see
   "Phase 4"; phases 5–8 to come)
 
 ## Problem
@@ -2042,6 +2042,33 @@ whole glob with `DORIC_TEST_STORAGE=sqlite` (Q4).
 S81's verification: `mcp` 218 of 218 on the in-memory backend and 218 of 218
 on `sqlite`, no engine process left running; tsc and biome clean.
 
+Slice S82a (spec version 6.74; S72–S81 committed in `6f81d4ea`, S82a not yet
+committed) adds `core`'s credential records; S82 is split into S82a and S82b,
+`core`'s codecs, committed apart (Q5). `proto/doric/core/credential/v1/credential.proto`
+declares `Credential`, of the storage type `core.credential/v1`, with the unique
+index `name` on `[kind, name]` and the index `byName` on `[name]`;
+`sealedSecret` is absent without a secret, `''` for the empty secret, and
+otherwise a `v1:` envelope, and the timestamps are ISO strings (Q1).
+`manifest.json` provides `core.credential/v1@1.0.0`, and `core` stays at
+1.17.0 (Q2). `src/host/secrets/envelope.ts` is a byte copy of `postgres`'
+envelope until S85b (AES-256-GCM, `v1:<nonce>:<tag>:<ciphertext>`).
+`src/host/secrets/records.ts`'s `createCredentialRecords({ storage,
+environment, now })` is a `SecretsBackend` over the `storage/v2` client, with
+`postgres`' rules: a malformed key fails every call that builds the cipher; a
+defined secret without the key is `credential_storage_unavailable`; `get` and
+`list` are `credential_key_required` once a non-empty secret is stored with no
+key, and `credential_unreadable` under a wrong key; `list` pages `byName` in
+bytewise UTF-8 order by name, then id; `put` keeps the stored `kind` and
+`createdAt`, commits once with `expect`, maps a `unique_conflict` on `name` to
+`credential_name_taken` and passes a `revision_conflict` through (Q3); `delete`
+never reads the key (Q4). Nothing in `src` imports `records.ts`, and
+`main.mjs` holds no `aes-256-gcm`, before S84 (AC4.21); no environment
+variable is dropped (A85). `tests/secrets-records.test.ts` holds 11 cases
+(T4.4).
+
+S82a's verification: `secrets-records` 11 of 11; `core`'s memory glob 231 of
+231; the `core` build, `lint:test` 49 of 49, tsc and biome clean.
+
 ## Evolution
 
 - 2026-11-22: phase 0 of
@@ -3396,3 +3423,10 @@ sandbox pool` then `Sandbox pool configured` with the `logSandboxPool`
   `src/host/store-codecs.ts`, not wired before S84, with an empty-scopes
   adapter; the router tests run on memory and, with `DORIC_TEST_STORAGE=sqlite`,
   on `storage/v2`; B4 allows `storage` from S81.
+- 2026-11-28: phase 4, slice S82a, of
+  [the spec](../designs/grpc-processes.md) (version 6.74), not yet committed;
+  S72–S81 committed in `6f81d4ea`: `core`'s credential documents of
+  `core.credential/v1` in `src/host/secrets/records.ts` with the envelope
+  copied from `postgres`, not wired before S84; ISO timestamps (Q1), a
+  `revision_conflict` passed through (Q3), a delete without the key (Q4); S82
+  split into S82a and S82b.
