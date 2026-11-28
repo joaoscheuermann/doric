@@ -45,7 +45,7 @@ void test("M9: SignIn, the browser redirect and FinishSignIn connect the server 
     tokens.refreshToken,
   );
 
-  const [document] = world.documents();
+  const [document] = await world.documents();
   const oauth = document?.oauth as
     | { readonly clientInformation?: Record<string, unknown> }
     | undefined;
@@ -58,7 +58,7 @@ void test("M9: SignIn, the browser redirect and FinishSignIn connect the server 
     as.registrations[0]?.redirect_uris,
   );
   assert.ok(!('client_secret' in information));
-  const stored = JSON.stringify(world.documents());
+  const stored = JSON.stringify(await world.documents());
   assert.ok(!stored.includes(tokens.accessToken));
   assert.ok(!stored.includes(tokens.refreshToken));
 });

@@ -462,6 +462,12 @@ Project's lock; a Project task may take a server lock, a server task never
 takes its Project's
 ([src/host/store.ts](src/host/store.ts)).
 
+[src/host/store-codecs.ts](src/host/store-codecs.ts) holds `mcpStorageFiles`
+and `mcpCodecs`, the `storage/v2` form of `mcp.server/v1` (`jsonCodec` with no
+`nullFields`; an http transport's empty `scopes` is dropped on read). Nothing
+in `src` imports it yet: the bundle stores on `storage/v1` until the switch to
+`storage/v2` (slice S84 of [the spec](../../../docs/designs/grpc-processes.md)).
+
 ### OAuth credentials
 
 The access token, the refresh token and a client secret are `MCP_TOKEN`
@@ -869,6 +875,10 @@ npx nx run bundle-mcp:test
   authorization server ([tests/support/oauth-server.ts](tests/support/oauth-server.ts))
   and a fake sandbox ([tests/support/sandbox.ts](tests/support/sandbox.ts));
   `styles-cascade.test.ts` reads the built `dist/client/styles.css`.
+- The router cases run twice: first over the in-memory store, then with
+  `DORIC_TEST_STORAGE=sqlite` over `storage/v2`'s test engine
+  (`openTestStorage`) through `mcpCodecs`; `test` depends on `sqlite:compile`.
+  [tests/store-codecs.test.ts](tests/store-codecs.test.ts) checks the codecs.
 - [tests/client/](tests/client/): the client part in `happy-dom`.
 
 [stories/](stories/) holds the pane and dialog stories, wrapped by

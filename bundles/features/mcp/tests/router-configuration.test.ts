@@ -97,13 +97,13 @@ void test('M6 storage keeps a credential entry as its id only and a plain entry 
     httpServer('docs', 'http://127.0.0.1:9/mcp', headers, false),
   );
 
-  const [document] = world.documents();
+  const [document] = await world.documents();
   assert.deepEqual(document?.transport, {
     kind: 'http',
     url: 'http://127.0.0.1:9/mcp',
     headers,
   });
-  const stored = JSON.stringify(world.documents());
+  const stored = JSON.stringify(await world.documents());
   assert.ok(stored.includes(credentialId));
   assert.ok(stored.includes('plain-value-m6'));
   assert.ok(!stored.includes('header-secret-m6'));
@@ -148,7 +148,7 @@ void test('M10 an update racing a remove never brings the removed server back', 
   );
 
   assert.deepEqual(await world.list(P1), []);
-  assert.deepEqual(world.documents(), []);
+  assert.deepEqual(await world.documents(), []);
 });
 
 void test('M10 updates racing the deletion of their Project never bring a server back', async (t) => {
@@ -168,10 +168,14 @@ void test('M10 updates racing the deletion of their Project never bring a server
   watch.push({ notice: { case: 'projectDeleted', value: { projectId: P1 } } });
   await updates;
 
+  let seen: readonly Record<string, unknown>[] = [];
   await eventually(
-    () => world.documents().length === 0,
+    async () => {
+      seen = await world.documents();
+      return seen.length === 0;
+    },
     'no servers left',
-    () => world.documents(),
+    () => seen,
   );
   assert.deepEqual(await world.list(P1), []);
 });
@@ -193,7 +197,7 @@ void test('M11 an entry naming an MCP sign-in token is refused on create and on 
       false,
     ),
   );
-  const documents = world.documents();
+  const documents = await world.documents();
 
   const onCreate = await failureOf(() =>
     world.create(
@@ -221,5 +225,5 @@ void test('M11 an entry naming an MCP sign-in token is refused on create and on 
 
   assert.equal(onCreate.code, 'invalid_input');
   assert.equal(onUpdate.code, 'invalid_input');
-  assert.deepEqual(world.documents(), documents);
+  assert.deepEqual(await world.documents(), documents);
 });

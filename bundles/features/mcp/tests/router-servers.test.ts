@@ -64,7 +64,7 @@ void test("M2: Create trims the name, answers idle and stores the kernel's docum
 
   assert.equal(view.name, 'Docs');
   assert.equal(view.status.state, 'idle');
-  const [document] = world.documents();
+  const [document] = await world.documents();
   assert.ok(document !== undefined, 'the document is stored');
   assert.deepEqual(document, {
     name: 'Docs',
@@ -98,7 +98,7 @@ void test("M2: Create trims the name, answers idle and stores the kernel's docum
     ),
   );
   assert.equal(refused.code, 'invalid_input');
-  assert.equal(world.documents().length, 1);
+  assert.equal((await world.documents()).length, 1);
 });
 
 void test('M3: Create with an empty scopes list stores no scopes; an ftp URL is refused invalid_input by protovalidate', async (t) => {
@@ -118,14 +118,14 @@ void test('M3: Create with an empty scopes list stores no scopes; an ftp URL is 
     world.create(P1, httpServer('Files', 'ftp://x')),
   );
 
-  const [document] = world.documents();
+  const [document] = await world.documents();
   assert.ok(document !== undefined);
   assert.ok(
     !('scopes' in (document.transport as Record<string, unknown>)),
     JSON.stringify(document.transport),
   );
   assert.equal(ftp.code, 'invalid_input');
-  assert.equal(world.documents().length, 1);
+  assert.equal((await world.documents()).length, 1);
 });
 
 void test('M4: Update to a new URL deletes the MCP_TOKEN credentials, drops oauth and aborts a waiting sign-in; changing only clientName keeps the tokens', async (t) => {
@@ -145,7 +145,9 @@ void test('M4: Update to a new URL deletes the MCP_TOKEN credentials, drops oaut
 
   assert.equal((await waiting).code, 'mcp_signin_aborted');
   assert.deepEqual(tokensOf(world, docs.id), []);
-  const document = world.documents().find((entry) => entry.id === docs.id);
+  const document = (await world.documents()).find(
+    (entry) => entry.id === docs.id,
+  );
   assert.ok(document !== undefined && !('oauth' in document));
 
   await world.update(P1, kept.id, {
@@ -179,11 +181,11 @@ void test("M5: Remove of another Project's server is mcp_server_missing; of its 
 
   const other = await failureOf(() => world.mcp(P2).remove({ id: created.id }));
   assert.equal(other.code, 'mcp_server_missing');
-  assert.equal(world.documents().length, 1);
+  assert.equal((await world.documents()).length, 1);
 
   await world.mcp(P1).remove({ id: created.id });
 
-  assert.deepEqual(world.documents(), []);
+  assert.deepEqual(await world.documents(), []);
   assert.deepEqual(tokensOf(world, created.id), []);
   await eventually(
     () => world.liveNames(P1).length === 0,

@@ -2,7 +2,7 @@
 
 - Status: `accepted` (phases 0–3 built; phase 3 closed by the owner's decision
   A75 with T8, AC3.6 and the host and desktop end-to-end tests on `postgres`
-  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S80b built, see
+  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S81 built, see
   "Phase 4"; phases 5–8 to come)
 
 ## Problem
@@ -2021,6 +2021,27 @@ S80b's verification: `runtime` 876 tests, 806 pass, 0 fail, 70 skipped (the
 PostgreSQL cases, without `DORIC_TEST_DATABASE_URL`); `storage` 362 of 362;
 biome and tsc clean.
 
+Slice S81 (spec version 6.73; S72–S80b committed in `d2c9c606`, S81 not yet
+committed) adds `mcp`'s codecs. `bundles/features/mcp/src/host/store-codecs.ts`
+exports `mcpStorageFiles` (the generated `server.proto` file) and `mcpCodecs`,
+one `jsonCodec` for `mcp.server/v1` with no `nullFields`, wrapped in a local
+adapter, `withoutEmptyScopes`, that drops an http transport's empty `scopes`
+on read, since proto's `alwaysEmitImplicit` writes `[]` and the zod schema's
+`.min(1)` refuses it (F4, Q2). Nothing in `src` or `app` imports it before S84
+(AC4.21). `tests/store-codecs.test.ts` holds 11 cases: tests 1–6, T4.1, T4.29
+and the CEL rule's refusals of a `clientInformation` with `client_secret` or
+without `client_id`. `tests/support/router.ts` picks its backend from
+`DORIC_TEST_STORAGE` (Q1): on `sqlite`, `jsonStorage` over `openTestStorage`
+with a reference-counted engine shared by reactivated worlds, an async
+`documents()` read from an ordered id mirror (Q3), and an opaque
+`RouterWorld.storage` in place of `store`; there protovalidate replaces the
+`storage/v1` JSON-schema check, and no case differed. `host-build`'s B4 allows
+`storage` (Q5); `project.json` gains `sqlite:compile` and a second run of the
+whole glob with `DORIC_TEST_STORAGE=sqlite` (Q4).
+
+S81's verification: `mcp` 218 of 218 on the in-memory backend and 218 of 218
+on `sqlite`, no engine process left running; tsc and biome clean.
+
 ## Evolution
 
 - 2026-11-22: phase 0 of
@@ -3369,3 +3390,9 @@ sandbox pool` then `Sandbox pool configured` with the `logSandboxPool`
   `src/host/store/codecs.ts`, not wired before S84, and a `sqlite` backend for
   the store tests; a non-object event is refused with `invalid_input` on
   `storage/v2` instead of being stored as unknown. S80 is complete.
+- 2026-11-28: phase 4, slice S81, of
+  [the spec](../designs/grpc-processes.md) (version 6.73), not yet committed;
+  S72–S80b committed in `d2c9c606`: `mcp`'s codecs in
+  `src/host/store-codecs.ts`, not wired before S84, with an empty-scopes
+  adapter; the router tests run on memory and, with `DORIC_TEST_STORAGE=sqlite`,
+  on `storage/v2`; B4 allows `storage` from S81.

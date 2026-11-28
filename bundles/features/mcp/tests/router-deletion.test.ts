@@ -47,13 +47,18 @@ void test("D1: projectDeleted{P1} forgets P1's servers, deletes their credential
   });
   watch.push({ notice: { case: 'projectDeleted', value: { projectId: P1 } } });
 
+  let seen: readonly Record<string, unknown>[] = [];
   await eventually(
-    () =>
-      world.documents().every((document) => document.projectId !== P1) &&
-      world.liveNames(P1).length === 0 &&
-      start.process.terminated,
+    async () => {
+      seen = await world.documents();
+      return (
+        seen.every((document) => document.projectId !== P1) &&
+        world.liveNames(P1).length === 0 &&
+        start.process.terminated
+      );
+    },
     "P1's servers forgotten",
-    () => ({ documents: world.documents(), live: world.liveNames(P1) }),
+    () => ({ documents: seen, live: world.liveNames(P1) }),
   );
   assert.deepEqual(
     [...world.credentials.values()].filter(
@@ -63,7 +68,7 @@ void test("D1: projectDeleted{P1} forgets P1's servers, deletes their credential
     [],
   );
   assert.deepEqual(
-    world.documents().map(({ id }) => id),
+    (await world.documents()).map(({ id }) => id),
     [other.id],
   );
   assert.deepEqual(world.liveNames(P2), ['mcp__other__beta']);

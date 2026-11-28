@@ -4,7 +4,9 @@
 // `createTestRouter` as `src/host/main.ts` serves them (`createMcpHost`, its
 // `activate`), beside recording fakes of section D's services:
 // - `storage/v1`: `serveStorage` over the in-memory backend, as `core`
-//   serves it (`DefineType` recorded and refusable);
+//   serves it (`DefineType` recorded and refusable), or, with
+//   `DORIC_TEST_STORAGE=sqlite`, over the `sqlite` engine through
+//   `jsonStorage` with `mcpCodecs` (S81);
 // - `secrets/v1`: an in-memory credential map with today's kinds and errors;
 // - `tools/v1`: `Register`/`Unregister`/`List` over a live registry, and
 //   `execute`, which calls the bundle's `ToolHandlerService` as `core` does;
@@ -91,12 +93,14 @@ import {
   RuntimeService,
   type WatchResponseSchema,
 } from 'runtime/contracts/gen/doric/runtime/v2/runtime_pb.js';
+import { type JsonStorage, jsonStorage } from 'storage';
 import {
   createMemoryStore,
   type MemoryStore,
   memoryStorageBackend,
 } from 'storage/memory';
 import { serveStorage } from 'storage/rpc';
+import { openTestStorage, type TestStorage } from 'storage/testing';
 
 import {
   type McpServerInputSchema,
@@ -105,6 +109,7 @@ import {
 } from '../../src/contracts/gen/doric/mcp/v1/mcp_pb.js';
 import type { McpEntry, McpServerInput } from '../../src/contracts/index.js';
 import { createMcpHost, type McpHost } from '../../src/host/service.js';
+import { mcpCodecs, mcpStorageFiles } from '../../src/host/store-codecs.js';
 import {
   type FakeAuthorizationServer,
   followRedirect,
@@ -124,6 +129,100 @@ export const THREAD = 'thread-1';
 export const PROMPT = 'prompt-1';
 export const SANDBOX_ID = 'sandbox-1';
 export const SERVER_TYPE = 'mcp.server/v1';
+
+/**
+ * The storage the routed worlds run on, by `DORIC_TEST_STORAGE`: `memory`
+ * (the default) or `sqlite`, the engine through `jsonStorage` with
+ * `mcpCodecs`.
+ */
+export const STORAGE_BACKEND: 'memory' | 'sqlite' = (() => {
+  const chosen = process.env.DORIC_TEST_STORAGE ?? 'memory';
+  if (chosen !== 'memory' && chosen !== 'sqlite') {
+    throw new Error(`DORIC_TEST_STORAGE is ${chosen}; it is memory or sqlite.`);
+  }
+
+  return chosen;
+})();
+
+/** The memory store a world and the worlds activated from it share. */
+interface MemoryWorldStorage {
+  readonly backend: 'memory';
+  readonly store: MemoryStore;
+}
+
+/**
+ * The `sqlite` engine a world and the worlds activated from it share: opened
+ * once, closed by the last of them to stop. `ids` holds the `mcp.server/v1`
+ * ids the worlds put and did not delete, in the order the memory store keeps
+ * them.
+ */
+interface SqliteWorldStorage {
+  readonly backend: 'sqlite';
+  readonly opened: Promise<TestStorage>;
+  readonly ids: Map<string, true>;
+  users: number;
+}
+
+/** What a world stores, kept by a later world through `from`; opaque to tests. */
+export type WorldStorage = MemoryWorldStorage | SqliteWorldStorage;
+
+const newWorldStorage = (): WorldStorage => {
+  if (STORAGE_BACKEND === 'memory') {
+    return { backend: 'memory', store: createMemoryStore() };
+  }
+  // Started now, so `routerWorld` stays synchronous; every use awaits it.
+  const opened = openTestStorage('mcp', mcpStorageFiles);
+  opened.catch(() => undefined);
+
+  return { backend: 'sqlite', opened, ids: new Map(), users: 0 };
+};
+
+/**
+ * `storage/v1` over the shared engine: each call through `jsonStorage` with
+ * `mcpCodecs` (the v1 call is not forwarded); the engine declares the types
+ * from the files, so `defineType` does nothing. A commit records the
+ * `mcp.server/v1` ids it put and deleted.
+ */
+const sqliteStorage = (shared: SqliteWorldStorage): Storage => {
+  const json = async (): Promise<JsonStorage> =>
+    jsonStorage((await shared.opened).storage, mcpCodecs);
+
+  return {
+    defineType: (): Disposable => ({ dispose: () => undefined }),
+    get: async (key) => (await json()).get(key),
+    query: async (query) => (await json()).query(query),
+    read: async (request) => (await json()).read(request),
+    commit: async (batch) => {
+      const result = await (await json()).commit(batch);
+      for (const key of batch.delete ?? []) {
+        if (key.type === SERVER_TYPE) shared.ids.delete(key.id);
+      }
+      for (const put of batch.put ?? []) {
+        if (put.type === SERVER_TYPE) shared.ids.set(put.id, true);
+      }
+
+      return result;
+    },
+    health: async () => (await json()).health(),
+    putBlob: async (bytes) => (await json()).putBlob(bytes),
+    getBlob: async (hash) => (await json()).getBlob(hash),
+    deleteBlob: async (hash) => (await json()).deleteBlob(hash),
+  };
+};
+
+/** Every stored `mcp.server/v1` document of the shared engine, in `ids` order. */
+const sqliteDocuments = async (
+  shared: SqliteWorldStorage,
+): Promise<readonly Record<string, unknown>[]> => {
+  const json = jsonStorage((await shared.opened).storage, mcpCodecs);
+  const stored = await Promise.all(
+    [...shared.ids.keys()].map((id) => json.get({ type: SERVER_TYPE, id })),
+  );
+
+  return stored.flatMap((document) =>
+    document === undefined ? [] : [document.value as Record<string, unknown>],
+  );
+};
 
 /** `core`, as the router stamps it on its calls to the handler services. */
 export const core: Caller = {
@@ -273,8 +372,8 @@ export interface RouterWorld {
   /** Each `hooks/v1.Register` as `{contract, hook}`. */
   readonly hookRegisters: readonly { contract: string; hook: string }[];
   readonly credentials: Map<string, StoredCredential>;
-  /** The memory store behind `storage/v1`. */
-  readonly store: MemoryStore;
+  /** What `storage/v1` stores, kept by a world activated `from` this one. */
+  readonly storage: WorldStorage;
   /** When set, `storage/v1` queries are held by it. */
   queryGate: QueryGate | undefined;
   /** Tool names `tools/v1.Register` refuses `duplicate_tool`, as names another bundle holds. */
@@ -295,7 +394,7 @@ export interface RouterWorld {
   /** Errors a fake method fails with, by `<service>.<method>`. */
   readonly failures: Map<string, ContractError>;
   /** Every stored `mcp.server/v1` document, as storage keeps it. */
-  documents(): readonly Record<string, unknown>[];
+  documents(): Promise<readonly Record<string, unknown>[]>;
   /** What the part wrote through `context.log`. */
   readonly logs: readonly TestLogRecord[];
   /** Adds an API_TOKEN credential and answers its id. */
@@ -707,15 +806,32 @@ export const routerWorld = (options: RouterWorldOptions = {}): RouterWorld => {
   const attaches: FakeAttach[] = [];
   const failures = new Map<string, ContractError>();
   const sandbox = fakeSandbox(options.sandbox);
-  const store = options.from?.store ?? createMemoryStore();
-  const backendServices = createTestServices({
-    bundle: { id: 'mcp-storage' },
-    provide: [memoryStorageBackend(store)],
-  });
-  const storage = serveStorage(
-    storageOver(backendServices.services.use(StorageBackendV1)),
-    { validators: ajvValidators() },
-  );
+  const shared = options.from?.storage ?? newWorldStorage();
+  let facade: Storage;
+  let releaseStorage: () => Promise<void>;
+  if (shared.backend === 'memory') {
+    const backendServices = createTestServices({
+      bundle: { id: 'mcp-storage' },
+      provide: [memoryStorageBackend(shared.store)],
+    });
+    facade = storageOver(backendServices.services.use(StorageBackendV1));
+    releaseStorage = () => backendServices.dispose();
+  } else {
+    shared.users += 1;
+    facade = sqliteStorage(shared);
+    let released = false;
+    releaseStorage = async () => {
+      if (released) return;
+      released = true;
+      shared.users -= 1;
+      if (shared.users > 0) return;
+      await shared.opened.then(
+        (opened) => opened.close(),
+        () => undefined,
+      );
+    };
+  }
+  const storage = serveStorage(facade, { validators: ajvValidators() });
   let ids = 0;
   /** A credential id no credential of the (possibly shared) map holds. */
   const nextCredentialId = (): string => {
@@ -1203,7 +1319,7 @@ export const routerWorld = (options: RouterWorldOptions = {}): RouterWorld => {
     kindRegisters,
     hookRegisters,
     credentials,
-    store,
+    storage: shared,
     get queryGate() {
       return queryGate;
     },
@@ -1240,10 +1356,12 @@ export const routerWorld = (options: RouterWorldOptions = {}): RouterWorld => {
       state.attachError = error;
     },
     failures,
-    documents: () =>
-      [...(store.documents.get(SERVER_TYPE)?.values() ?? [])].map(
-        (document) => document.value as Record<string, unknown>,
-      ),
+    documents: async () =>
+      shared.backend === 'memory'
+        ? [...(shared.store.documents.get(SERVER_TYPE)?.values() ?? [])].map(
+            (document) => document.value as Record<string, unknown>,
+          )
+        : sqliteDocuments(shared),
     get logs() {
       return router.logs;
     },
@@ -1386,7 +1504,7 @@ export const routerWorld = (options: RouterWorldOptions = {}): RouterWorld => {
     deactivate: () => hostOf().deactivate(),
     stop: async () => {
       await router.control.stop();
-      await backendServices.dispose();
+      await releaseStorage();
     },
   };
 };
