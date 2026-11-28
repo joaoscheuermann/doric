@@ -2,7 +2,7 @@
 
 - Status: `accepted` (phases 0–3 built; phase 3 closed by the owner's decision
   A75 with T8, AC3.6 and the host and desktop end-to-end tests on `postgres`
-  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S82a built, see
+  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S82b built, see
   "Phase 4"; phases 5–8 to come)
 
 ## Problem
@@ -2069,6 +2069,26 @@ variable is dropped (A85). `tests/secrets-records.test.ts` holds 11 cases
 S82a's verification: `secrets-records` 11 of 11; `core`'s memory glob 231 of
 231; the `core` build, `lint:test` 49 of 49, tsc and biome clean.
 
+Slice S82b (spec version 6.75; S72–S82a committed in `63bd80a4`, S82b not yet
+committed) adds `core`'s settings codecs and completes S82.
+`src/host/storage-codecs.ts` exports `coreStorageFiles`, the files of
+`core.settings/v1`, `core.settings-generation/v1` and `core.credential/v1`, and
+`coreCodecs`, plain `jsonCodec`s for the two settings types, with no
+`nullFields` and no streams; nothing in `src` imports it before S84 (AC4.21).
+In `tests/support/router.ts`, `DORIC_TEST_STORAGE` chooses the backend,
+`memory` by default or `sqlite`, and any other value throws; on `sqlite` the
+two settings types go to `jsonStorage(openTestEngine({ path }).storage('core',
+coreStorageFiles), coreCodecs)` and every other type to memory, a commit mixing
+the two throws, and each `MemoryStore` has its own temporary directory, so
+serving it again restarts the engine. `project.json`'s `test` depends on
+`sqlite:compile` and runs `settings.test.js` a second time with
+`DORIC_TEST_STORAGE=sqlite`. `tests/storage-codecs.test.ts` holds 5 cases
+(T4.29).
+
+S82b's verification: `core`'s memory run 236 of 236; the `sqlite` settings run
+13 of 13, with the Watch cases; `build`, `lint:test`, tsc and biome clean; no
+engine process left running.
+
 ## Evolution
 
 - 2026-11-22: phase 0 of
@@ -3430,3 +3450,8 @@ sandbox pool` then `Sandbox pool configured` with the `logSandboxPool`
   copied from `postgres`, not wired before S84; ISO timestamps (Q1), a
   `revision_conflict` passed through (Q3), a delete without the key (Q4); S82
   split into S82a and S82b.
+- 2026-11-28: phase 4, slice S82b, of
+  [the spec](../designs/grpc-processes.md) (version 6.75), not yet committed;
+  S72–S82a committed in `63bd80a4`: `core`'s settings codecs in
+  `src/host/storage-codecs.ts`, not wired before S84; `core`'s settings router
+  cases also run on `sqlite` through `DORIC_TEST_STORAGE`. S82 is complete.

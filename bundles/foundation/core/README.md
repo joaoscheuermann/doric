@@ -1267,7 +1267,9 @@ holds:
   sink's streams; credentials through `secrets.backend/v1`. `core.credential/v1`
   is provided for the switch (S84): `src/host/secrets/records.ts` and
   `src/host/secrets/envelope.ts`, credential documents sealed with a copy of
-  `postgres`' envelope, are not wired until then. Everything else
+  `postgres`' envelope, are not wired until then, nor is
+  `src/host/storage-codecs.ts`, the storage files and the codecs of the two
+  settings types (`coreStorageFiles`, `coreCodecs`). Everything else
   the core keeps (registries, the credential cache, the settings cache, the
   provider sets) is in memory and starts empty in each process.
 - **Desktop file:** `settings.json` in the core's `doric.cache/v1` directory,
@@ -1326,3 +1328,8 @@ npx nx run bundle-core:test
   `tests/`, and runs `tests/*.test.ts` and `tests/router/` (host), `tests/desktop/` (main
   process)
   and `tests/client/` (windows on `happy-dom`) with `node --test`.
+- The router tests run on the in-memory backend; `test` then runs
+  `tests/router/settings.test.ts` again with `DORIC_TEST_STORAGE=sqlite`, which
+  stores the settings types on a `sqlite` engine through `coreCodecs`
+  ([`tests/support/router.ts`](tests/support/router.ts)), so `test` depends on
+  `sqlite:compile`. Any other value of `DORIC_TEST_STORAGE` fails.

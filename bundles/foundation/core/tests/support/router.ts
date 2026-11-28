@@ -1,8 +1,13 @@
 // `core`'s data services on one `createTestRouter`, over the memory backends
 // of `storage` (spec `docs/designs/grpc-processes.md`, "Files, phase 3": the
-// host code is tested with `createTestRouter` until S62).
+// host code is tested with `createTestRouter` until S62). With
+// `DORIC_TEST_STORAGE=sqlite` the two settings types go to the `sqlite` engine
+// through `jsonStorage` with `coreCodecs` instead (S82b, T4.29).
 
+import { mkdtempSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import {
   create,
@@ -39,6 +44,7 @@ import {
   callOf,
   type SecretsBackend,
   SecretsBackendV1,
+  type StorageBackend,
   StorageBackendV1,
   toConnectError,
 } from 'bundle/contracts';
@@ -89,6 +95,7 @@ import {
   type UseOptions,
 } from 'bundle/host';
 import { createTestRouter, type TestRouter } from 'bundle/testing';
+import { type JsonStorage, jsonStorage } from 'storage';
 import {
   createMemoryStore,
   type MemorySecretsOptions,
@@ -103,12 +110,114 @@ import {
   serveStorageBackend,
   storageClient,
 } from 'storage/rpc';
+import { openTestEngine, type TestEngine } from 'storage/testing';
 
 import {
   type CoreServices,
   type CoreServicesOptions,
   createCoreServices,
 } from '../../src/host/services.js';
+import { coreCodecs, coreStorageFiles } from '../../src/host/storage-codecs.js';
+
+/**
+ * The storage the settings types run on, by `DORIC_TEST_STORAGE`: `memory`
+ * (the default) or `sqlite`, the engine through `jsonStorage` with
+ * `coreCodecs`.
+ */
+export const STORAGE_BACKEND: 'memory' | 'sqlite' = (() => {
+  const chosen = process.env.DORIC_TEST_STORAGE ?? 'memory';
+  if (chosen !== 'memory' && chosen !== 'sqlite') {
+    throw new Error(`DORIC_TEST_STORAGE is ${chosen}; it is memory or sqlite.`);
+  }
+
+  return chosen;
+})();
+
+/** The types the `sqlite` run sends to the engine. */
+const SETTINGS_TYPES: ReadonlySet<string> = new Set([
+  'core.settings/v1',
+  'core.settings-generation/v1',
+]);
+
+/**
+ * Each memory store's engine directory: a world served again on the same
+ * store (a restart) opens a new engine on the same directory, so it reads
+ * what the last one wrote.
+ */
+const engineDirs = new WeakMap<MemoryStore, string>();
+const madeDirs: string[] = [];
+
+process.on('exit', () => {
+  for (const dir of madeDirs) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const engineDirOf = (store: MemoryStore): string => {
+  const known = engineDirs.get(store);
+
+  if (known !== undefined) {
+    return known;
+  }
+
+  const dir = mkdtempSync(join(tmpdir(), 'doric-core-settings-'));
+  engineDirs.set(store, dir);
+  madeDirs.push(dir);
+
+  return dir;
+};
+
+/**
+ * `memory` with the two settings types sent to `settings` (the engine through
+ * `jsonStorage`); everything else — declarations, other types, streams,
+ * feed, blobs, capabilities, health, identity, connect — stays on `memory`.
+ * A commit mixing settings keys with other work is a test error.
+ */
+const sqliteSettingsBackend = (
+  memory: StorageBackend,
+  settings: JsonStorage,
+): StorageBackend => ({
+  declareType: (declaration, call) => memory.declareType(declaration, call),
+  get: (key, call) =>
+    SETTINGS_TYPES.has(key.type) ? settings.get(key) : memory.get(key, call),
+  query: (query, call) =>
+    SETTINGS_TYPES.has(query.type)
+      ? settings.query(query)
+      : memory.query(query, call),
+  read: (request, call) => memory.read(request, call),
+  commit: async (batch, call) => {
+    const types = [
+      ...(batch.expect ?? []).map((key) => key.type),
+      ...(batch.put ?? []).map((item) => item.type),
+      ...(batch.delete ?? []).map((key) => key.type),
+    ];
+    const settingsKeys = types.filter((type) => SETTINGS_TYPES.has(type));
+    const otherWork =
+      types.length > settingsKeys.length ||
+      (batch.append ?? []).length > 0 ||
+      batch.truncate !== undefined ||
+      (batch.dropStreams ?? []).length > 0;
+
+    if (settingsKeys.length === 0) {
+      return memory.commit(batch, call);
+    }
+    if (otherWork) {
+      throw new Error(
+        'The sqlite settings run cannot commit settings keys with other work.',
+      );
+    }
+
+    return settings.commit(batch);
+  },
+  feed: (request, call) => memory.feed(request, call),
+  putBlob: (bytes, call) => memory.putBlob(bytes, call),
+  getBlob: (hash, call) => memory.getBlob(hash, call),
+  deleteBlob: (hash, call) => memory.deleteBlob(hash, call),
+  capabilities: (call) => memory.capabilities(call),
+  health: (call) => memory.health(call),
+  identity: (call) => memory.identity(call),
+  connect: (call) => memory.connect(call),
+});
 
 /** `core`'s instance on the test router. */
 export const CORE_INSTANCE: BundleInstance = {
@@ -361,6 +470,22 @@ export const serveCore = async (
       memorySecretsBackend(options.secretsOptions ?? {}),
     ],
   });
+  // On `sqlite`, one engine per world on its store's directory: a restart on
+  // the same store is a real engine restart.
+  const engine: TestEngine | undefined =
+    STORAGE_BACKEND === 'sqlite'
+      ? await openTestEngine({ path: engineDirOf(store) })
+      : undefined;
+  const storageBackend: StorageBackend =
+    engine === undefined
+      ? backends.services.use(StorageBackendV1)
+      : sqliteSettingsBackend(
+          backends.services.use(StorageBackendV1),
+          jsonStorage(
+            await engine.storage('core', coreStorageFiles),
+            coreCodecs,
+          ),
+        );
   const manifest = await coreManifest();
   const modelProviders = new Map(Object.entries(options.modelProviders ?? {}));
   const providerCalls: ProviderCall[] = [];
@@ -730,11 +855,10 @@ export const serveCore = async (
     fakes: [
       [
         StorageBackendService,
-        recorded(
-          serveStorageBackend(backends.services.use(StorageBackendV1)),
-          backendCalls,
-          { prefix: 'storage.backend', entries: timeline },
-        ),
+        recorded(serveStorageBackend(storageBackend), backendCalls, {
+          prefix: 'storage.backend',
+          entries: timeline,
+        }),
       ],
       [SecretsBackendService, secretsBackendFake],
       [CatalogService, catalog],
@@ -856,6 +980,7 @@ export const serveCore = async (
     close: async () => {
       await router.control.stop();
       await backends.dispose();
+      await engine?.close();
     },
   };
 };
