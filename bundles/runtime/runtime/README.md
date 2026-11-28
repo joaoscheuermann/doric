@@ -2302,7 +2302,11 @@ The Nx project is `bundle-runtime` ([`project.json`](project.json)):
   `node --test 'bundles/runtime/runtime/dist-tests/tests/**/*.test.js'`.
 
 The store tests ([`tests/store/store.conformance.test.ts`](tests/store/store.conformance.test.ts))
-run every case on the memory backend, and on PostgreSQL too when
+run every case on the memory backend, on `sqlite` (`jsonStorage` over
+`openTestEngine` with the codecs of
+[`src/host/store/codecs.ts`](src/host/store/codecs.ts), which nothing in `src`
+wires before the switch to `storage/v2`; the target depends on
+`sqlite:compile`), and on PostgreSQL too when
 `DORIC_TEST_DATABASE_URL` names a database: each case creates a fresh schema,
 applies the migrations of `bundles/foundation/postgres/prisma/migrations` and
 drops the schema at the end ([`tests/store/support.ts`](tests/store/support.ts)).

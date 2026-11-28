@@ -14,13 +14,19 @@ import {
 } from 'bundle/contracts';
 import pg from 'pg';
 import { createPostgres, PrismaClient } from 'postgres/testing';
+import { jsonStorage } from 'storage';
 import { createMemoryStore, memoryStorageBackend } from 'storage/memory';
+import { openTestEngine } from 'storage/testing';
 
 import type { DoricConfiguration } from '../../src/contracts/configuration.js';
 import type {
   HistoryPatch,
   HistoryReader,
 } from '../../src/contracts/executor.js';
+import {
+  runtimeCodecs,
+  runtimeStorageFiles,
+} from '../../src/host/store/codecs.js';
 import {
   createRuntimeStores,
   type RuntimeStores,
@@ -112,11 +118,12 @@ export interface Backend {
   close(): Promise<void>;
 }
 
-const counted = (
-  backend: StorageBackend,
+/** `target` with each method call counted in `calls` by its name. */
+const counted = <Target extends object>(
+  target: Target,
   calls: Map<string, number>,
-): StorageBackend =>
-  new Proxy(backend, {
+): Target =>
+  new Proxy(target, {
     get(target, property, receiver) {
       const value = Reflect.get(target, property, receiver) as unknown;
       if (typeof value !== 'function') return value;
@@ -152,6 +159,37 @@ export const memoryBackend = (
     calls,
     close: () => services.dispose(),
   };
+};
+
+/**
+ * The runtime's storage on the `sqlite` engine: one test engine, the
+ * runtime's files registered as `runtime` twice (the storage under test and
+ * the one `second()` answers, opened up front since `second()` is
+ * synchronous), each served in today's JSON shape by `jsonStorage` with the
+ * runtime's codecs. The engine declares the types from the files, so
+ * `defineType` does nothing; the counted calls are those of the JSON storage.
+ */
+export const sqliteBackend = async (): Promise<Backend> => {
+  const engine = await openTestEngine();
+  try {
+    const first = await engine.storage('runtime', runtimeStorageFiles);
+    const other = await engine.storage('runtime', runtimeStorageFiles);
+    const shaped = (storage: Omit<Storage, 'defineType'>): Storage => ({
+      ...storage,
+      defineType: () => ({ dispose: () => undefined }),
+    });
+    const calls = new Map<string, number>();
+    return {
+      name: 'sqlite',
+      storage: shaped(counted(jsonStorage(first, runtimeCodecs), calls)),
+      second: () => shaped(jsonStorage(other, runtimeCodecs)),
+      calls,
+      close: () => engine.close(),
+    };
+  } catch (error) {
+    await engine.close();
+    throw error;
+  }
 };
 
 const migrations = 'bundles/foundation/postgres/prisma/migrations';
@@ -210,13 +248,17 @@ export const postgresBackend = async (): Promise<Backend> => {
   };
 };
 
-/** The backends every store case runs on: memory, and PostgreSQL when set. */
+/**
+ * The backends every store case runs on: memory, the `sqlite` engine through
+ * `jsonStorage`, and PostgreSQL when set.
+ */
 export const backends: readonly {
   readonly name: string;
   readonly open: () => Promise<Backend>;
   readonly skip: string | false;
 }[] = [
   { name: 'memory', open: async () => memoryBackend(), skip: false },
+  { name: 'sqlite', open: sqliteBackend, skip: false },
   {
     name: 'postgres',
     open: postgresBackend,

@@ -2,7 +2,7 @@
 
 - Status: `accepted` (phases 0–3 built; phase 3 closed by the owner's decision
   A75 with T8, AC3.6 and the host and desktop end-to-end tests on `postgres`
-  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S80a built, see
+  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S80b built, see
   "Phase 4"; phases 5–8 to come)
 
 ## Problem
@@ -2001,6 +2001,26 @@ S80a's verification: `storage` TS 361 tests, all pass, with
 `tests/json.test.ts`'s 10 cases; biome clean on the changed files (12 errors
 from before the slice remain in untouched files).
 
+Slice S80b (spec version 6.72; S72–S80a committed in `96ff595b`, S80b not yet
+committed) adds `runtime`'s codecs, which completes S80.
+`bundles/runtime/runtime/src/host/store/codecs.ts` exports
+`runtimeStorageFiles` (5 files) and `runtimeCodecs`: `runtime.project/v1` and
+`runtime.thread/v1` carry the `nullFields` of their nullable fields, `owner`
+among them (Q5), and `runtime.thread/v1`'s local `pending` adapter turns the
+array into `{prompts}` and back (Q1); the other types and the stream
+`runtime.thread.events/` use plain codecs. Nothing in `src` or `app` imports it
+before S84 (AC4.21). `tests/store/support.ts` gains a `sqlite` backend
+(`jsonStorage` over `openTestEngine`), on which every `tests/store` case and
+`tests/domain/queue-revision.test.ts` also run; `tests/store/codecs.test.ts`
+holds tests 11–14, test 14 proving T4.9's `queryAll` clause through `runtime`'s
+own `queryAll` (Q3). On `storage/v2` an event that is not a JSON object is
+refused with `invalid_input` and nothing is appended, where `storage/v1` stored
+it as `type: 'unknown'`; after the switch (S84) `runtime` behaves so.
+
+S80b's verification: `runtime` 876 tests, 806 pass, 0 fail, 70 skipped (the
+PostgreSQL cases, without `DORIC_TEST_DATABASE_URL`); `storage` 362 of 362;
+biome and tsc clean.
+
 ## Evolution
 
 - 2026-11-22: phase 0 of
@@ -3343,3 +3363,9 @@ sandbox pool` then `Sandbox pool configured` with the `logSandboxPool`
   `packages/storage`, keeping `null` in a `google.protobuf.Value` field and
   never entering `google.protobuf.*` messages (Q2), no `queryAll` export (Q3),
   `nullFields` checked at construction (Q4); S80 split into S80a and S80b.
+- 2026-11-28: phase 4, slice S80b, of
+  [the spec](../designs/grpc-processes.md) (version 6.72), not yet committed;
+  S72–S80a committed in `96ff595b`: `runtime`'s codecs in
+  `src/host/store/codecs.ts`, not wired before S84, and a `sqlite` backend for
+  the store tests; a non-object event is refused with `invalid_input` on
+  `storage/v2` instead of being stored as unknown. S80 is complete.

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 
+import { isContractError } from 'bundle/contracts';
+
 import type { Thread, ThreadEvent } from '../../src/contracts/model.js';
 import { createdKey, threadEventsStream } from '../../src/contracts/storage.js';
 import { onEventAppended } from '../../src/host/appends.js';
@@ -464,7 +466,7 @@ storeTest(
 
 storeTest(
   'serializes event sequences across independent clients and rolls back failed insertion',
-  async ({ projects, threads, second }) => {
+  async ({ projects, threads, second, backend }) => {
     const { project } = await projects.create('Project', snapshot(), 'blue');
     const { thread } = await threads.create(
       project.id,
@@ -516,10 +518,20 @@ storeTest(
       'event',
       'createdAt',
     ]);
-    assert.equal(
-      (await threads.appendEvent(thread.id, promptId, 'plain')).type,
-      'unknown',
-    );
+    if (backend.name === 'sqlite') {
+      // storage/v2 carries the event as a `google.protobuf.Struct`: a
+      // non-object event violates the contract and nothing is appended.
+      await assert.rejects(
+        threads.appendEvent(thread.id, promptId, 'plain'),
+        (error) => isContractError(error) && error.code === 'invalid_input',
+      );
+      assert.equal((await threads.find(thread.id))?.thread.lastSequence, 13);
+    } else {
+      assert.equal(
+        (await threads.appendEvent(thread.id, promptId, 'plain')).type,
+        'unknown',
+      );
+    }
   },
 );
 

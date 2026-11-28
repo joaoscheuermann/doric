@@ -180,6 +180,11 @@ describe('jsonCodec', () => {
     assert.deepEqual(json.items, [{ name: 'a', finishedAt: null }]);
     assert.deepEqual(json.data, { a: null, b: { c: null } });
   });
+
+  // 2b
+  test('a nullFields path that names no field throws at construction', () => {
+    assert.throws(() => jsonCodec(JsonRecordSchema, { nullFields: ['nope'] }));
+  });
 });
 
 describe('jsonStorage over the sqlite engine', () => {
