@@ -256,7 +256,7 @@ const runFresh = async (
   const skills = await recordedSkills();
   const { transport, bodies } = capturingTransport(stream);
   const provider = configuration.providers.find(
-    ({ id }) => id === configuration.models.execution.providerId,
+    ({ id }) => id === configuration.models.execution?.providerId,
   );
   assert.ok(provider);
   const languageModel = createProviderForKind(

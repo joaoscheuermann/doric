@@ -85,7 +85,8 @@ export type AutoArchive = {
 export type Configuration = {
   readonly providers: readonly ProviderConfiguration[];
   readonly models: {
-    readonly execution: ModelExecution;
+    /** The default execution; absent when none is chosen. */
+    readonly execution?: ModelExecution;
   };
   readonly execution: {
     readonly maxTurns: number;

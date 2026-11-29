@@ -57,7 +57,8 @@ type Ready = {
   readonly status: 'ready';
   readonly error?: unknown;
   readonly reloading: boolean;
-  readonly execution: Execution;
+  /** Absent with no default execution and no stored `providerId` (1.2.0). */
+  readonly execution?: Execution;
   readonly icon?: string;
   readonly value: string;
   readonly listsModels: boolean;
@@ -70,6 +71,12 @@ type Ready = {
 type View =
   | {
       readonly status: 'loading';
+      readonly error?: unknown;
+      readonly reloading: boolean;
+    }
+  | {
+      /** settings.models/v1 1.2.0: a configuration with no provider was read. */
+      readonly status: 'unconfigured';
       readonly error?: unknown;
       readonly reloading: boolean;
     }
@@ -385,7 +392,7 @@ test('T6.3-3: a stored model no provider lists comes first in its provider group
   const view = ready(
     models.view({ providerId: 'openrouter', model: 'unlisted/model' }),
   );
-  assert.equal(view.execution.model, 'unlisted/model');
+  assert.equal(view.execution?.model, 'unlisted/model');
   assert.equal(view.groups.length, 1);
   assert.deepEqual(
     view.groups[0]?.choices.map((choice) => choice.label),
@@ -402,8 +409,8 @@ test('T6.3-3: a stored model on a provider no longer configured is shown in a gr
   const view = ready(
     models.view({ providerId: 'gone', model: 'old/model', effort: 'low' }),
   );
-  assert.equal(view.execution.providerId, 'gone');
-  assert.equal(view.execution.model, 'old/model');
+  assert.equal(view.execution?.providerId, 'gone');
+  assert.equal(view.execution?.model, 'old/model');
   assert.equal(view.groups.length, 2);
   const own = view.groups.find((group) =>
     group.choices.some((choice) => choice.label === 'old/model'),
@@ -528,7 +535,7 @@ test("T6.3-7: with no listed model the view asks for a typed model, on the shown
 
   const byDefault = ready(models.view());
   assert.equal(byDefault.listsModels, false);
-  assert.equal(byDefault.execution.model, 'm-1');
+  assert.equal(byDefault.execution?.model, 'm-1');
   assert.equal(byDefault.typedProviderId, 'openrouter');
 
   const onStudio = ready(models.view({ providerId: 'lmstudio', model: 'm-2' }));
@@ -536,7 +543,7 @@ test("T6.3-7: with no listed model the view asks for a typed model, on the shown
   assert.equal(onStudio.typedProviderId, 'lmstudio');
 
   const onGone = ready(models.view({ providerId: 'gone', model: 'm-3' }));
-  assert.equal(onGone.execution.model, 'm-3');
+  assert.equal(onGone.execution?.model, 'm-3');
   assert.equal(onGone.typedProviderId, 'openrouter');
 
   assert.equal(ready(models.view()).listsModels, false);
@@ -632,6 +639,85 @@ test('T6.3-8: a failed icon read gives no icons and no error', async () => {
   assert.equal(view.error, undefined);
   assert.equal(view.icon, undefined);
   assert.ok(choicesOf(view).every((choice) => choice.icon === undefined));
+  watch.dispose();
+});
+
+/* ------------------------------------------------------------------ */
+/* T-25. a provider-less configuration, and one without a default      */
+/* ------------------------------------------------------------------ */
+
+const noProvider = {
+  providers: [],
+  models: {},
+  execution: { maxTurns: 32 },
+};
+
+const noDefault = (providers: readonly unknown[] = [openrouter()]) => ({
+  providers,
+  models: {},
+  execution: { maxTurns: 32 },
+});
+
+/** The `models` of every `models/v1.icons` request the window sent. */
+const iconModels = (window: SettingsWindow): readonly (readonly string[])[] =>
+  window
+    .received('models/v1.icons')
+    .flatMap((call) => (call.input as IconsInput).requests)
+    .map((request) => request.models);
+
+test('T-25: over a configuration with no provider the view is unconfigured, stored or not, and no icon is asked', async () => {
+  const { window, models } = await open(host(noProvider));
+  const watch = await watching(models);
+
+  assert.deepEqual(models.view(), { status: 'unconfigured', reloading: false });
+  assert.deepEqual(
+    models.view({ providerId: 'openrouter', model: SONNET, effort: 'high' }),
+    { status: 'unconfigured', reloading: false },
+  );
+  assert.equal(window.received('models/v1.icons').length, 0);
+  watch.dispose();
+});
+
+test('T-25: over providers without a default execution an executionless view is ready with no execution and every choice choosable', async () => {
+  const { models } = await open(host(noDefault()));
+  const watch = await watching(models);
+
+  for (const view of [ready(models.view()), ready(models.view({}))]) {
+    assert.equal(view.execution, undefined);
+    assert.equal(view.value, '');
+    assert.deepEqual(view.efforts, []);
+    assert.equal(view.effortLabel, 'Unavailable');
+    assert.equal(view.typedProviderId, 'openrouter');
+    assert.deepEqual(
+      choicesOf(view).map((choice) => choice.label),
+      [SONNET, CODER, THINKER],
+    );
+    assert.ok(
+      choicesOf(view).every((choice) => choice.execution !== undefined),
+      'A choice carries no execution.',
+    );
+  }
+  watch.dispose();
+});
+
+test('T-25: over providers without a default execution a stored, available execution is shown', async () => {
+  const { models } = await open(host(noDefault()));
+  const watch = await watching(models);
+
+  const view = ready(models.view({ providerId: 'openrouter', model: SONNET }));
+  assert.deepEqual(view.execution, { providerId: 'openrouter', model: SONNET });
+  watch.dispose();
+});
+
+test('T-25: over providers without a default execution each icon request lists only that provider’s own models', async () => {
+  const { window, models } = await open(
+    host(noDefault([openrouter(), lmstudio([{ name: 'llama3' }])])),
+  );
+  const watch = await watching(models);
+  models.view();
+
+  assert.deepEqual(iconModels(window).at(-2), [SONNET, CODER, THINKER]);
+  assert.deepEqual(iconModels(window).at(-1), ['llama3']);
   watch.dispose();
 });
 
@@ -752,7 +838,7 @@ test('T6.3-10: no view, focus or reload sends host-config/v1.replace, a default 
   const watch = await watching(models);
 
   const view = ready(models.view());
-  assert.equal(view.execution.effort, 'none');
+  assert.equal(view.execution?.effort, 'none');
   assert.ok(view.efforts.every((effort) => effort.value !== 'none'));
   models.view({ providerId: 'openrouter', model: SONNET, effort: 'none' });
   models.view({});
@@ -934,6 +1020,7 @@ test('T6.3-14: a ready view carries exactly the keys of its type, and so do its 
     'The view',
   );
   const executionKeys = ['providerId', 'model', 'effort'];
+  assert.ok(view.execution);
   keysWithin(
     view.execution,
     executionKeys,
@@ -968,7 +1055,7 @@ test('T6.3-14: a ready view carries exactly the keys of its type, and so do its 
   watch.dispose();
 });
 
-test('T6.3-15, AC6.4: the settings manifest is 1.12.2, "The settings window.", provides settings.models/v1@1.0.0, requires no runtime.threads/v1 and asks for platform ^1.9.0', async () => {
+test('T6.3-15, AC6.4: the settings manifest is 1.13.0, "The settings window.", provides settings.models/v1@1.2.0, requires no runtime.threads/v1 and asks for platform ^1.9.0', async () => {
   const manifest = JSON.parse(
     await readFile(
       resolve(
@@ -986,14 +1073,14 @@ test('T6.3-15, AC6.4: the settings manifest is 1.12.2, "The settings window.", p
     readonly engines: { readonly doric: string };
   };
 
-  assert.equal(manifest.version, '1.12.2');
+  assert.equal(manifest.version, '1.13.0');
   assert.equal(manifest.description, 'The settings window.');
   assert.ok(
-    manifest.provides.includes('settings.models/v1@1.0.0'),
+    manifest.provides.includes('settings.models/v1@1.2.0'),
     `provides ${manifest.provides.join(', ')}`,
   );
   assert.ok(
-    manifest.provides.includes('settings.config/v1@1.1.0'),
+    manifest.provides.includes('settings.config/v1@1.3.0'),
     `provides ${manifest.provides.join(', ')}`,
   );
   assert.ok(

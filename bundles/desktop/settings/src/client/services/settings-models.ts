@@ -73,16 +73,22 @@ const executionOf = (execution: {
     : { providerId, model };
 };
 
-/** The execution a view shows: `stored` resolved, or the default without one. */
+/**
+ * The execution a view shows: `stored` resolved, or the default without one;
+ * `undefined` when `stored` resolves to `unconfigured`, or when there is no
+ * `stored` and no default execution.
+ */
 const shownExecution = (
   configuration: Configuration,
   stored: StoredExecution | undefined,
-): ModelExecution =>
-  executionOf(
-    stored === undefined
-      ? configuration.models.execution
-      : resolveThreadExecution(stored, configuration),
-  );
+): ModelExecution | undefined => {
+  if (stored === undefined) {
+    const fallback = configuration.models.execution;
+    return fallback === undefined ? undefined : executionOf(fallback);
+  }
+  const resolved = resolveThreadExecution(stored, configuration);
+  return resolved.status === 'unconfigured' ? undefined : executionOf(resolved);
+};
 
 /** The ready view of `configuration` for `stored`, its icons read from `icons`. */
 const readyView = (
@@ -92,45 +98,80 @@ const readyView = (
   state: { readonly error?: ErrorInfo; readonly reloading: boolean },
 ): ExecutionView => {
   const execution = shownExecution(configuration, stored);
-  const { providerId, model, effort } = execution;
-  const view = withExecution(configuration, execution);
+  const view =
+    execution === undefined
+      ? configuration
+      : withExecution(configuration, execution);
 
   const groups = modelGroups(view, icons).map(
     (group): ViewGroup => ({
       ...(group.label === undefined ? {} : { label: group.label }),
-      choices: group.choices.map(
-        (choice): ViewChoice => ({
-          label: choice.label,
-          value: choice.value,
-          ...(choice.icon === undefined ? {} : { icon: choice.icon }),
-          execution: executionOf(
-            selectModelChoice(view, choice.value).models.execution,
-          ),
-        }),
-      ),
+      // Every choice key names a model, so choosing it always yields an
+      // execution.
+      choices: group.choices.flatMap((choice): ViewChoice[] => {
+        const chosen = selectModelChoice(view, choice.value).models.execution;
+        return chosen === undefined
+          ? []
+          : [
+              {
+                label: choice.label,
+                value: choice.value,
+                ...(choice.icon === undefined ? {} : { icon: choice.icon }),
+                execution: executionOf(chosen),
+              },
+            ];
+      }),
     }),
   );
+  const listsModels = configuration.providers.some(
+    (provider) => (provider.models?.length ?? 0) > 0,
+  );
+  const fallbackProviderId =
+    configuration.models.execution?.providerId ??
+    configuration.providers[0]?.id ??
+    '';
+  const shared = {
+    status: 'ready' as const,
+    ...(state.error === undefined ? {} : { error: state.error }),
+    reloading: state.reloading,
+  };
+  if (execution === undefined) {
+    return {
+      ...shared,
+      value: '',
+      listsModels,
+      groups,
+      efforts: [],
+      effortLabel: 'Unavailable',
+      typedProviderId: fallbackProviderId,
+    };
+  }
+
+  const { providerId, model, effort } = execution;
   const defaultEffort = modelDefaultEffort(view, providerId, model);
   const efforts = modelEfforts(view, providerId, model)
     .filter((value) => value !== 'none')
-    .map((value) => ({
-      label: effortLabel(value),
-      value,
-      ...(value === defaultEffort ? { note: '(default)' } : {}),
-      execution: executionOf(setExecutionEffort(view, value).models.execution),
-    }));
+    .flatMap((value) => {
+      const chosen = setExecutionEffort(view, value).models.execution;
+      return chosen === undefined
+        ? []
+        : [
+            {
+              label: effortLabel(value),
+              value,
+              ...(value === defaultEffort ? { note: '(default)' } : {}),
+              execution: executionOf(chosen),
+            },
+          ];
+    });
   const icon = icons.model(providerId, model);
 
   return {
-    status: 'ready',
-    ...(state.error === undefined ? {} : { error: state.error }),
-    reloading: state.reloading,
+    ...shared,
     execution,
     ...(icon === undefined ? {} : { icon }),
     value: modelChoiceKey(providerId, model),
-    listsModels: configuration.providers.some(
-      (provider) => (provider.models?.length ?? 0) > 0,
-    ),
+    listsModels,
     groups,
     efforts,
     effortLabel:
@@ -139,7 +180,7 @@ const readyView = (
       (provider) => provider.id === providerId,
     )
       ? providerId
-      : configuration.models.execution.providerId,
+      : fallbackProviderId,
   };
 };
 
@@ -181,10 +222,12 @@ const keyOf = (stored: StoredExecution | undefined): string =>
 const requestsOf = (
   configuration: Configuration,
   stored: StoredExecution | undefined,
-): readonly IconRequest[] =>
-  modelIconRequests(
-    withExecution(configuration, shownExecution(configuration, stored)),
+): readonly IconRequest[] => {
+  const shown = shownExecution(configuration, stored);
+  return modelIconRequests(
+    shown === undefined ? configuration : withExecution(configuration, shown),
   );
+};
 
 const iconOptions = (
   requests: readonly IconRequest[],
@@ -342,10 +385,16 @@ export const createSettingsModels = ({
             ...(error === undefined ? {} : { error }),
             reloading,
           }
-        : readyView(configuration, entry.stored, icons ?? noIcons, {
-            ...(error === undefined ? {} : { error }),
-            reloading,
-          });
+        : configuration.providers.length === 0
+          ? {
+              status: 'unconfigured',
+              ...(error === undefined ? {} : { error }),
+              reloading,
+            }
+          : readyView(configuration, entry.stored, icons ?? noIcons, {
+              ...(error === undefined ? {} : { error }),
+              reloading,
+            });
     entry.computed = { inputs, view: next };
     return next;
   };

@@ -1,11 +1,11 @@
 {
   "manifestVersion": 1,
   "id": "default",
-  "version": "2.8.1",
+  "version": "2.9.0",
   "engines": { "doric": "^1.10.0" },
   "description": "The default agent: system prompt, skills, tools, model resolution and provider history.",
   "provides": [
-    "executor/v1@1.6.0",
+    "executor/v1@1.7.0",
     "default.hooks/v1@1.1.0",
     "default.agents/v1@1.1.0"
   ],

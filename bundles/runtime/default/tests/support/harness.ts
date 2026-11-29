@@ -260,7 +260,10 @@ export const workspaceService = (
   });
 
 /** `skills/v1` listing `skills` in order, each from the bundle `test`. */
-export const skillsService = (skills: readonly HarnessSkill[]) =>
+export const skillsService = (
+  skills: readonly HarnessSkill[],
+  calls?: RecordedCall[],
+) =>
   defineService(SkillsV1.id, {
     register: defineMethod({
       input: skillsMethods.register.input,
@@ -270,12 +273,14 @@ export const skillsService = (skills: readonly HarnessSkill[]) =>
     list: defineMethod({
       input: skillsMethods.list.input,
       output: skillsMethods.list.output,
-      execute: () =>
-        skills.map(({ alwaysAvailable = true, ...value }) => ({
+      execute: (input, call) => {
+        if (calls !== undefined) recorder(calls, 'list')(input, call);
+        return skills.map(({ alwaysAvailable = true, ...value }) => ({
           bundleId: 'test',
           alwaysAvailable,
           skill: value,
-        })),
+        }));
+      },
     }),
   });
 
@@ -637,12 +642,15 @@ export const bundleServices = (options: HarnessOptions) => {
   const languageModel = toLanguageModel(options.provider);
   /**
    * Every call the fake `runtime.lease/v1`, `default.skill-sources/v1`
-   * (every source together) and `runtime.workspace/v1` received.
+   * (every source together) and `runtime.workspace/v1` received, and every
+   * read of the fake `tools/v1` (`list`, `catalog`) and `skills/v1` (`list`).
    */
   const calls = {
     lease: [] as RecordedCall[],
     sources: [] as RecordedCall[],
     workspace: [] as RecordedCall[],
+    tools: [] as RecordedCall[],
+    skills: [] as RecordedCall[],
   };
   const harness = createTestServices({
     bundle: { id: 'default' },
@@ -736,19 +744,24 @@ export const bundleServices = (options: HarnessOptions) => {
         list: defineMethod({
           input: toolsMethods.list.input,
           output: toolsMethods.list.output,
-          execute: () => options.tools ?? [],
+          execute: (input, call) => {
+            recorder(calls.tools, 'list')(input, call);
+            return options.tools ?? [];
+          },
         }),
         catalog: defineMethod({
           input: toolsMethods.catalog.input,
           output: toolsMethods.catalog.output,
-          execute: async () =>
-            (options.tools ?? []).map(({ tool }) => ({
+          execute: async (input, call) => {
+            recorder(calls.tools, 'catalog')(input, call);
+            return (options.tools ?? []).map(({ tool }) => ({
               name: tool.name,
               settings: tool.settings,
-            })),
+            }));
+          },
         }),
       }),
-      skillsService(options.skills ?? []),
+      skillsService(options.skills ?? [], calls.skills),
       ...(options.lease === undefined
         ? []
         : [leaseService(options.lease, calls.lease)]),

@@ -28,6 +28,10 @@ export const chatErrorCatalog: ErrorCatalog = {
     title: 'Model unavailable',
     retryable: false,
   },
+  thread_execution_unconfigured: {
+    title: 'No model configured',
+    retryable: false,
+  },
   summarizer_failed: {
     title: 'Compaction failed',
     explanation: 'Earlier messages could not be summarized.',

@@ -1,4 +1,4 @@
-// `executor/v1` (host, 1.6.0): one prompt run and the history operations
+// `executor/v1` (host, 1.7.0): one prompt run and the history operations
 // around it. Declared by `runtime`, provided by `default`, called by
 // `runtime`. Every call carries the id of a session `runtime` opened for it
 // (`executor.session/v1`), through which the executor reads and writes the
@@ -16,6 +16,9 @@
 // 1.6.0: `run`, `compact`, `checkpoint` and `rewind` take a `sessionId`
 // instead of functions; `formats` is asynchronous; `checkpoint` and `rewind`
 // stream their history parts as chunked JSON.
+// 1.7.0: a Run whose Thread resolves to unconfigured fails with reason
+// thread_execution_unconfigured before any model request; a Compact of it
+// answers summarizer_failed.
 syntax = "proto3";
 
 package doric.executor.v1;

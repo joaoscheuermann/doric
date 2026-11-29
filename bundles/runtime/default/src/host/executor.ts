@@ -257,7 +257,10 @@ const readable = (
  * The run resolves the Thread's provider, model and effort once with
  * `resolveThreadExecution`, for its agent loop, its input modalities, its
  * `response.started` events and its automatic compaction; manual compaction
- * (`compactThread`) resolves the same way. A Thread whose stored execution is
+ * (`compactThread`) resolves the same way. A Thread that resolves to
+ * `unconfigured` (no provider, or no execution and no default) logs one
+ * warning and rejects, before any model request, with a `ContractError` whose
+ * `code` is `thread_execution_unconfigured`. A Thread whose stored execution is
  * unavailable logs one warning and rejects, before any model request, with an
  * `ContractError` whose `code` is `thread_execution_unavailable`. A Thread running
  * as an agent gets its `agentSection` before `# Agents`, is not offered the
@@ -287,6 +290,17 @@ export const runPrompt = async (
   const resume = boundary !== undefined && stored.length > boundary;
   const configuration = await ports.configuration(call);
   const execution = resolveThreadExecution(thread, configuration);
+  if (execution.status === 'unconfigured') {
+    ports.log.warn(
+      'Thread execution unconfigured',
+      { threadId: thread.id },
+      call,
+    );
+    throw new ContractError(
+      'thread_execution_unconfigured',
+      'No model is configured for this thread. Add a provider and choose a model in Settings.',
+    );
+  }
   if (execution.status === 'unavailable') {
     const { providerId, model, issue } = execution;
     ports.log.warn(

@@ -20,7 +20,8 @@ export interface FillProvider {
 export interface FillConfiguration {
   readonly providers: readonly FillProvider[];
   readonly models: {
-    readonly execution: {
+    /** The default execution; absent when none is chosen. */
+    readonly execution?: {
       readonly providerId: string;
       readonly model: string;
       readonly effort?: string;
@@ -121,13 +122,16 @@ const withCatalog = async <P extends FillProvider>(
  * operator named is kept, `none` included. A profile that names none takes
  * the catalog's default effort for the model, else its first effort other
  * than `none`. A model that lists no effort leaves the profile with none, and
- * a kind that keeps no reasonings leaves the profile as it was.
+ * a kind that keeps no reasonings leaves the profile as it was. A
+ * configuration without a default execution is returned unchanged.
  */
 export const executionProfile = (
   providers: readonly FillProvider[],
   configuration: FillConfiguration,
 ): FillConfiguration['models'] => {
-  const { providerId, model, effort } = configuration.models.execution;
+  const execution = configuration.models.execution;
+  if (execution === undefined) return configuration.models;
+  const { providerId, model, effort } = execution;
   const listed = providers
     .find((provider) => provider.id === providerId)
     ?.models?.find((entry) => entry.name === model);

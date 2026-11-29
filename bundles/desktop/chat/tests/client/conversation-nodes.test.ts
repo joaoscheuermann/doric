@@ -66,6 +66,7 @@ import {
   threadRecord,
   threadUrl,
 } from './support/fences.js';
+import { explanationOf, noticesTitled, retryOf } from './support/notices.js';
 import {
   type ChatWindow,
   openChatWindow,
@@ -889,5 +890,57 @@ describe('failed blocks keep their nodes across projections (T-15)', () => {
 
     assert.ok(serialized);
     assert.equal('error' in serialized, false);
+  });
+});
+
+// T-31 (spec providerless-config §6): a prompt that failed because nothing
+// is configured to run it is a block titled "No model configured" with the
+// run's message, and offers no Retry: the fix is in Settings, after which the
+// reader sends the prompt again from the composer.
+describe('the failed-prompt block of a Thread with no model configured (T-31)', () => {
+  const unconfiguredMessage =
+    'No model is configured for this thread. Add a provider and choose a model in Settings.';
+
+  /** One prompt that failed with `error`, the last prompt of the Thread. */
+  const failedWith = (error: Readonly<Record<string, unknown>>) => [
+    threadEvent(1, {
+      type: 'prompt.accepted',
+      text: 'Run it',
+      source: { kind: 'user' },
+    }),
+    threadEvent(2, { type: 'agent.failed', error }),
+    threadEvent(3, {
+      type: 'prompt.finished',
+      status: 'failed',
+      text: 'The prompt failed.',
+      source: { kind: 'user' },
+    }),
+  ];
+
+  test('the last prompt’s failure with a retryable code offers Retry, so the retry context names it', async () => {
+    const window = await openWith(
+      fenceProbe([]).probe,
+      failedWith({ name: 'Error', code: 'boom', message: 'it stopped' }),
+    );
+
+    const [notice] = noticesTitled(window.document, 'Prompt failed');
+    assert.ok(notice, 'the failure draws its block');
+    assert.ok(retryOf(notice), 'the last failure offers Retry');
+  });
+
+  test('T-31 a thread_execution_unconfigured failure reads "No model configured" with its message and offers no Retry', async () => {
+    const window = await openWith(
+      fenceProbe([]).probe,
+      failedWith({
+        name: 'ContractError',
+        code: 'thread_execution_unconfigured',
+        message: unconfiguredMessage,
+      }),
+    );
+
+    const [notice] = noticesTitled(window.document, 'No model configured');
+    assert.ok(notice, 'the failure is titled "No model configured"');
+    assert.equal(explanationOf(notice), unconfiguredMessage);
+    assert.equal(retryOf(notice), null, 'the failure offers Retry');
   });
 });

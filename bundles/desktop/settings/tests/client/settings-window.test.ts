@@ -1288,3 +1288,144 @@ const removeCredential = async (
   remove.click();
   await settle(40);
 };
+
+// Provider-less configuration (settings.config/v1 1.3.0, spec
+// providerless-config §8): the window over a host with no provider, or with
+// providers and no default execution.
+
+/** A configuration with no provider and no default execution. */
+const providerless = {
+  providers: [],
+  models: {},
+  execution: { maxTurns: 32 },
+};
+
+/** The models of the last configuration the window sent the host. */
+const savedModels = (window: SettingsWindow): unknown =>
+  (
+    window.received('host-config/v1.replace').at(-1)?.input as
+      | { readonly models?: unknown }
+      | undefined
+  )?.models;
+
+test('T-26 adding a catalog-listed provider to a provider-less host autosaves its first catalog model as the default execution', async () => {
+  const listed = {
+    id: 'acme',
+    label: 'Acme',
+    description: 'A kind whose models are its catalog.',
+    fields: [
+      { key: 'endpoint', label: 'Endpoint', kind: 'url', required: false },
+    ],
+    lists: ['models', 'reasonings'],
+    modelsFromCatalog: true,
+  };
+  const catalogReads: unknown[] = [];
+  opened = await openSettingsWindow({
+    host: {
+      ...host(providerless),
+      'models/v1.kinds': () => [listed],
+      'models/v1.kind': () => listed,
+      'models/v1.catalog': (input: unknown) => {
+        catalogReads.push(input);
+        return {
+          status: 'read',
+          models: [
+            {
+              id: 'acme-large',
+              reasonings: ['low', 'medium', 'high'],
+              parameters: [],
+              defaultEffort: 'medium',
+              mandatory: false,
+            },
+            {
+              id: 'acme-small',
+              reasonings: [],
+              parameters: [],
+              mandatory: false,
+            },
+          ],
+        };
+      },
+    },
+  });
+  await settle(20);
+
+  const add = opened.document.querySelector<HTMLElement>(
+    'button[aria-label="Add provider"]',
+  );
+  assert.ok(add !== null, 'The add-provider control is missing.');
+  add.click();
+  await settle(20);
+  type(field(opened, 'provider-name'), 'alpha');
+  await settle(60);
+  assert.ok(catalogReads.length > 0, 'The catalog was never read.');
+  await flush(opened);
+
+  const models = savedModels(opened) as
+    | {
+        readonly execution?: {
+          readonly providerId: string;
+          readonly model: string;
+        };
+      }
+    | undefined;
+  assert.equal(models?.execution?.providerId, 'alpha');
+  assert.equal(models?.execution?.model, 'acme-large');
+});
+
+test('T-27 over a provider-less host the Execution section says no provider is configured', async () => {
+  opened = await openSettingsWindow({
+    url: 'doric://app/settings/execution',
+    host: host(providerless),
+  });
+  await settle(20);
+
+  assert.match(
+    text(opened),
+    /No provider is configured\. Add a provider to choose the model prompts run on\./,
+  );
+  assert.ok(
+    opened.document.getElementById('execution-max-turns') !== null,
+    'The turn limit is not drawn.',
+  );
+});
+
+test('T-27 over one provider that lists no model and no default execution, typing a model autosaves it on that provider and shows the provider field', async () => {
+  opened = await openSettingsWindow({
+    url: 'doric://app/settings/execution',
+    host: host({
+      providers: [
+        {
+          id: 'openrouter',
+          kind: 'openrouter',
+          configuration: { endpoint: 'https://openrouter.ai/api/v1', token },
+          models: [],
+        },
+      ],
+      models: {},
+      execution: { maxTurns: 32 },
+    }),
+  });
+  await settle(20);
+
+  const providerField = () =>
+    opened?.document.querySelector('[aria-label="Execution provider"]') ?? null;
+  assert.equal(providerField(), null, 'A provider field is drawn.');
+  assert.match(
+    text(opened),
+    /Choose a model of the first provider\. The provider can be changed once a model is set\./,
+  );
+
+  type(field(opened, 'execution-model'), 'typed/model');
+  await settle();
+  await flush(opened);
+
+  assert.deepEqual(savedModels(opened), {
+    execution: { providerId: 'openrouter', model: 'typed/model' },
+  });
+  await settle(20);
+  assert.ok(
+    providerField() !== null,
+    'No provider field after a model is set.',
+  );
+});

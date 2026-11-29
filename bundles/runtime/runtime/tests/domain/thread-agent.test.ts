@@ -1054,3 +1054,279 @@ void test('T-8 a configuration read that rejects makes createThread and spawn re
   );
   await harness.dispose();
 });
+
+/*
+ * Provider-less configuration (runtime.threads/v1 1.11.0, spec
+ * providerless-config §4): with no default execution, a top-level Thread and
+ * a child of an executionless Thread store no execution and follow the
+ * default; a child of a Thread with a stored execution keeps it.
+ */
+
+/** The harness configuration with no default execution. */
+const noDefault: ConfigurationValue = { ...defaultConfiguration, models: {} };
+
+/** A configuration with no provider and no default execution. */
+const noProvider: ConfigurationValue = {
+  ...defaultConfiguration,
+  providers: [],
+  models: {},
+};
+
+/** A configuration whose default execution is `p2` / `m2`. */
+const p2Default: ConfigurationValue = {
+  ...defaultConfiguration,
+  providers: [
+    ...defaultConfiguration.providers,
+    { ...(openrouter as NonNullable<typeof openrouter>), id: 'p2' },
+  ],
+  models: { execution: { providerId: 'p2', model: 'm2' } },
+};
+
+/** Asserts a Thread exists and stores no provider, model or effort. */
+const assertNoExecution = (thread: Thread | undefined, what: string) => {
+  assert.ok(thread !== undefined, `${what} exists`);
+  assert.deepEqual(
+    {
+      providerId: thread.providerId,
+      model: thread.model,
+      effort: thread.effort,
+    },
+    { providerId: undefined, model: undefined, effort: undefined },
+    what,
+  );
+};
+
+/**
+ * A harness whose `parent` prompt spawns once with `options`. Until the
+ * script arms it, just before it calls `spawn`, the configuration answers
+ * `before()`; then `atSpawn` to the first read and `after` to every later
+ * one, so a second read of the spawn would see `after`.
+ */
+const armedSpawn = (
+  options: SpawnOptions | undefined,
+  before: () => ConfigurationValue,
+  atSpawn: ConfigurationValue,
+  after: ConfigurationValue,
+) => {
+  let armed: 'idle' | 'first' | 'later' = 'idle';
+  const outcome = deferred<PromiseSettledResult<SpawnedThread>>();
+  const harness = createHarness({
+    models: openrouterModels,
+    configuration: () => {
+      let value: ConfigurationValue;
+      if (armed === 'first') {
+        armed = 'later';
+        value = atSpawn;
+      } else value = armed === 'later' ? after : before();
+      return { configuration: value, revision: 1, updatedAt: epoch };
+    },
+    execute: async ({ job, tools }) => {
+      if (job.prompt !== 'parent') return 'done';
+      armed = 'first';
+      const [settled] = await Promise.allSettled([
+        Promise.resolve().then(() =>
+          options === undefined
+            ? tools.threads.spawn('task')
+            : tools.threads.spawn('task', undefined, options),
+        ),
+      ]);
+      outcome.resolve(settled as PromiseSettledResult<SpawnedThread>);
+      return 'done';
+    },
+  });
+  return { harness, outcome: outcome.promise };
+};
+
+void test('T-8 with no default execution a top-level Thread is created and stores no execution', {
+  timeout: 10_000,
+}, async () => {
+  const harness = createHarness({ configuration: answering(() => noDefault) });
+  const project = await harness.readyProject();
+  const created = await harness.service.threads.create(project.id, 'Thread');
+
+  assert.equal(created.status, 'created');
+  const thread = created.status === 'created' ? created.thread : undefined;
+  assertNoExecution(thread, 'the created Thread');
+  assertNoExecution(
+    await harness.service.threads.find(thread?.id ?? ''),
+    'the public Thread',
+  );
+  await harness.dispose();
+});
+
+void test('T-9 a reader-opened sub-thread of an executionless Thread stores no execution with no default execution', {
+  timeout: 10_000,
+}, async () => {
+  const harness = createHarness({ configuration: answering(() => noDefault) });
+  const project = await harness.readyProject();
+  const parent = await harness.createThread(project.id);
+  const child = await harness.createThread(project.id, parent.id);
+
+  assertNoExecution(child, 'the created sub-thread');
+  assertNoExecution(
+    await harness.service.threads.find(child.id),
+    'the public sub-thread',
+  );
+  await harness.dispose();
+});
+
+void test('T-9 a reader-opened sub-thread of a Thread with a stored execution stores it under a configuration with no provider', {
+  timeout: 10_000,
+}, async () => {
+  let configuration: ConfigurationValue = {
+    ...defaultConfiguration,
+    providers: [{ ...(openrouter as NonNullable<typeof openrouter>), id: 'p' }],
+    models: { execution: { providerId: 'p', model: 'm', effort: 'low' } },
+  };
+  const harness = createHarness({
+    configuration: answering(() => configuration),
+  });
+  const project = await harness.readyProject();
+  const parent = await harness.createThread(project.id);
+  configuration = noProvider;
+  const child = await harness.createThread(project.id, parent.id);
+
+  const expected = { providerId: 'p', model: 'm', effort: 'low' };
+  assertExecution(child, expected, 'the created sub-thread');
+  assertExecution(
+    await harness.service.threads.find(child.id),
+    expected,
+    'the public sub-thread',
+  );
+  await harness.dispose();
+});
+
+void test('T-9 a spawn without options from an executionless parent, with no default execution, creates a child that stores no execution from its one read', {
+  timeout: 10_000,
+}, async () => {
+  let before: ConfigurationValue = noDefault;
+  const { harness, outcome } = armedSpawn(
+    undefined,
+    () => before,
+    noDefault,
+    p2Default,
+  );
+  const project = await harness.readyProject();
+  const parent = await harness.createThread(project.id);
+  assertNoExecution(parent, 'the executionless parent');
+  // The run starts on a configuration with a default execution.
+  before = defaultConfiguration;
+  await harness.service.threads.prompt(parent.id, 'parent');
+  const settled = await outcome;
+
+  assert.equal(settled.status, 'fulfilled');
+  const threadId = settled.status === 'fulfilled' ? settled.value.threadId : '';
+  // A second configuration read in `create` would have stored `p2` / `m2`.
+  assertNoExecution(
+    await harness.service.threads.find(threadId),
+    'the spawned child',
+  );
+  await harness.dispose();
+});
+
+void test('T-9 a spawn naming a model from an executionless parent, with no default execution, is refused with the provider issue and creates no Thread', {
+  timeout: 10_000,
+}, async () => {
+  let before: ConfigurationValue = noDefault;
+  const { harness, outcome } = armedSpawn(
+    { model: 'm2' },
+    () => before,
+    noDefault,
+    p2Default,
+  );
+  const project = await harness.readyProject();
+  const parent = await harness.createThread(project.id);
+  before = defaultConfiguration;
+  await harness.service.threads.prompt(parent.id, 'parent');
+
+  assert.deepEqual(refusal(await outcome), {
+    code: 'invalid_execution',
+    message:
+      'The parent thread has no provider, and no default execution is configured.',
+    issue: 'provider',
+  });
+  assert.deepEqual(
+    (await harness.service.threads.list(project.id, 20))?.items.map(
+      ({ id }) => id,
+    ),
+    [parent.id],
+  );
+  await harness.dispose();
+});
+
+void test('T-9 a spawn without options from a parent with a stored execution, under a configuration with no provider, stores the parent’s execution', {
+  timeout: 10_000,
+}, async () => {
+  const { harness, outcome } = armedSpawn(
+    undefined,
+    () => defaultConfiguration,
+    noProvider,
+    noProvider,
+  );
+  const project = await harness.readyProject();
+  const parent = await harness.createThread(project.id);
+  await harness.service.threads.prompt(parent.id, 'parent');
+  const settled = await outcome;
+
+  assert.equal(settled.status, 'fulfilled');
+  const threadId = settled.status === 'fulfilled' ? settled.value.threadId : '';
+  assertDefaultExecution(
+    await harness.service.threads.find(threadId),
+    'the spawned child',
+  );
+  await harness.dispose();
+});
+
+void test('T-9 a spawn naming a model from a parent with a stored execution, under a configuration with no provider, is refused as before', {
+  timeout: 10_000,
+}, async () => {
+  const { harness, outcome } = armedSpawn(
+    { model: 'm2' },
+    () => defaultConfiguration,
+    noProvider,
+    noProvider,
+  );
+  const project = await harness.readyProject();
+  const parent = await harness.createThread(project.id);
+  await harness.service.threads.prompt(parent.id, 'parent');
+
+  assert.deepEqual(refusal(await outcome), {
+    code: 'invalid_execution',
+    message: 'Provider "openrouter" is not configured.',
+    issue: 'provider',
+  });
+  assert.deepEqual(
+    (await harness.service.threads.list(project.id, 20))?.items.map(
+      ({ id }) => id,
+    ),
+    [parent.id],
+  );
+  await harness.dispose();
+});
+
+void test('T-11 an executionless Thread runs on a default set later and still stores no execution after the run', {
+  timeout: 10_000,
+}, async () => {
+  const runs = recorder();
+  let configuration: ConfigurationValue = noDefault;
+  const harness = createHarness({
+    configuration: answering(() => configuration),
+    execute: async (run) => {
+      runs.record(run);
+      return 'done';
+    },
+  });
+  const project = await harness.readyProject();
+  const created = await harness.service.threads.create(project.id, 'Thread');
+  assert.equal(created.status, 'created');
+  const id = created.status === 'created' ? created.thread.id : '';
+
+  configuration = defaultConfiguration;
+  await harness.service.threads.prompt(id, 'hello');
+  await harness.waitFor(() => runs.of(id).length === 1, 'the run');
+  await harness.threadState(id, 'ready');
+
+  assert.equal(runs.of(id)[0]?.thread.providerId, undefined);
+  assertNoExecution(await harness.service.threads.find(id), 'after the run');
+  await harness.dispose();
+});

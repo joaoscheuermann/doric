@@ -24,8 +24,11 @@ export interface ExecutionConfiguration {
     }[];
   }[];
   readonly models: {
-    /** The workspace default: what a new top-level Thread stores. */
-    readonly execution: {
+    /**
+     * The workspace default: what a new top-level Thread stores; absent when
+     * none is chosen.
+     */
+    readonly execution?: {
       readonly providerId: string;
       readonly model: string;
       readonly effort?: string;
@@ -66,6 +69,13 @@ export type ResolvedThreadExecution =
       /** `''` when the Thread stores a provider but no model. */
       readonly model: string;
       readonly effort?: string;
+    }
+  | {
+      /**
+       * Nothing to run on: the configuration has no provider, or the Thread
+       * has no `providerId` and the configuration has no `models.execution`.
+       */
+      readonly status: 'unconfigured';
     };
 
 const isReasoningEffort = (value: string): value is ReasoningEffort =>
@@ -86,37 +96,22 @@ const modelEntry = (
   );
 
 /**
- * Resolves what `thread` runs on. Never throws and never reads `effort` for
- * availability.
- * - No `providerId` (a Thread created before 1.7.0): `resolved`, `source:
- *   'default'`, the default's provider with `thread.model ?? default.model`
- *   and `thread.effort ?? default.effort`; nothing is checked.
- * - `providerId` without `model`: `unavailable`, `issue: 'model'`, `model: ''`.
- * - A provider the configuration lacks, or a model a listing provider does
- *   not list: `unavailable` with that issue and the stored values.
- * - Otherwise `resolved`, `source: 'thread'`, the stored values; `effort` is
- *   omitted when the Thread stores none. The default's effort is never used.
+ * What a Thread with a stored execution runs on, by today's stored rule: `unavailable` for a missing
+ * model, an unknown provider or an unlisted model, else `resolved` with `source: 'thread'`; both
+ * carry the stored values. Never throws; ignores rule 1, which `resolveThreadExecution` applies first.
  */
-export const resolveThreadExecution = (
+export const resolveStoredThreadExecution = (
   thread: {
-    readonly providerId?: string;
+    readonly providerId: string;
     readonly model?: string;
     readonly effort?: string;
   },
   configuration: ExecutionConfiguration,
-): ResolvedThreadExecution => {
+): Extract<
+  ResolvedThreadExecution,
+  { readonly status: 'resolved' | 'unavailable' }
+> => {
   const { providerId, model, effort } = thread;
-  if (providerId === undefined) {
-    const fallback = configuration.models.execution;
-    const resolvedEffort = effort ?? fallback.effort;
-    return {
-      status: 'resolved',
-      source: 'default',
-      providerId: fallback.providerId,
-      model: model ?? fallback.model,
-      ...(resolvedEffort === undefined ? {} : { effort: resolvedEffort }),
-    };
-  }
   const stored = effort === undefined ? {} : { effort };
   if (model === undefined) {
     return {
@@ -132,6 +127,47 @@ export const resolveThreadExecution = (
     return { status: 'unavailable', issue, providerId, model, ...stored };
   }
   return { status: 'resolved', source: 'thread', providerId, model, ...stored };
+};
+
+/**
+ * Resolves what `thread` runs on. Never throws and never reads `effort` for
+ * availability. In this order:
+ * - A configuration with no provider: `unconfigured`, for every Thread.
+ * - No `providerId` and no `models.execution`: `unconfigured`, whatever
+ *   `model` or `effort` the Thread carries.
+ * - No `providerId` (a Thread created before 1.7.0): `resolved`, `source:
+ *   'default'`, the default's provider with `thread.model ?? default.model`
+ *   and `thread.effort ?? default.effort`; nothing is checked.
+ * - `providerId` without `model`: `unavailable`, `issue: 'model'`, `model: ''`.
+ * - A provider the configuration lacks, or a model a listing provider does
+ *   not list: `unavailable` with that issue and the stored values.
+ * - Otherwise `resolved`, `source: 'thread'`, the stored values; `effort` is
+ *   omitted when the Thread stores none. The default's effort is never used.
+ * The last three are `resolveStoredThreadExecution`.
+ */
+export const resolveThreadExecution = (
+  thread: {
+    readonly providerId?: string;
+    readonly model?: string;
+    readonly effort?: string;
+  },
+  configuration: ExecutionConfiguration,
+): ResolvedThreadExecution => {
+  if (configuration.providers.length === 0) return { status: 'unconfigured' };
+  const { providerId, model, effort } = thread;
+  if (providerId === undefined) {
+    const fallback = configuration.models.execution;
+    if (fallback === undefined) return { status: 'unconfigured' };
+    const resolvedEffort = effort ?? fallback.effort;
+    return {
+      status: 'resolved',
+      source: 'default',
+      providerId: fallback.providerId,
+      model: model ?? fallback.model,
+      ...(resolvedEffort === undefined ? {} : { effort: resolvedEffort }),
+    };
+  }
+  return resolveStoredThreadExecution({ ...thread, providerId }, configuration);
 };
 
 /**

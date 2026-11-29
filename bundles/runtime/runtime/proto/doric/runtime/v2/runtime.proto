@@ -257,7 +257,8 @@ message Thread {
   }];
   // The provider it runs on. Present: the Thread has a stored execution and
   // `model` is present too. Absent: a Thread created before
-  // `runtime.threads/v1` 1.7.0, which follows the workspace default.
+  // `runtime.threads/v1` 1.7.0, or created by 1.11.0 while no default
+  // execution was set; either follows the workspace default.
   optional string provider_id = 23;
   // When it was archived (ISO-8601); absent unless archived.
   optional string archived_at = 24;

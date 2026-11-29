@@ -176,8 +176,10 @@ void test('the manifest provides and requires exactly the stage 5 contracts', as
 
   // Bundle isolation step 7(c): the first runtime contract and the runtime's
   // terminal contract leave with the nine lease reads, so the bundle is the
-  // major 3.0.0 and no longer watches terminal/v1 or resources/v1.
-  assert.equal(manifest.version, '3.0.0');
+  // major 3.0.0 and no longer watches terminal/v1 or resources/v1. The
+  // provider-less configuration (runtime.threads/v1 1.11.0) is a contract
+  // minor, so the bundle is 3.1.0.
+  assert.equal(manifest.version, '3.1.0');
   // S62c (§2.3): the runtime calls the agent through executor/v1 when an
   // executor is there, and serves it executor.session/v1, so the runtime no
   // longer requires the executor that requires it back.
@@ -193,8 +195,9 @@ void test('the manifest provides and requires exactly the stage 5 contracts', as
     // retry; 1.5.0: a bundle's instruction and restarting a failed child;
     // 1.6.0: spawn options (agent, model, effort); 1.7.0: a Thread's own
     // provider, model and effort, and setThreadExecution; 1.8.0: archive,
-    // restore, pin and view.
-    `${RuntimeThreadsV1.id}@1.10.0`,
+    // restore, pin and view; 1.11.0: with no default execution, a new
+    // Thread stores no execution.
+    `${RuntimeThreadsV1.id}@1.11.0`,
     // 1.1.0: withThread (stage 10 R-5.2).
     // 1.2.0: location
     `${RuntimeWorkspaceV1.id}@1.3.0`,

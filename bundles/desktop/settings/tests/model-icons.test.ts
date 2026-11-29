@@ -64,6 +64,29 @@ describe('the icons a configuration asks for', () => {
     ]);
   });
 
+  test('T-23 icon requests of a configuration without a default execution list each provider with its own models only', () => {
+    const configuration: Configuration = {
+      providers: [openrouter, lmstudio],
+      models: {},
+      execution: { maxTurns: 8 },
+    };
+
+    assert.deepEqual(modelIconRequests(configuration), [
+      {
+        providerId: 'openrouter',
+        kind: 'openrouter',
+        configuration: openrouter.configuration,
+        models: ['anthropic/claude-sonnet-4', 'acme/coder-7b'],
+      },
+      {
+        providerId: 'lmstudio',
+        kind: 'openai',
+        configuration: { endpoint: 'http://localhost:1234/v1' },
+        models: ['llama3'],
+      },
+    ]);
+  });
+
   test('icon requests leave out names longer than 512 characters and ask for at most 1000', () => {
     const tooLong = 'x'.repeat(513);
     const names = Array.from({ length: 1001 }, (_, index) => `model-${index}`);

@@ -472,7 +472,6 @@ export const configurationIssue = (
   kinds: readonly ProviderKind[],
 ): string | undefined => {
   const { providers } = configuration;
-  if (providers.length === 0) return 'Add at least one provider.';
 
   const ids = new Set<string>();
   for (const provider of providers) {
@@ -491,20 +490,23 @@ export const configurationIssue = (
     if (issue !== undefined) return issue;
   }
 
-  const { effort, model, providerId } = configuration.models.execution;
-  if (!ids.has(providerId)) return 'Choose the provider that runs prompts.';
-  if (model.trim() === '' || Array.from(model).length > modelLimit) {
-    return `Enter a model between 1 and ${modelLimit} characters.`;
-  }
-  // A model that lists no efforts cannot be told one, so the profile carries
-  // none; a model that lists them needs the choice among them, and no profile
-  // may name an effort outside the set every endpoint agrees on.
-  const efforts = modelEfforts(configuration, providerId, model);
-  if (effort !== undefined && !reasoningEfforts.includes(effort)) {
-    return 'Choose a reasoning effort.';
-  }
-  if (efforts.length > 0 && effort === undefined) {
-    return 'Choose a reasoning effort.';
+  const execution = configuration.models.execution;
+  if (execution !== undefined) {
+    const { effort, model, providerId } = execution;
+    if (!ids.has(providerId)) return 'Choose the provider that runs prompts.';
+    if (model.trim() === '' || Array.from(model).length > modelLimit) {
+      return `Enter a model between 1 and ${modelLimit} characters.`;
+    }
+    // A model that lists no efforts cannot be told one, so the profile carries
+    // none; a model that lists them needs the choice among them, and no profile
+    // may name an effort outside the set every endpoint agrees on.
+    const efforts = modelEfforts(configuration, providerId, model);
+    if (effort !== undefined && !reasoningEfforts.includes(effort)) {
+      return 'Choose a reasoning effort.';
+    }
+    if (efforts.length > 0 && effort === undefined) {
+      return 'Choose a reasoning effort.';
+    }
   }
   if (
     !Number.isInteger(configuration.execution.maxTurns) ||
@@ -920,15 +922,28 @@ export const applyProviderDraft = (
 ): AppliedProviderDraft | undefined => {
   if (providerIssue(draft, kind, credentials) !== undefined) return undefined;
   const provider = providerFromDraft(draft, kind);
-  if (draft.index === undefined) {
-    return {
-      configuration: addProvider(configuration, provider),
-      draft: { ...draft, index: configuration.providers.length },
-    };
-  }
+  const written =
+    draft.index === undefined
+      ? addProvider(configuration, provider)
+      : replaceProvider(configuration, draft.index, provider);
+  // A configuration without a default execution takes the first model of a
+  // provider that lists one, so the first provider makes prompts runnable.
+  const first = provider.models?.[0];
+  const next =
+    written.models.execution === undefined && first !== undefined
+      ? {
+          ...written,
+          models: {
+            execution: modelProfile(written, provider.id, first.name),
+          },
+        }
+      : written;
   return {
-    configuration: replaceProvider(configuration, draft.index, provider),
-    draft,
+    configuration: next,
+    draft:
+      draft.index === undefined
+        ? { ...draft, index: configuration.providers.length }
+        : draft,
   };
 };
 
@@ -945,9 +960,9 @@ export const isSameConfiguration = (
   left.providers.every((provider, index) =>
     isSameProvider(provider, right.providers[index]),
   ) &&
-  left.models.execution.providerId === right.models.execution.providerId &&
-  left.models.execution.model === right.models.execution.model &&
-  left.models.execution.effort === right.models.execution.effort &&
+  left.models.execution?.providerId === right.models.execution?.providerId &&
+  left.models.execution?.model === right.models.execution?.model &&
+  left.models.execution?.effort === right.models.execution?.effort &&
   left.execution.maxTurns === right.execution.maxTurns &&
   left.execution.maxToolResultChars === right.execution.maxToolResultChars &&
   isSameContextCompaction(
@@ -1198,16 +1213,19 @@ export const credentialDraftOf = (credential: Credential): CredentialDraft => ({
   ...(credential.email === undefined ? {} : { email: credential.email }),
 });
 
-/** The configuration with the execution model pointed at one provider. */
+/**
+ * The configuration with the execution model pointed at one provider; without
+ * an execution model, the configuration unchanged.
+ */
 const withExecutionProvider = (
   configuration: Configuration,
   providerId: string,
-): Configuration => ({
-  ...configuration,
-  models: {
-    execution: { ...configuration.models.execution, providerId },
-  },
-});
+): Configuration => {
+  const execution = configuration.models.execution;
+  return execution === undefined
+    ? configuration
+    : { ...configuration, models: { execution: { ...execution, providerId } } };
+};
 
 /**
  * Appends a provider to the list. It is written whole rather than patched in
@@ -1238,7 +1256,7 @@ export const updateProvider = (
   );
   const next = { ...configuration, providers };
   const renamed = patch.id !== undefined && patch.id !== provider.id;
-  return renamed && configuration.models.execution.providerId === provider.id
+  return renamed && configuration.models.execution?.providerId === provider.id
     ? withExecutionProvider(next, patch.id)
     : next;
 };
@@ -1248,8 +1266,8 @@ export const updateProvider = (
  * A row is not addressable by id yet: an added row has none, and a row being
  * typed may carry a duplicate, so an id would remove two rows at once. The
  * execution model must keep naming a configured provider, so when the removed
- * row was the referenced one the reference moves to the first row left, or to
- * none when the list empties.
+ * row was the referenced one the reference moves to the first row left; when
+ * the list empties, no execution model is left.
  */
 export const removeProvider = (
   configuration: Configuration,
@@ -1262,8 +1280,10 @@ export const removeProvider = (
     (_, current) => current !== index,
   );
   const next = { ...configuration, providers };
-  return configuration.models.execution.providerId === removed.id
-    ? withExecutionProvider(next, providers[0]?.id ?? '')
+  const first = providers[0];
+  if (first === undefined) return { ...next, models: {} };
+  return configuration.models.execution?.providerId === removed.id
+    ? withExecutionProvider(next, first.id)
     : next;
 };
 
@@ -1400,7 +1420,7 @@ export const modelGroups = (
 ): readonly ModelGroup[] => {
   // One provider needs no naming: its models are the only ones there are.
   const single = configuration.providers.length === 1;
-  const { providerId, model } = configuration.models.execution;
+  const execution = configuration.models.execution;
   const choiceOf = (owner: string, name: string): ModelChoice => {
     const icon = icons.model(owner, name);
     return {
@@ -1416,8 +1436,9 @@ export const modelGroups = (
     ),
   }));
 
-  if (model === '') return groups;
+  if (execution === undefined || execution.model === '') return groups;
 
+  const { providerId, model } = execution;
   const current = modelChoiceKey(providerId, model);
   if (
     groups.some((group) =>
@@ -1444,7 +1465,9 @@ export const modelGroups = (
 export const enableExecutionReasoning = (
   configuration: Configuration,
 ): Configuration => {
-  const { effort, providerId, model } = configuration.models.execution;
+  const execution = configuration.models.execution;
+  if (execution === undefined) return configuration;
+  const { effort, providerId, model } = execution;
   if (effort !== undefined && effort !== 'none') return configuration;
 
   const enabled = modelStartEffort(configuration, providerId, model);
@@ -1475,13 +1498,28 @@ const modelProfile = (
  * provider — resolves the effort to the one the new model starts at, so a switch
  * never leaves the profile naming an effort that model does not list, and uses an
  * active effort whenever the new model offers one. Patching anything else leaves
- * the choice as it stands; a model that lists no effort carries none.
+ * the choice as it stands; a model that lists no effort carries none. Without
+ * an execution, a patch naming a non-empty model writes it on the patch's
+ * provider, else the first provider; any other patch changes nothing.
  */
 export const updateModel = (
   configuration: Configuration,
   patch: Partial<ModelExecution>,
 ): Configuration => {
   const current = configuration.models.execution;
+  if (current === undefined) {
+    if (patch.model === undefined || patch.model === '') return configuration;
+    return {
+      ...configuration,
+      models: {
+        execution: modelProfile(
+          configuration,
+          patch.providerId ?? configuration.providers[0]?.id ?? '',
+          patch.model,
+        ),
+      },
+    };
+  }
   const chosen = { ...current, ...patch };
   const sameModel =
     chosen.providerId === current.providerId && chosen.model === current.model;
@@ -1511,7 +1549,9 @@ export const setExecutionEffort = (
 ): Configuration => {
   if (effort !== undefined) return updateModel(configuration, { effort });
 
-  const { providerId, model } = configuration.models.execution;
+  const execution = configuration.models.execution;
+  if (execution === undefined) return configuration;
+  const { providerId, model } = execution;
   return {
     ...configuration,
     models: { execution: { providerId, model } },

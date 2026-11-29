@@ -138,11 +138,23 @@ export const threadDocumentSchema = z
       })
       .strict()
       .optional(),
-    /** The resolved model; absent on documents written before runtime.thread/v1 1.1.0. */
+    /**
+     * The resolved model; absent on documents written before
+     * runtime.thread/v1 1.1.0, or on a Thread created while the configuration
+     * had no default execution (runtime.threads/v1 1.11.0).
+     */
     model: z.string().optional(),
-    /** The resolved effort; absent on documents written before runtime.thread/v1 1.1.0. */
+    /**
+     * The resolved effort; absent on documents written before
+     * runtime.thread/v1 1.1.0, or on a Thread created while the configuration
+     * had no default execution (runtime.threads/v1 1.11.0).
+     */
     effort: z.enum(reasoningEfforts).optional(),
-    /** The Thread's provider; absent on documents written before runtime.thread/v1 1.2.0. */
+    /**
+     * The Thread's provider; absent on documents written before
+     * runtime.thread/v1 1.2.0, or on a Thread created while the configuration
+     * had no default execution (runtime.threads/v1 1.11.0).
+     */
     providerId: z.string().optional(),
     /** runtime.thread/v1 1.3.0: present while archived. */
     archive: z

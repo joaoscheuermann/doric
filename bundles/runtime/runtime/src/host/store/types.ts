@@ -167,15 +167,16 @@ export interface ThreadStore {
    * A child inherits its parent's working directory and hint as a snapshot.
    * `execution` and `agent` are already resolved: the store writes
    * `providerId`, `model`, `effort` when present, and `agent` when given,
-   * as given, and never inherits, resolves or defaults any of them. The
-   * returned record's `thread` carries `agent` without instructions, and its
-   * `instructions` field carries them. Rejects as before on an inactive
-   * Project or an invalid parent.
+   * as given, and never inherits, resolves or defaults any of them.
+   * `execution` absent: the Thread stores no execution and follows the
+   * default. The returned record's `thread` carries `agent` without
+   * instructions, and its `instructions` field carries them. Rejects as
+   * before on an inactive Project or an invalid parent.
    */
   create(
     projectId: string,
     name: string,
-    execution: ThreadExecution,
+    execution: ThreadExecution | undefined,
     parentThreadId?: string,
     inherit?: { readonly cwd: string; readonly cwdRepo?: CwdRepo },
     origin?: ThreadOrigin,

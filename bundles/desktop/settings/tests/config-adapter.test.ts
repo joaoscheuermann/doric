@@ -412,6 +412,39 @@ describe('the auto-archive policy', () => {
   });
 });
 
+describe('a configuration without a default execution', () => {
+  const executionless: Configuration = { ...configuration, models: {} };
+
+  test('T-24 a save sends models: {} to host-config/v1.replace', async () => {
+    let sent: unknown;
+
+    await settingsOver(
+      {
+        replace: (input) => {
+          sent = input;
+          return { status: 'replaced', config: stored(executionless, 5) };
+        },
+      },
+      async (api) => {
+        await api.config.update(executionless);
+      },
+    );
+
+    assert.deepEqual((sent as { readonly models?: unknown }).models, {});
+  });
+
+  test('T-24 a read of a host answering models: {} is a configuration without models.execution', async () => {
+    await settingsOver(
+      { current: () => stored(executionless, 3) },
+      async (api) => {
+        const read = await api.config.get();
+        assert.deepEqual(read.configuration.models, {});
+        assert.deepEqual(read, stored(executionless, 3));
+      },
+    );
+  });
+});
+
 describe('reading the configuration', () => {
   test('reads the stored configuration, its revision and update time', async () => {
     const value = {

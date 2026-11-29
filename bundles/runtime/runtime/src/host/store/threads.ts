@@ -720,11 +720,15 @@ export const createThreadStore = (
           startedAt: null,
           finishedAt: null,
           ...(agent === undefined ? {} : { agent }),
-          model: execution.model,
-          ...(execution.effort === undefined
+          ...(execution === undefined
             ? {}
-            : { effort: execution.effort }),
-          providerId: execution.providerId,
+            : {
+                model: execution.model,
+                ...(execution.effort === undefined
+                  ? {}
+                  : { effort: execution.effort }),
+                providerId: execution.providerId,
+              }),
           createdKey: createdKey(at, id),
         };
         return {

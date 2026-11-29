@@ -31,7 +31,12 @@ type SettingsExecutionProps = {
  * choice here reaches a Project that is already running.
  */
 export function SettingsExecution({ draft, onChange }: SettingsExecutionProps) {
-  const { effort, model, providerId } = draft.models.execution;
+  // Without a default execution nothing is chosen yet: a model is typed or
+  // picked on the first provider, and the provider field waits for one.
+  const execution = draft.models.execution;
+  const providerId = execution?.providerId ?? draft.providers[0]?.id ?? '';
+  const model = execution?.model ?? '';
+  const effort = execution?.effort;
   const maxTurns = draft.execution.maxTurns;
   // The selected provider may hold the models it offers, and each model its own
   // reasoning efforts. When the model lists them they become the choices; when
@@ -50,64 +55,87 @@ export function SettingsExecution({ draft, onChange }: SettingsExecutionProps) {
     value,
   }));
 
-  return (
-    <FieldGroup>
+  const choosing =
+    execution === undefined && draft.providers.length === 0 ? (
       <Field>
-        <FieldLabel>Provider</FieldLabel>
-        <ChoicePicker
-          ariaLabel="Execution provider"
-          choices={draft.providers.map((provider, index) => ({
-            label: providerLabel(provider, index),
-            value: provider.id,
-          }))}
-          value={providerId}
-          onSelect={(next) =>
-            onChange(updateModel(draft, { providerId: next }))
-          }
-        />
         <FieldDescription>
-          The configured provider every prompt is sent to.
+          No provider is configured. Add a provider to choose the model prompts
+          run on.
         </FieldDescription>
       </Field>
-      <Field>
-        <FieldLabel htmlFor="execution-model">Model</FieldLabel>
-        {models.length === 0 ? (
-          <Input
-            id="execution-model"
-            value={model}
-            onChange={(event) =>
-              onChange(updateModel(draft, { model: event.target.value }))
+    ) : (
+      <>
+        {execution === undefined ? (
+          <Field>
+            <FieldDescription>
+              Choose a model of the first provider. The provider can be changed
+              once a model is set.
+            </FieldDescription>
+          </Field>
+        ) : (
+          <Field>
+            <FieldLabel>Provider</FieldLabel>
+            <ChoicePicker
+              ariaLabel="Execution provider"
+              choices={draft.providers.map((provider, index) => ({
+                label: providerLabel(provider, index),
+                value: provider.id,
+              }))}
+              value={providerId}
+              onSelect={(next) =>
+                onChange(updateModel(draft, { providerId: next }))
+              }
+            />
+            <FieldDescription>
+              The configured provider every prompt is sent to.
+            </FieldDescription>
+          </Field>
+        )}
+        <Field>
+          <FieldLabel htmlFor="execution-model">Model</FieldLabel>
+          {models.length === 0 ? (
+            <Input
+              id="execution-model"
+              value={model}
+              onChange={(event) =>
+                onChange(updateModel(draft, { model: event.target.value }))
+              }
+            />
+          ) : (
+            <ChoicePicker
+              ariaLabel="Execution model"
+              choices={models.map((entry) => ({
+                label: entry.name,
+                value: entry.name,
+              }))}
+              value={model}
+              onSelect={(next) => onChange(updateModel(draft, { model: next }))}
+            />
+          )}
+        </Field>
+        <Field>
+          <FieldLabel>Reasoning effort</FieldLabel>
+          <ChoicePicker
+            ariaLabel="Reasoning effort"
+            choices={efforts}
+            emptyLabel="Not offered by this model"
+            value={effort ?? ''}
+            onSelect={(next) =>
+              onChange(updateModel(draft, { effort: next as ReasoningEffort }))
             }
           />
-        ) : (
-          <ChoicePicker
-            ariaLabel="Execution model"
-            choices={models.map((entry) => ({
-              label: entry.name,
-              value: entry.name,
-            }))}
-            value={model}
-            onSelect={(next) => onChange(updateModel(draft, { model: next }))}
-          />
-        )}
-      </Field>
-      <Field>
-        <FieldLabel>Reasoning effort</FieldLabel>
-        <ChoicePicker
-          ariaLabel="Reasoning effort"
-          choices={efforts}
-          emptyLabel="Not offered by this model"
-          value={effort ?? ''}
-          onSelect={(next) =>
-            onChange(updateModel(draft, { effort: next as ReasoningEffort }))
-          }
-        />
-        <FieldDescription>
-          {efforts.length === 0
-            ? 'This model does not list the reasoning efforts it accepts, so no effort is sent with a prompt.'
-            : 'The efforts this model lists in the provider catalog.'}
-        </FieldDescription>
-      </Field>
+          <FieldDescription>
+            {efforts.length === 0
+              ? 'This model does not list the reasoning efforts it accepts, so no effort is sent with a prompt.'
+              : 'The efforts this model lists in the provider catalog.'}
+          </FieldDescription>
+        </Field>
+      </>
+    );
+
+  return (
+    <FieldGroup>
+      {choosing}
       <Field>
         <FieldLabel htmlFor="execution-max-turns">Turn limit</FieldLabel>
         <Input

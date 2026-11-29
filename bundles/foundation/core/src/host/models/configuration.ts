@@ -8,8 +8,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 /**
  * The providers and the revision of what `prepare` received: a stored
  * snapshot (`{ configuration, revision, updatedAt }`) or a bare configuration
- * a replacement is about to store. Throws an `Error` when the configuration
- * lists no providers or a provider is malformed.
+ * a replacement is about to store. Throws an `Error` when `providers` is not
+ * an array or a provider is malformed; an empty `providers` is accepted, and
+ * a stored snapshot with none makes no provider active.
  */
 export const preparedOf = (
   input: Readonly<Record<string, unknown>>,

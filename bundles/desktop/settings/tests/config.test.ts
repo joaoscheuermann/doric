@@ -203,10 +203,34 @@ describe('configuration rules', () => {
     );
   });
 
-  test('requires at least one provider', () => {
+  test('T-19 accepts a configuration with no provider and no default execution', () => {
     assert.equal(
-      configurationIssue(withProviders(configuration(), []), kinds),
-      'Add at least one provider.',
+      configurationIssue(
+        withProviders(configuration({ models: {} }), []),
+        kinds,
+      ),
+      undefined,
+    );
+  });
+
+  test('T-19 accepts providers without a default execution', () => {
+    assert.equal(
+      configurationIssue(configuration({ models: {} }), kinds),
+      undefined,
+    );
+  });
+
+  test('T-19 still requires a default execution to name a configured provider', () => {
+    assert.equal(
+      configurationIssue(
+        configuration({
+          models: {
+            execution: { providerId: 'gone', model: 'gpt-5', effort: 'medium' },
+          },
+        }),
+        kinds,
+      ),
+      'Choose the provider that runs prompts.',
     );
   });
 
@@ -1088,7 +1112,7 @@ describe('the execution effort follows the model it names', () => {
 
   test('keeps the chosen effort while the model lists efforts', () => {
     assert.equal(
-      updateModel(configuration(), { effort: 'high' }).models.execution.effort,
+      updateModel(configuration(), { effort: 'high' }).models.execution?.effort,
       'high',
     );
   });
@@ -1132,7 +1156,7 @@ describe('the execution effort follows the model it names', () => {
 describe('the execution profile a footer picker edits', () => {
   test('sets the effort a model lists, and clears it when none is named', () => {
     assert.equal(
-      setExecutionEffort(configuration(), 'high').models.execution.effort,
+      setExecutionEffort(configuration(), 'high').models.execution?.effort,
       'high',
     );
     assert.deepEqual(
@@ -1145,7 +1169,7 @@ describe('the execution profile a footer picker edits', () => {
     const key = modelChoiceKey('openai', 'gpt-5-mini');
 
     assert.equal(
-      selectModelChoice(configuration(), key).models.execution.model,
+      selectModelChoice(configuration(), key).models.execution?.model,
       'gpt-5-mini',
     );
     assert.deepEqual(selectModelChoice(configuration(), key).models.execution, {
@@ -1281,7 +1305,7 @@ describe('the models the execution picker offers', () => {
       effort: 'none',
     });
     assert.equal(
-      enableExecutionReasoning(off).models.execution.effort,
+      enableExecutionReasoning(off).models.execution?.effort,
       'medium',
     );
 
@@ -1335,7 +1359,7 @@ describe('provider transitions', () => {
       next.providers.map(({ id }) => id),
       ['openai', 'anthropic'],
     );
-    assert.equal(next.models.execution.providerId, 'openai');
+    assert.equal(next.models.execution?.providerId, 'openai');
   });
 
   test('patches only the addressed row', () => {
@@ -1370,7 +1394,7 @@ describe('provider transitions', () => {
     const next = updateProvider(configuration(), 0, { id: 'azure' });
 
     assert.equal(next.providers[0].id, 'azure');
-    assert.equal(next.models.execution.providerId, 'azure');
+    assert.equal(next.models.execution?.providerId, 'azure');
   });
 
   test('leaves the execution reference alone when another row is renamed', () => {
@@ -1379,7 +1403,7 @@ describe('provider transitions', () => {
     });
     const next = updateProvider(base, 1, { id: 'azure' });
 
-    assert.equal(next.models.execution.providerId, 'openai');
+    assert.equal(next.models.execution?.providerId, 'openai');
   });
 
   test('replaces every field of one row, and no other row', () => {
@@ -1396,7 +1420,7 @@ describe('provider transitions', () => {
     const next = replaceProvider(configuration(), 0, provider('azure'));
 
     assert.equal(next.providers[0].id, 'azure');
-    assert.equal(next.models.execution.providerId, 'azure');
+    assert.equal(next.models.execution?.providerId, 'azure');
   });
 
   test('leaves the configuration alone when no row is at that position', () => {
@@ -1422,7 +1446,7 @@ describe('provider transitions', () => {
       next.providers.map(({ id }) => id),
       ['anthropic'],
     );
-    assert.equal(next.models.execution.providerId, 'anthropic');
+    assert.equal(next.models.execution?.providerId, 'anthropic');
   });
 
   test('removes one of two rows that share an empty id', () => {
@@ -1453,15 +1477,15 @@ describe('provider transitions', () => {
       next.providers.map(({ id }) => id),
       ['anthropic'],
     );
-    assert.equal(next.models.execution.providerId, 'anthropic');
+    assert.equal(next.models.execution?.providerId, 'anthropic');
     assert.equal(configurationIssue(next, kinds), undefined);
   });
 
-  test('points the execution model at nothing when no provider is left', () => {
+  test('T-20 removing the last provider leaves no provider and no default execution', () => {
     const next = removeProvider(configuration(), 0);
 
     assert.deepEqual(next.providers, []);
-    assert.equal(next.models.execution.providerId, '');
+    assert.deepEqual(next.models, {});
     assert.equal(next.execution.maxTurns, 8);
   });
 });
@@ -1759,6 +1783,120 @@ describe('applying a provider draft', () => {
       applyProviderDraft(base, unnamed, kinds[0], tokens),
       undefined,
     );
+  });
+});
+
+describe('applying a provider draft without a default execution', () => {
+  const tokens = [credential('openai-credential'), credential('x-credential')];
+  /** A configuration with no provider and no default execution. */
+  const empty = withProviders(configuration({ models: {} }), []);
+  /** A provider of the listing kind that lists `a` (low, high) and `b`. */
+  const listing = (id: string): ProviderConfiguration => ({
+    ...provider(id),
+    models: [
+      { name: 'a', reasonings: ['low', 'high'] },
+      { name: 'b', reasonings: [] },
+    ],
+  });
+
+  test('T-21 a new provider that lists models selects its first model at that model’s start effort', () => {
+    const applied = applyProviderDraft(empty, listing('x'), kinds[0], tokens);
+
+    assert.deepEqual(applied?.configuration.models.execution, {
+      providerId: 'x',
+      model: 'a',
+      effort: 'low',
+    });
+  });
+
+  test('T-21 a new provider that lists no model selects nothing', () => {
+    const draft: ProviderDraft = {
+      ...emptyProviderDraft(kinds[1]),
+      id: 'local',
+      configuration: { endpoint: 'http://127.0.0.1:11434' },
+    };
+
+    const applied = applyProviderDraft(empty, draft, kinds[1], tokens);
+
+    assert.equal(applied?.configuration.providers.length, 1);
+    assert.deepEqual(applied?.configuration.models, {});
+  });
+
+  test('T-21 replacing a provider that listed no model with one that lists models selects the first model', () => {
+    const base = withProviders(empty, [
+      {
+        id: 'local',
+        kind: 'ollama',
+        configuration: { endpoint: 'http://127.0.0.1:11434' },
+      },
+    ]);
+
+    const applied = applyProviderDraft(
+      base,
+      { ...listing('x'), index: 0 },
+      kinds[0],
+      tokens,
+    );
+
+    assert.deepEqual(applied?.configuration.models.execution, {
+      providerId: 'x',
+      model: 'a',
+      effort: 'low',
+    });
+  });
+
+  test('T-21 a configuration with a default execution keeps it when a listing provider is added', () => {
+    const base = configuration();
+
+    const applied = applyProviderDraft(base, listing('x'), kinds[0], tokens);
+
+    assert.deepEqual(
+      applied?.configuration.models.execution,
+      base.models.execution,
+    );
+  });
+});
+
+describe('the execution rules without a default execution', () => {
+  /** One provider (`openai`, listing `gpt-5` at `medium`) and no default. */
+  const draft = () => configuration({ models: {} });
+
+  test('T-22 typing a model writes it on the first provider at its start effort', () => {
+    assert.deepEqual(updateModel(draft(), { model: 'x' }).models.execution, {
+      providerId: 'openai',
+      model: 'x',
+    });
+    assert.deepEqual(
+      updateModel(draft(), { model: 'gpt-5' }).models.execution,
+      {
+        providerId: 'openai',
+        model: 'gpt-5',
+        effort: 'medium',
+      },
+    );
+  });
+
+  test('T-22 a provider or an effort alone leaves the draft unchanged', () => {
+    assert.deepEqual(updateModel(draft(), { providerId: 'p' }), draft());
+    assert.deepEqual(setExecutionEffort(draft(), 'high'), draft());
+  });
+
+  test('T-22 choosing a model writes an execution', () => {
+    assert.deepEqual(
+      selectModelChoice(draft(), modelChoiceKey('p', 'm')).models.execution,
+      { providerId: 'p', model: 'm' },
+    );
+  });
+
+  test('T-22 the picker rules read a draft without a default execution', () => {
+    assert.deepEqual(modelGroups(draft()), [
+      {
+        label: undefined,
+        choices: [{ label: 'gpt-5', value: modelChoiceKey('openai', 'gpt-5') }],
+      },
+    ]);
+    assert.deepEqual(enableExecutionReasoning(draft()), draft());
+    assert.equal(isSameConfiguration(draft(), draft()), true);
   });
 });
 

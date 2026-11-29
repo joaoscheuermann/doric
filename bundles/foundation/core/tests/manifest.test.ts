@@ -4,6 +4,8 @@
 // its .proto header version, 1.5.0, and lists models.provider/v1, which its
 // host process calls, as optional. S62d3 (SK-1): `skills/v1` 1.3.0 stores a
 // skill's `allowedTools` as given, a contract minor, so core ships as 1.17.0.
+// The provider-less configuration makes the catalog fill accept a
+// configuration without a default execution, a patch: core ships as 1.17.1.
 
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -26,10 +28,10 @@ const manifest = async (): Promise<Manifest> =>
     ),
   ) as Manifest;
 
-void test('core ships as 1.17.0, provides models/v1@1.5.0 and asks for platform ^1.0.0', async () => {
+void test('core ships as 1.17.1, provides models/v1@1.5.0 and asks for platform ^1.0.0', async () => {
   const { version, provides, engines } = await manifest();
 
-  assert.equal(version, '1.17.0');
+  assert.equal(version, '1.17.1');
   assert.deepEqual(
     provides.filter((entry) => entry.startsWith('models/v1@')),
     ['models/v1@1.5.0'],

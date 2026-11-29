@@ -679,6 +679,38 @@ void test('T-20 the on-demand compact of an unavailable Thread answers summarize
   );
 });
 
+void test('T-16 the on-demand compact of an executionless Thread under a configuration without a default execution answers summarizer_failed and calls no model', async () => {
+  const requests: ProviderRequest[] = [];
+  const state = fakeThreadState();
+  seedHistory(state, {
+    messages: [
+      ...longHistory(12),
+      { role: 'user' as const, content: 'recent' },
+    ],
+  });
+  const services = bundleServices({
+    configuration: { ...testConfiguration(), models: {} },
+    provider: {
+      metadata: { id: 'provider', name: 'provider' },
+      stream: (request: ProviderRequest) => {
+        requests.push(request);
+        return summaryAnswer();
+      },
+    },
+  });
+  await services.activate();
+
+  const result = await services.executor(scope).compact({
+    thread: thread(),
+    session: state.session('compaction-unconfigured'),
+    policy: { tailMinMessages: 2, summaryMaxChars: 6000 },
+  });
+
+  assert.deepEqual(result, { status: 'failed', code: 'summarizer_failed' });
+  assert.deepEqual(services.resolved, []);
+  assert.equal(requests.length, 0);
+});
+
 /** A provider stream that fails with `error` on its first read. */
 const rejecting = (error: unknown): AsyncIterable<never> => ({
   [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(error) }),

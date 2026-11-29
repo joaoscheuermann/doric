@@ -18,7 +18,7 @@ import { z } from 'zod';
 
 import type { ModelExecution } from './configuration.js';
 
-/** What a Thread record stores of its execution; a Thread created before `runtime.threads/v1` 1.7.0 stores none of it. */
+/** What a Thread record stores of its execution; a Thread created before `runtime.threads/v1` 1.7.0, or while no default execution was set, stores none of it. */
 export interface StoredExecution {
   readonly providerId?: string;
   readonly model?: string;
@@ -59,12 +59,23 @@ export type ExecutionView =
       readonly reloading: boolean;
     }
   | {
+      /** A configuration was read and it has no provider: nothing can be chosen here. */
+      readonly status: 'unconfigured';
+      /** A failed re-read of the configuration; the arm stays until a read succeeds. */
+      readonly error?: ErrorInfo;
+      readonly reloading: boolean;
+    }
+  | {
       readonly status: 'ready';
       /** A failed re-read; the view keeps the last configuration beside it. */
       readonly error?: ErrorInfo;
       readonly reloading: boolean;
-      /** The execution shown: `stored` resolved against the configuration, or the default. */
-      readonly execution: ModelExecution;
+      /**
+       * The execution shown: `stored` resolved against the configuration, or
+       * the default. Absent when there is no default execution and `stored`
+       * has no `providerId` (or is absent).
+       */
+      readonly execution?: ModelExecution;
       /** The shown model's icon. */
       readonly icon?: string;
       /** The `value` of the shown model's choice. */
@@ -142,10 +153,15 @@ const viewSchema = z.discriminatedUnion('status', [
     reloading: z.boolean(),
   }),
   z.strictObject({
+    status: z.literal('unconfigured'),
+    error: errorInfoSchema.optional(),
+    reloading: z.boolean(),
+  }),
+  z.strictObject({
     status: z.literal('ready'),
     error: errorInfoSchema.optional(),
     reloading: z.boolean(),
-    execution: executionSchema,
+    execution: executionSchema.optional(),
     icon: z.string().optional(),
     value: z.string(),
     listsModels: z.boolean(),

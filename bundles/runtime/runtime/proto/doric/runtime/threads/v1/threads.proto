@@ -1,4 +1,4 @@
-// `runtime.threads/v1` (host, 1.10.0): the Threads of the workspace, served by
+// `runtime.threads/v1` (host, 1.11.0): the Threads of the workspace, served by
 // `runtime`. Two groups of methods share the service:
 //
 // - The controls a running parent prompt has over its direct children
@@ -17,6 +17,8 @@
 // 1.10.0: `ThreadEvents` answers the events after the cursor up to 3 MiB; a
 // cut answer's last sequence is below `last_sequence`, and the next call
 // continues there.
+// 1.11.0: with no default execution, CreateThread and Spawn create a Thread
+// that stores no execution; it follows the default.
 syntax = "proto3";
 
 package doric.runtime.threads.v1;
@@ -60,7 +62,9 @@ service ThreadsService {
   rpc Interrupt(InterruptRequest) returns (InterruptResponse);
   // Terminates a child and answers its record.
   rpc Terminate(TerminateRequest) returns (TerminateResponse);
-  // Creates a Thread, under `parentThreadId` when given.
+  // Creates a Thread, under `parentThreadId` when given. A top-level Thread,
+  // and a child of a Thread without `provider_id`, store no execution when
+  // the configuration has no default execution.
   rpc CreateThread(CreateThreadRequest) returns (CreateThreadResponse) {
     option (doric.platform.v1.method).expose = EXPOSE_DESKTOP;
   }

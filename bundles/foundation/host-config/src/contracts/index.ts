@@ -68,7 +68,8 @@ export interface ConfigurationProfile {
 export interface ConfigurationValue {
   readonly providers: readonly ConfigurationProvider[];
   readonly models: {
-    readonly execution: {
+    /** The default execution; absent when none is chosen (1.4.0). */
+    readonly execution?: {
       readonly providerId: string;
       readonly model: string;
       readonly effort?: string;
@@ -149,11 +150,13 @@ export const configurationValueSchema: z.ZodType<
     }),
   ),
   models: z.looseObject({
-    execution: z.looseObject({
-      providerId: z.string(),
-      model: z.string(),
-      effort: z.string().optional(),
-    }),
+    execution: z
+      .looseObject({
+        providerId: z.string(),
+        model: z.string(),
+        effort: z.string().optional(),
+      })
+      .optional(),
   }),
   execution: z.looseObject({
     maxTurns: z.number(),

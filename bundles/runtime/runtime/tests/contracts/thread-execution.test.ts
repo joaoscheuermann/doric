@@ -41,6 +41,11 @@ const listing: Provider = {
 
 const listed = configuration([listing]);
 
+/** `providers` with no default execution (host-config/v1 1.4.0). */
+const withoutDefault = (
+  providers: readonly Provider[],
+): ExecutionConfiguration => ({ providers, models: {} });
+
 void test('T-1 a Thread with a stored, available execution resolves to exactly what it stores', () => {
   assert.deepEqual(
     resolveThreadExecution(
@@ -182,7 +187,10 @@ void test('T-1 a legacy Thread with its own model and effort runs them on the de
     effort: 'medium',
   });
   assert.deepEqual(
-    resolveThreadExecution({ effort: 'high' }, configuration([])),
+    resolveThreadExecution(
+      { effort: 'high' },
+      configuration([{ id: 'router' }]),
+    ),
     {
       status: 'resolved',
       source: 'default',
@@ -383,5 +391,76 @@ void test('T-3 an effort the runtime does not know is not offered', () => {
       }),
     ),
     { efforts: ['low', 'high'], defaultEffort: undefined, startEffort: 'low' },
+  );
+});
+
+/*
+ * Provider-less configuration (runtime.threads/v1 1.11.0, spec
+ * providerless-config §3): a configuration with no provider, or an
+ * executionless Thread under no default execution, resolves to
+ * `unconfigured`.
+ */
+
+void test('T-7 a configuration with no provider is unconfigured for every Thread', () => {
+  const none = withoutDefault([]);
+  for (const thread of [
+    { providerId: 'router', model: 'm-1', effort: 'high' },
+    { model: 'legacy-model' },
+    {},
+  ]) {
+    assert.deepEqual(
+      resolveThreadExecution(thread, none),
+      { status: 'unconfigured' },
+      JSON.stringify(thread),
+    );
+  }
+  assert.deepEqual(
+    resolveThreadExecution(
+      { providerId: 'router', model: 'm-1' },
+      configuration([]),
+    ),
+    { status: 'unconfigured' },
+  );
+});
+
+void test('T-7 an executionless Thread under no default execution is unconfigured, whatever model or effort it carries', () => {
+  const noDefault = withoutDefault([listing]);
+  for (const thread of [{}, { model: 'm', effort: 'high' }]) {
+    assert.deepEqual(
+      resolveThreadExecution(thread, noDefault),
+      { status: 'unconfigured' },
+      JSON.stringify(thread),
+    );
+  }
+});
+
+void test('T-7 a stored, available execution resolves from the Thread under no default execution', () => {
+  assert.deepEqual(
+    resolveThreadExecution(
+      { providerId: 'router', model: 'm-1', effort: 'low' },
+      withoutDefault([listing]),
+    ),
+    {
+      status: 'resolved',
+      source: 'thread',
+      providerId: 'router',
+      model: 'm-1',
+      effort: 'low',
+    },
+  );
+});
+
+void test('T-7 a stored provider the configuration lacks is unavailable under no default execution', () => {
+  assert.deepEqual(
+    resolveThreadExecution(
+      { providerId: 'gone', model: 'm-1' },
+      withoutDefault([listing]),
+    ),
+    {
+      status: 'unavailable',
+      issue: 'provider',
+      providerId: 'gone',
+      model: 'm-1',
+    },
   );
 });

@@ -3,7 +3,9 @@
 // `chat.views/v1` (listed under `optional`), defined through `ui/v1`, on
 // platform `^1.10.0`. Phase 8 trades `mcp/v1` for the contract it declares,
 // `default.skill-sources/v1`, under `optional` — the minor 2.8.0; S62d3 ships the patch 2.8.1. What it
-// provided and required before stays.
+// provided and required before stays. The provider-less configuration's
+// `executor/v1` 1.7.0 (a Run with nothing to run on fails
+// thread_execution_unconfigured) is the minor 2.9.0.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -22,8 +24,8 @@ const manifest = JSON.parse(
 ) as Manifest;
 
 describe('the default manifest', () => {
-  test('is version 2.8.1 on platform ^1.10.0', () => {
-    assert.equal(manifest.version, '2.8.1');
+  test('is version 2.9.0 on platform ^1.10.0', () => {
+    assert.equal(manifest.version, '2.9.0');
     assert.equal(manifest.engines.doric, '^1.10.0');
   });
 
@@ -66,7 +68,7 @@ describe('the default manifest', () => {
   // version, and each requirement the range its provider now meets.
   test('keeps what it provided, required and took as optional', () => {
     assert.deepEqual(manifest.provides, [
-      'executor/v1@1.6.0',
+      'executor/v1@1.7.0',
       'default.hooks/v1@1.1.0',
       'default.agents/v1@1.1.0',
     ]);

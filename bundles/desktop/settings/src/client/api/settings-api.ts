@@ -305,7 +305,7 @@ const guardedProvider = (value: unknown): ProviderConfiguration => {
 
 const guardedExecutionModel = (
   value: unknown,
-): Configuration['models']['execution'] => {
+): NonNullable<Configuration['models']['execution']> => {
   if (
     !isPlainRecord(value) ||
     !bounded(value.providerId, maximumIdentifierLength) ||
@@ -440,7 +440,10 @@ export const desktopConfiguration = (value: unknown): ConfigurationInput => {
   const threads = guardedThreads(value.threads);
   return {
     providers: value.providers.map(guardedProvider),
-    models: { execution: guardedExecutionModel(models.execution) },
+    models:
+      models.execution === undefined
+        ? {}
+        : { execution: guardedExecutionModel(models.execution) },
     execution: { maxTurns: guardedMaxTurns(value.execution) },
     ...(gitCredentialId === undefined ? {} : { gitCredentialId }),
     ...(githubCredentialId === undefined ? {} : { githubCredentialId }),
@@ -859,7 +862,8 @@ const configurationFrom = (value: unknown): Configuration => {
     !isRecord(value) ||
     !Array.isArray(value.providers) ||
     !isRecord(value.models) ||
-    !isRecord(value.models.execution) ||
+    (value.models.execution !== undefined &&
+      !isRecord(value.models.execution)) ||
     !isRecord(value.execution) ||
     typeof value.execution.maxTurns !== 'number' ||
     (value.execution.maxToolResultChars !== undefined &&
@@ -870,13 +874,24 @@ const configurationFrom = (value: unknown): Configuration => {
     return invalidResponse();
   }
 
-  const { providerId, model, effort } = value.models.execution;
-  if (
-    typeof providerId !== 'string' ||
-    typeof model !== 'string' ||
-    (effort !== undefined && !isReasoningEffort(effort))
-  ) {
-    return invalidResponse();
+  // An absent default execution answers `models: {}`.
+  let models: Configuration['models'] = {};
+  if (isRecord(value.models.execution)) {
+    const { providerId, model, effort } = value.models.execution;
+    if (
+      typeof providerId !== 'string' ||
+      typeof model !== 'string' ||
+      (effort !== undefined && !isReasoningEffort(effort))
+    ) {
+      return invalidResponse();
+    }
+    models = {
+      execution: {
+        providerId,
+        model,
+        ...(effort === undefined ? {} : { effort }),
+      },
+    };
   }
 
   const gitCredentialId = credentialReferenceFrom(value.gitCredentialId);
@@ -886,13 +901,7 @@ const configurationFrom = (value: unknown): Configuration => {
   const threads = threadsFrom(value.threads);
   return {
     providers: value.providers.map(providerConfigurationFrom),
-    models: {
-      execution: {
-        providerId,
-        model,
-        ...(effort === undefined ? {} : { effort }),
-      },
-    },
+    models,
     execution: {
       maxTurns: value.execution.maxTurns,
       ...(value.execution.maxToolResultChars === undefined

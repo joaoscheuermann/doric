@@ -1,4 +1,4 @@
-// `settings.models/v1` (client, 1.1.0): everything the footer execution
+// `settings.models/v1` (client, 1.2.0): everything the footer execution
 // picker shows and every execution a pick yields. `settings` computes it from
 // its configuration rules; the chat draws it and writes the Thread through
 // `runtime.threads/v1`. Read only: nothing writes the default through this
@@ -6,6 +6,10 @@
 //
 // 1.1.0: `view` and `reload` are asynchronous; `subscribe` becomes the
 // stream `Watch`, whose first item is the view `View` answers.
+// 1.2.0 (built before 1.1.0): the view's unconfigured arm, and
+// ExecutionReady.execution absent with no default execution. The 1.1.0 form
+// above is planned and not built; grpc-processes gives it its number when it
+// builds it, above 1.2.0.
 syntax = "proto3";
 
 package doric.settings.models.v1;
@@ -37,7 +41,8 @@ service ModelsService {
 }
 
 // What a Thread record stores of its execution; a Thread created before
-// `runtime.threads/v1` 1.7.0 stores none of it.
+// `runtime.threads/v1` 1.7.0, or while no default execution was set, stores
+// none of it.
 message StoredExecution {
   // The stored provider; absent when none is stored.
   optional string provider_id = 1;
@@ -155,7 +160,8 @@ message ExecutionLoading {
   bool reloading = 2;
 }
 
-// The picker over a configuration that was read.
+// The picker over a configuration that was read and has at least one
+// provider.
 message ExecutionReady {
   // A failed re-read; the view keeps the last configuration beside it.
   // Absent when the last read succeeded.
@@ -163,8 +169,9 @@ message ExecutionReady {
   // Whether a read runs.
   bool reloading = 2;
   // The execution shown: the stored one resolved against the
-  // configuration, or the default.
-  ModelExecution execution = 3 [(buf.validate.field).required = true];
+  // configuration, or the default. Absent when there is no default execution
+  // and `stored` has no `provider_id` (or is absent).
+  ModelExecution execution = 3;
   // The shown model's icon; absent when it has none.
   optional string icon = 4;
   // The `value` of the shown model's choice.
@@ -181,6 +188,16 @@ message ExecutionReady {
   string typed_provider_id = 10;
 }
 
+// The picker over a configuration that was read and has no provider:
+// nothing can be chosen.
+message ExecutionUnconfigured {
+  // A failed re-read of the configuration; the arm stays until a read
+  // succeeds. Absent when the last read succeeded.
+  ErrorInfo error = 1;
+  // Whether a read runs.
+  bool reloading = 2;
+}
+
 // What the picker shows, named as today's `status`.
 message ExecutionView {
   // The view's state.
@@ -189,8 +206,10 @@ message ExecutionView {
     option (buf.validate.oneof).required = true;
     // No configuration was read yet.
     ExecutionLoading loading = 1;
-    // A configuration was read.
+    // A configuration with at least one provider was read.
     ExecutionReady ready = 2;
+    // A configuration with no provider was read.
+    ExecutionUnconfigured unconfigured = 3;
   }
 }
 

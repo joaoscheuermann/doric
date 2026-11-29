@@ -736,7 +736,7 @@ void test('serializes concurrent replacements in request order', async () => {
   await Promise.all([firstWrite, secondWrite]);
   assert.deepEqual(harness.writes, ['first', 'second']);
   assert.equal(
-    (await harness.service.current()).configuration.models.execution.model,
+    (await harness.service.current()).configuration.models.execution?.model,
     'second',
   );
 });
@@ -749,7 +749,7 @@ void test('keeps the active configuration and accepts later replacements after a
   });
   assert.deepEqual(harness.writes, []);
   assert.equal(
-    (await harness.service.current()).configuration.models.execution.model,
+    (await harness.service.current()).configuration.models.execution?.model,
     defaultConfig.models.execution.model,
   );
 
@@ -759,7 +759,7 @@ void test('keeps the active configuration and accepts later replacements after a
   );
   assert.deepEqual(harness.writes, ['recovered']);
   assert.equal(
-    (await harness.service.current()).configuration.models.execution.model,
+    (await harness.service.current()).configuration.models.execution?.model,
     'recovered',
   );
 });
@@ -776,7 +776,10 @@ void test('keeps the active configuration when persistent replacement fails', as
 
   const result = await harness.service.replace(configured('recovered'));
   assert.ok(result.status === 'replaced');
-  assert.equal(result.config.configuration.models.execution.model, 'recovered');
+  assert.equal(
+    result.config.configuration.models.execution?.model,
+    'recovered',
+  );
   assert.deepEqual(await harness.service.current(), result.config);
 });
 

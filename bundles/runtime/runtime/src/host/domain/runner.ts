@@ -7,6 +7,7 @@ import { type Sandbox, workspacePathKind } from 'sandbox';
 import {
   type ExecutionConfiguration,
   modelStartEffort,
+  resolveStoredThreadExecution,
   resolveThreadExecution,
   type ThreadExecution,
 } from '../../contracts/execution.js';
@@ -100,13 +101,33 @@ const withReasoningEffort = (execution: {
 
 /**
  * What a child of `parent` starts from: the parent's stored execution,
- * available or not, or a legacy parent's resolved one.
+ * available or not, or an executionless parent's resolved one; `undefined`
+ * when an executionless parent resolves to `unconfigured`.
  */
 const parentExecution = (
   parent: Thread,
   configuration: ExecutionConfiguration,
-): ThreadExecution =>
-  withReasoningEffort(resolveThreadExecution(parent, configuration));
+): ThreadExecution | undefined => {
+  const { providerId } = parent;
+  if (providerId !== undefined)
+    return withReasoningEffort(
+      resolveStoredThreadExecution({ ...parent, providerId }, configuration),
+    );
+  const resolved = resolveThreadExecution(parent, configuration);
+  return resolved.status === 'unconfigured'
+    ? undefined
+    : withReasoningEffort(resolved);
+};
+
+/**
+ * What a new top-level Thread stores: the workspace default, its effort kept
+ * only when one of `reasoningEfforts`; `undefined` when none is chosen.
+ */
+const defaultExecution = (
+  configuration: ExecutionConfiguration,
+): ThreadExecution | undefined =>
+  configuration.models.execution &&
+  withReasoningEffort(configuration.models.execution);
 
 /** The spawn rules: the parent's execution completed by what the spawn names. */
 const spawnExecution = (
@@ -128,13 +149,25 @@ const spawnExecution = (
   };
 };
 
-/** The rejection a refused spawn execution answers. */
+/**
+ * The rejection a refused spawn execution answers. `execution` is the refused
+ * one; `undefined` only for the `provider` refusal of a spawn whose parent has
+ * no execution to start from, answered `invalid_execution` with the message
+ * "The parent thread has no provider, and no default execution is
+ * configured.".
+ */
 const spawnRefusal = (
   refusal: ExecutionRefusal,
-  execution: ThreadExecution,
+  execution: ThreadExecution | undefined,
   configuration: ExecutionConfiguration,
 ): unknown => {
   if (refusal.kind === 'unresolvable') return refusal.error;
+  if (execution === undefined)
+    return new ContractError(
+      'invalid_execution',
+      'The parent thread has no provider, and no default execution is configured.',
+      { issue: refusal.issue },
+    );
   const { providerId, model, effort } = execution;
   const models = configuration.providers.find(
     ({ id }) => id === providerId,
@@ -796,8 +829,10 @@ export const createThreadRunner = (context: RunnerContext) => {
    * computes it inside the lock: a top-level Thread takes `models.execution`
    * (effort kept only when one of `reasoningEfforts`); a child takes its
    * parent's stored execution, available or not, or a legacy parent's
-   * resolved one. Rejects with `executionConfiguration()`'s error, creating
-   * nothing.
+   * resolved one. With no default execution, a top-level Thread, and a child
+   * of an executionless parent, store no execution; `execution: null` stores
+   * none without reading the configuration. Rejects with
+   * `executionConfiguration()`'s error, creating nothing.
    */
   const create = async (
     project: ProjectRuntime,
@@ -806,7 +841,8 @@ export const createThreadRunner = (context: RunnerContext) => {
     origin?: ThreadOrigin,
     options?: {
       readonly agent?: SpawnAgent;
-      readonly execution?: ThreadExecution;
+      /** A value is stored as given; `null` stores none; absent: computed. */
+      readonly execution?: ThreadExecution | null;
     },
   ): Promise<
     | { readonly status: 'inactive' | 'invalid_parent' }
@@ -837,15 +873,15 @@ export const createThreadRunner = (context: RunnerContext) => {
       parentThread = parent.thread;
     }
     const execution =
-      options?.execution ??
-      (parentThread === undefined
-        ? withReasoningEffort(
-            (await context.executionConfiguration()).models.execution,
-          )
-        : parentExecution(
-            parentThread,
-            await context.executionConfiguration(),
-          ));
+      options?.execution === null
+        ? undefined
+        : (options?.execution ??
+          (parentThread === undefined
+            ? defaultExecution(await context.executionConfiguration())
+            : parentExecution(
+                parentThread,
+                await context.executionConfiguration(),
+              )));
     const record = await store.create(
       project.project.id,
       name,
@@ -1609,12 +1645,24 @@ export const createThreadRunner = (context: RunnerContext) => {
         // The child's execution is computed and validated outside the lock,
         // because validation may wait on models/v1.resolve.
         const configuration = await context.executionConfiguration();
-        const child = spawnExecution(
-          parentExecution(parent.thread, configuration),
-          options,
-          configuration,
-        );
-        if (options?.model !== undefined || options?.effort !== undefined) {
+        const base = parentExecution(parent.thread, configuration);
+        if (
+          base === undefined &&
+          (options?.model !== undefined || options?.effort !== undefined)
+        )
+          throw spawnRefusal(
+            { kind: 'invalid', issue: 'provider' },
+            undefined,
+            configuration,
+          );
+        const child =
+          base === undefined
+            ? null
+            : spawnExecution(base, options, configuration);
+        if (
+          child !== null &&
+          (options?.model !== undefined || options?.effort !== undefined)
+        ) {
           const refused = await context.validateExecution(
             configuration,
             child,

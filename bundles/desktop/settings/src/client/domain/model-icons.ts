@@ -42,7 +42,7 @@ export const noIcons: IconLookup = {
 /**
  * One request per provider, in configuration order, with that provider's kind
  * and values. Each request lists the provider's own model names in list
- * order, then the execution model, when this provider is the execution
+ * order, then the execution model, when there is one, this provider is its
  * provider, the model is not empty and the provider does not list it. Names
  * longer than `MODEL_ICON_MAX_NAME` are left out, so their rows draw no icon.
  * Of what remains, only each provider's first `MODEL_ICON_MAX_MODELS` names
@@ -51,13 +51,16 @@ export const noIcons: IconLookup = {
 export const modelIconRequests = (
   configuration: Configuration,
 ): readonly IconRequest[] => {
-  const { providerId, model } = configuration.models.execution;
+  const execution = configuration.models.execution;
 
   return configuration.providers.map((provider) => {
     const listed = (provider.models ?? []).map((entry) => entry.name);
     const names =
-      provider.id === providerId && model !== '' && !listed.includes(model)
-        ? [...listed, model]
+      execution !== undefined &&
+      provider.id === execution.providerId &&
+      execution.model !== '' &&
+      !listed.includes(execution.model)
+        ? [...listed, execution.model]
         : listed;
 
     return {

@@ -657,7 +657,7 @@ describe('T5.4 an unregistered tool', () => {
 
 // Bundle isolation 5(b) change 4: `terminal` draws live terminal output, so
 // the chat reads neither `terminal/v1` nor `runtime.terminals/v1`.
-test('the chat manifest is 2.0.0 on platform ^1.10.0, provides chat.views/v1@1.2.0 and takes no terminal contract', () => {
+test('the chat manifest is 2.0.1 on platform ^1.10.0, provides chat.views/v1@1.2.0 and takes no terminal contract', () => {
   const manifest = JSON.parse(
     readFileSync('bundles/desktop/chat/manifest.json', 'utf8'),
   ) as {
@@ -667,7 +667,7 @@ test('the chat manifest is 2.0.0 on platform ^1.10.0, provides chat.views/v1@1.2
     readonly requires: readonly string[];
     readonly optional: readonly string[];
   };
-  assert.equal(manifest.version, '2.0.0');
+  assert.equal(manifest.version, '2.0.1');
   assert.deepEqual(
     [...manifest.requires, ...manifest.optional].filter(
       (entry) =>

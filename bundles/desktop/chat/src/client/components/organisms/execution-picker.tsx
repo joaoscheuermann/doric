@@ -188,14 +188,40 @@ export function ExecutionPicker({
       </div>
     );
 
+  // A configuration with no provider offers nothing to choose.
+  if (view.status === 'unconfigured')
+    return view.error === undefined ? (
+      <span className="mr-auto text-muted-foreground text-sm">
+        No model configured. Add a provider in Settings.
+      </span>
+    ) : (
+      <div className="mr-auto flex items-center gap-1">
+        <ErrorNotice
+          announce
+          catalog={chatErrorCatalog}
+          error={view.error}
+          fallbackCode="config_read_failed"
+          onRetry={reload}
+          retrying={view.reloading}
+          variant="inline"
+        />
+      </div>
+    );
+
+  // Absent: nothing is chosen yet, and the model trigger asks for a choice.
   const shown = view.execution;
   const locked = selected === undefined;
   const disabled = locked || writing !== undefined;
   const title = locked ? LOCKED_TITLE : undefined;
-  const { model, effort } = shown;
+  const model = shown?.model ?? '';
+  const effort = shown?.effort;
 
   const write = (next: ModelExecution): void => {
-    if (selected === undefined || sameExecution(next, shown)) return;
+    if (
+      selected === undefined ||
+      (shown !== undefined && sameExecution(next, shown))
+    )
+      return;
     const id = selected.id;
     setAlert((current) => (current?.threadId === id ? undefined : current));
     setWrites((entries) => new Map(entries).set(id, next));

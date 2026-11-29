@@ -346,6 +346,39 @@ void test('D19 a Run of a Thread whose stored execution is unavailable fails thr
   assert.deepEqual(callsOf(host.calls, ModelsService), []);
 });
 
+void test('T-15 a Run of an executionless Thread under a configuration without a default execution fails thread_execution_unconfigured, warns once and calls no model service', async (t) => {
+  const host = routed({
+    provider: scriptedModel([{ text: 'answer' }]).provider,
+    configuration: { ...testConfiguration(), models: {} },
+  });
+  t.after(() => host.router.control.stop());
+  await host.activate();
+
+  let thrown: unknown;
+  try {
+    await host.run('hello');
+  } catch (error) {
+    thrown = error;
+  }
+
+  assert.ok(thrown instanceof ConnectError, String(thrown));
+  assert.equal(thrown.code, Code.FailedPrecondition);
+  const error = await failureOf(Promise.reject(thrown));
+  assert.equal(error.code, 'thread_execution_unconfigured');
+  assert.equal(
+    error.message,
+    'No model is configured for this thread. Add a provider and choose a model in Settings.',
+  );
+  assert.equal(
+    host.router.logs.filter(
+      ({ level, message }) =>
+        level === 'warn' && message === 'Thread execution unconfigured',
+    ).length,
+    1,
+  );
+  assert.deepEqual(callsOf(host.calls, ModelsService), []);
+});
+
 void test('D20 a Run resolves the configured model once, before any Stream', async (t) => {
   const host = routed({
     provider: scriptedModel([{ text: 'answer' }]).provider,

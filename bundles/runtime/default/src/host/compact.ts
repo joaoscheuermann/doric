@@ -93,7 +93,8 @@ export const executionSummarizer = (options: {
 /**
  * The provider call the summarizer makes: the Thread's own provider and model
  * (`resolveThreadExecution` on `configuration`, no effort). Throws when the
- * Thread's stored execution is unavailable, or with `models/v1.resolve`'s
+ * Thread resolves to `unconfigured` (no provider, or no execution and no
+ * default) or its stored execution is unavailable, or with `models/v1.resolve`'s
  * error; `compactThread` calls it inside its `try`, so either becomes
  * `{ status: 'failed', code: 'summarizer_failed' }`.
  */
@@ -105,6 +106,10 @@ const summarizerFor = async (
   summaryMaxChars: number,
 ): Promise<ReturnType<typeof executionSummarizer>> => {
   const execution = resolveThreadExecution(thread, configuration);
+  if (execution.status === 'unconfigured')
+    throw new Error(
+      'No model is configured for this thread. Add a provider and choose a model in Settings.',
+    );
   if (execution.status === 'unavailable') {
     throw new Error(
       `The model "${execution.model}" on provider "${execution.providerId}" is not available for this thread.`,

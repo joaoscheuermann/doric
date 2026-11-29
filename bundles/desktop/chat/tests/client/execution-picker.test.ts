@@ -1288,10 +1288,124 @@ test("the read notice's Retry calls settings.models/v1.reload once and writes no
 });
 
 /* ------------------------------------------------------------------ */
+/* Provider-less configuration (settings.models/v1 1.2.0)              */
+/* ------------------------------------------------------------------ */
+
+/** A configuration with no provider was read; the last re-read failed with `error`. */
+const unconfigured =
+  (error?: unknown): World =>
+  () => ({
+    status: 'unconfigured',
+    ...(error === undefined ? {} : { error }),
+    reloading: false,
+  });
+
+/**
+ * Views over OpenRouter's listed models with no default execution: an
+ * executionless Thread shows no execution, a stored one shows itself.
+ */
+const noDefault: World = (stored) =>
+  stored?.providerId !== undefined && stored.model !== undefined
+    ? listedView(shownOf(stored, defaultOn(SONNET)))
+    : {
+        status: 'ready',
+        reloading: false,
+        value: '',
+        listsModels: true,
+        groups: [
+          {
+            choices: catalog.map((candidate) => ({
+              label: candidate.model,
+              value: key('openrouter', candidate.model),
+              ...(candidate.icon === undefined ? {} : { icon: candidate.icon }),
+              execution: startOf(candidate.model),
+            })),
+          },
+        ],
+        efforts: [],
+        effortLabel: 'Unavailable',
+        typedProviderId: 'openrouter',
+      };
+
+test('T-29 over a configuration with no provider the footer says so, draws no model picker and writes nothing', async () => {
+  const { window } = await openWith({
+    host: { 'runtime.threads/v1.setThreadExecution': updated },
+    models: settingsModels(unconfigured()),
+    workspace: workspaceOf(thread('t-1', {})),
+  });
+
+  const footer = window.document.querySelector('chat-execution-picker');
+  assert.match(
+    footer?.textContent ?? '',
+    /No model configured\. Add a provider in Settings\./,
+  );
+  assert.equal(
+    window.document.querySelector(
+      'chat-execution-picker [aria-label="Execution model"]',
+    ),
+    null,
+    'An execution model control is drawn.',
+  );
+  await settle(20);
+  assert.deepEqual(sent(window), []);
+});
+
+test('T-29 a failed re-read of a configuration with no provider shows "Settings not loaded" whose Retry reloads', async () => {
+  const models = settingsModels(unconfigured(readFailure));
+  const { window } = await openWith({
+    models,
+    workspace: workspaceOf(thread('t-1', {})),
+  });
+
+  const notice = alertOf(window);
+  assert.equal(notice?.title, 'Settings not loaded');
+  assert.ok(notice?.retry, 'A failed read offers no Retry.');
+  notice.retry.click();
+  await settle(20);
+  assert.equal(models.reloads(), 1);
+});
+
+test('T-30 with no default execution an executionless Thread reads "Choose model", and choosing one sets the Thread’s execution the choice carries', async () => {
+  const { window } = await openWith({
+    host: { 'runtime.threads/v1.setThreadExecution': updated },
+    models: settingsModels(noDefault),
+    workspace: workspaceOf(thread('t-1', {})),
+  });
+
+  assert.equal(shownModel(window), 'Choose model');
+  assert.ok(!isDisabled(trigger(window)), 'The model trigger is disabled.');
+
+  await chooseModel(window, SONNET);
+  assert.deepEqual(sent(window), [
+    { id: 't-1', providerId: 'openrouter', model: SONNET, effort: 'low' },
+  ]);
+});
+
+test('T-30 with no default execution and no Thread selected the triggers are locked and titled', async () => {
+  const { window } = await openWith({
+    host: { 'runtime.threads/v1.setThreadExecution': updated },
+    models: settingsModels(noDefault),
+    workspace: workspaceOf(),
+  });
+
+  for (const button of [trigger(window), effortTrigger(window)]) {
+    assert.ok(
+      isDisabled(button),
+      `${button.getAttribute('aria-label')} is not disabled.`,
+    );
+    assert.equal(button.getAttribute('title'), DEFAULT_TITLE);
+  }
+  trigger(window).click();
+  await settle(20);
+  assert.equal(popoverOpen(window), false, 'A disabled trigger opened.');
+  assert.deepEqual(sent(window), []);
+});
+
+/* ------------------------------------------------------------------ */
 /* New with the move                                                   */
 /* ------------------------------------------------------------------ */
 
-test('T6.4-23, AC6.4: the chat manifest is 2.0.0 on platform ^1.10.0, names the picker, takes settings.models/v1 and workspace.selection/v1 as optional, no layout.* contract, and requires what it required', () => {
+test('T6.4-23, AC6.4: the chat manifest is 2.0.1 on platform ^1.10.0, names the picker, takes settings.models/v1 and workspace.selection/v1 as optional, no layout.* contract, and requires what it required', () => {
   const manifest = JSON.parse(
     readFileSync('bundles/desktop/chat/manifest.json', 'utf8'),
   ) as {
@@ -1302,7 +1416,7 @@ test('T6.4-23, AC6.4: the chat manifest is 2.0.0 on platform ^1.10.0, names the 
     readonly optional: readonly string[];
   };
 
-  assert.equal(manifest.version, '2.0.0');
+  assert.equal(manifest.version, '2.0.1');
   assert.equal(manifest.engines.doric, '^1.10.0');
   assert.equal(
     manifest.description,

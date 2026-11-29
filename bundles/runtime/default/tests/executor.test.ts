@@ -281,6 +281,7 @@ void test('refuses a prompt whose tool settings are unmet before asking the mode
 
 void test('fails with the models/v1 refusal when the configured provider is unavailable', async () => {
   const configuration = testConfiguration();
+  assert.ok(configuration.models.execution);
   const harness = harnessOf({
     ...configuration,
     models: {
@@ -432,6 +433,64 @@ void test('C4 refuses a Thread whose stored execution is unavailable with a Cont
   );
 });
 
+/** The O3 message of a Thread with nothing to run on (executor/v1 1.7.0). */
+const unconfiguredMessage =
+  'No model is configured for this thread. Add a provider and choose a model in Settings.';
+
+/**
+ * Asserts `run` rejects with the `thread_execution_unconfigured` refusal,
+ * warning once and resolving, listing or asking nothing.
+ */
+const assertUnconfigured = async (
+  harness: ReturnType<typeof harnessOf>,
+  run: Promise<unknown>,
+) => {
+  const error: unknown = await run.then(
+    () => undefined,
+    (thrown: unknown) => thrown,
+  );
+
+  assert.ok(isContractError(error), `a ContractError, got ${String(error)}`);
+  assert.equal(error.code, 'thread_execution_unconfigured');
+  assert.equal(error.message, unconfiguredMessage);
+  assert.deepEqual(
+    harness.services.logs.filter(({ level }) => level === 'warn'),
+    [
+      {
+        level: 'warn',
+        message: 'Thread execution unconfigured',
+        fields: { threadId },
+      },
+    ],
+  );
+  assert.deepEqual(harness.services.resolved, []);
+  assert.deepEqual(harness.services.calls.tools, []);
+  assert.deepEqual(harness.services.calls.skills, []);
+  assert.equal(harness.requests.length, 0);
+};
+
+void test('T-13 refuses an executionless Thread under a configuration without a default execution with thread_execution_unconfigured, before any read', async () => {
+  const harness = harnessOf({ ...testConfiguration(), models: {} });
+
+  await assertUnconfigured(harness, harness.runThread('prompt', {}));
+});
+
+void test('T-14 refuses a Thread with a stored execution under a configuration with no provider with thread_execution_unconfigured', async () => {
+  const harness = harnessOf({
+    ...testConfiguration(),
+    providers: [],
+    models: {},
+  });
+
+  await assertUnconfigured(
+    harness,
+    harness.runThread('prompt', {
+      providerId: 'openrouter',
+      model: 'deepseek/deepseek-v4-flash-0731',
+    }),
+  );
+});
+
 void test('T-17 runs a Thread stored without an effort without one, though the default names one', async () => {
   const harness = harnessOf(twoProviders());
 
@@ -440,7 +499,7 @@ void test('T-17 runs a Thread stored without an effort without one, though the d
     model: 'second/model',
   });
 
-  assert.equal(testConfiguration().models.execution.effort, 'low');
+  assert.equal(testConfiguration().models.execution?.effort, 'low');
   assert.equal(
     (harness.services.resolved[0] as { effort?: string } | undefined)?.effort,
     undefined,
