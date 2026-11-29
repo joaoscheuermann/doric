@@ -58,7 +58,7 @@ feature docs, which state each contract at the level the feature needs:
 | ----------------- | ---------------------------------------------------------- |
 | `manifestVersion` | `1`                                                        |
 | `id`              | `core`                                                     |
-| `version`         | `1.17.0`                                                   |
+| `version`         | `1.17.1`                                                   |
 | `engines`         | `doric: ^1.0.0`                                            |
 | `description`     | Default provider of the basic Doric services.              |
 | `requires`        | `storage.backend/v1@^1.0.0`, `secrets.backend/v1@^1.0.0`   |
@@ -1256,7 +1256,8 @@ holds:
     stays; a model with no efforts drops the effort; otherwise the effort is
     the model's `defaultEffort` when it is one of its efforts, else its first
     effort other than `none`. A model with no `reasonings` key leaves the
-    profile unchanged.
+    profile unchanged, and a configuration without `models.execution` is
+    returned unchanged.
   - the types `FillConfiguration`, `FillProvider`, `FillModel`,
     `CatalogReader` and `CatalogListed`.
 

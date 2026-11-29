@@ -2564,9 +2564,10 @@ host stores these records through `storage/v1`:
 
 **A new database.** `migrate` over an empty database leaves the
 `OPENROUTER_API_KEY` credential (kind `API_TOKEN`, id
-`00000000-0000-4000-8000-000000000002`, empty secret), the default
+`00000000-0000-4000-8000-000000000002`, empty secret), the seeded
 configuration document, which names that credential as the token of the
-`openrouter` provider, the settings generation `global`, the
+`openrouter` provider (it is not `host-config`'s `defaultConfig`, which names
+no provider and no credential), the settings generation `global`, the
 `runtime.migration/v1` document `legacy-prisma` with zero counts, two
 `storage_commit` rows, so the host's first commit takes position 3, and the
 `coalesced-thread-deltas` record. The

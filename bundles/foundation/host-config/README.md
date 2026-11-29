@@ -22,10 +22,10 @@ and the credentials behave across bundles.
 | ----------------- | --------------------------------------------------------------------------------------------------- |
 | `manifestVersion` | `1`                                                                                                 |
 | `id`              | `host-config`                                                                                       |
-| `version`         | `0.2.0`                                                                                             |
+| `version`         | `0.3.0`                                                                                             |
 | `engines.doric`   | `^1.0.0`                                                                                            |
 | `description`     | `Owner of the Doric configuration settings space.`                                                  |
-| `provides`        | `host-config.configuration/v1@1.3.0`, `host-config/v1@1.3.0`                                        |
+| `provides`        | `host-config.configuration/v1@1.4.0`, `host-config/v1@1.4.0`                                        |
 | `requires`        | `hooks/v1@^1.0.0`, `settings/v1@^1.0.0`, `secrets/v1@^1.0.0`, `models/v1@^1.0.0`, `tools/v1@^1.0.0` |
 | `optional`        | `log/v1`                                                                                            |
 | `desktopScope`    | `{ "host-config/v1": ["projectId", "threadId", "promptId"] }`                                       |
@@ -96,7 +96,7 @@ are `bundle`, `core` (for `readModelProperties` of `core/contracts`), `llms`
 | `doric.app.hooks/v1` | Its `onHostStartHook` runs the start step ([hooks](../../../docs/architecture/bundles/hooks.md#host-start-and-stop)). A `doric.*` contract needs no declaration.                                                                                                                                                                                                     |
 | `doric.startup/v1`   | `stage('configuration_activation')` and two `info` lines with `log(record)` in the start step ([hooks](../../../docs/architecture/bundles/hooks.md#host-start-and-stop)).                                                                                                                                                                                            |
 
-## `host-config/v1` (version 1.2.0)
+## `host-config/v1` (version 1.4.0)
 
 Declared in [`src/contracts/index.ts`](src/contracts/index.ts) as
 `ConfigurationV1 = ref<Configuration>('host-config/v1')`, and served by the
@@ -132,7 +132,9 @@ interface Configuration {
 
 interface ConfigurationValue {
   providers: ConfigurationProvider[];
-  models: { execution: { providerId: string; model: string; effort?: string } };
+  models: {
+    execution?: { providerId: string; model: string; effort?: string };
+  };
   execution: {
     maxTurns: number;
     maxToolResultChars?: number;
@@ -269,8 +271,8 @@ refused.
 
 | Field                          | Rule                                                                                                                                                                           |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `providers`                    | At least one provider; provider `id`s are unique.                                                                                                                              |
-| `models.execution.providerId`  | Trimmed, 1–128 characters; must be the `id` of a listed provider.                                                                                                              |
+| `providers`                    | May be empty; provider `id`s are unique.                                                                                                                                       |
+| `models.execution.providerId`  | `models` is required; `models.execution` is optional (absent: no default execution). When present: trimmed, 1–128 characters; must be the `id` of a listed provider.           |
 | `models.execution.model`       | Trimmed, 1–512 characters. It is not checked against the provider's model list.                                                                                                |
 | `models.execution.effort`      | Optional; one of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. It is not checked against the model's efforts.                                                    |
 | `execution.maxTurns`           | A positive safe integer: the turn limit of one prompt.                                                                                                                         |
@@ -337,15 +339,17 @@ configuration:
 - The snapshot is `{ configuration, revision, updatedAt }`, with `revision` and
   `updatedAt` of the settings entry; each write gets the next revision.
 
-A space never written fails the load with `settings_missing`, because the
-schema refuses `{}`; the Doric host's migrations seed it
+`defaultConfig` ([`schema.ts`](src/host/config/schema.ts)) is the
+provider-less configuration `{ providers: [], models: {}, execution: {
+maxTurns: 32 }, tools: {} }`: no provider, no default execution and no
+credential, so a fresh store needs nothing it does not hold. A space never
+written (`settings/v1.Entry` answers `settings_missing`) is answered with
+`defaultConfig` at revision 0 and `updatedAt` `1970-01-01T00:00:00.000Z`,
+without a write; the first `replace` writes the space, at revision 1
+([`store.ts`](src/host/config/store.ts)). Any other refusal of the read passes
+through. The Doric host's migrations still seed a configuration with one
+`openrouter` provider and a default execution on it
 ([postgres README](../postgres/README.md#rows-the-migrations-leave)).
-`defaultConfig` ([`schema.ts`](src/host/config/schema.ts)) is the same
-configuration: one provider `openrouter` of kind `openrouter` with
-`endpoint: 'https://openrouter.ai/api/v1'`, `token:
-'00000000-0000-4000-8000-000000000002'` and no models; execution model
-`openrouter` / `deepseek/deepseek-v4-flash-0731` with effort `low`;
-`maxTurns: 32`; and `tools: {}`.
 
 ## Credential references
 
@@ -374,9 +378,10 @@ The host part registers an `onHostStartHook` handler
 `configuration_activation`, logs `Activating Doric configuration`, loads the
 snapshot through `current`, calls `models/v1.prepare(snapshot)`, and logs
 `Doric configuration activated` with the fields `configRevision`,
-`providerCount`, `executionModel` and `maxTurns`. The hook runs before the host
+`providerCount`, `executionModel` (`null` without a default execution) and
+`maxTurns`. The hook runs before the host
 listens, so no prompt resolves a provider before the stored configuration is
-active, and a failure of the step (a missing or unreadable space, a stored
+active, and a failure of the step (an unreadable space, a stored
 value the schema refuses, a provider that cannot be built) stops the host
 ([hooks](../../../docs/architecture/bundles/hooks.md#host-start-and-stop)).
 `activate` itself does no I/O: it registers the space, the subscription, the
@@ -406,7 +411,8 @@ The bundle reads no environment variable and has no configuration of its own;
   `src/kernel.ts` (`createHostConfig`, `HostConfig`, `boundTools` and its
   re-exports), and slice S70 the export.
 - `host-config/testing` ([`src/testing.ts`](src/testing.ts)), for tests only:
-  - `ConfigInputSchema`, `defaultConfig`, `providerCredentials` and the types
+  - `ConfigInputSchema`, `defaultConfig`, `providerConfig`,
+    `providerCredentials` and the types
     `ConfigInput` and `DoricConfig` ([`schema.ts`](src/host/config/schema.ts)).
   - `createConfigStore({ settings, definition, track })` → `{ load(), replace(config) }`.
   - `createConfigService({ store, credentials, tools, models })` →

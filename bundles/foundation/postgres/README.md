@@ -523,7 +523,7 @@ the defaults.
 - `storage_document` `core.settings/v1` / `host-config.configuration/v1`, at
   revision 2, with the value
   `{ version: '1.0.0', updatedAt, generation: 2, value }`, where `value` is
-  the default configuration:
+  the seeded configuration:
 
   ```json
   {

@@ -27,10 +27,10 @@ How bundles are built and loaded is in
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `manifestVersion` | `1`                                                                                                                                                                  |
 | `id`              | `default` (equal to the `name` of [`package.json`](package.json))                                                                                                    |
-| `version`         | `2.8.1`                                                                                                                                                              |
+| `version`         | `2.9.0`                                                                                                                                                              |
 | `engines.doric`   | `^1.10.0`                                                                                                                                                            |
 | `description`     | "The default agent: system prompt, skills, tools, model resolution and provider history."                                                                            |
-| `provides`        | `executor/v1@1.6.0`, `default.hooks/v1@1.1.0`, `default.agents/v1@1.1.0`                                                                                             |
+| `provides`        | `executor/v1@1.7.0`, `default.hooks/v1@1.1.0`, `default.agents/v1@1.1.0`                                                                                             |
 | `requires`        | `tools/v1@^1.6.0`, `skills/v1@^1.2.0`, `models/v1@^1.5.0`, `host-config/v1@^1.3.0`, `hooks/v1@^1.1.0`, `log/v1@^1.1.0`, `ui/v1@^1.0.0`, `executor.session/v1@^1.0.0` |
 | `optional`        | `runtime.lease/v1`, `runtime.workspace/v1`, `chat.views/v1`, `default.skill-sources/v1`, `secrets/v1`                                                                |
 
@@ -134,7 +134,7 @@ and a `ContractError` passes unchanged. Since S62c1 the manifest's `host.assets`
 
 ## Contracts it provides
 
-### `executor/v1` 1.5.0
+### `executor/v1` 1.7.0
 
 The contract is declared in `runtime/contracts`
 ([`bundles/runtime/runtime/src/contracts/executor.ts`](../../runtime/runtime/src/contracts/executor.ts));
@@ -516,9 +516,9 @@ Each contract's full shape is in the README of its provider:
 | `tools/v1`                            | `core`        | `list(call)` answers `RegisteredTool[]`; the run offers each entry's `tool` to the model ([`src/host/executor.ts`](src/host/executor.ts); [shape](../../foundation/core/README.md#toolsv1)).                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `skills/v1`                           | `core`        | `list(call)` answers `{ bundleId, alwaysAvailable, order?, skill }[]`, split by `alwaysAvailable` ([`src/host/skills/sources.ts`](src/host/skills/sources.ts); [shape](../../foundation/core/README.md#skillsv1)).                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `models/v1`                           | `core`        | `resolve({ providerId, model, effort? })` answers `{ languageModel }` among its fields, the model the run and a compaction call; `inputModalities({ providerId, model })` answers `string[] \| undefined`, what the model reads ([`src/host/executor.ts`](src/host/executor.ts), [`src/host/compact.ts`](src/host/compact.ts); [shape](../../foundation/core/README.md#modelsv1)).                                                                                                                                                                                                                                           |
-| `host-config/v1`                      | `host-config` | `current(call)` answers `{ configuration, revision, updatedAt }`; a run and a compaction read `configuration` ([Configuration](#configuration); [shape](../../foundation/host-config/README.md#host-configv1-version-120)).                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `host-config/v1`                      | `host-config` | `current(call)` answers `{ configuration, revision, updatedAt }`; a run and a compaction read `configuration` ([Configuration](#configuration); [shape](../../foundation/host-config/README.md#host-configv1-version-140)).                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `hooks/v1`                            | `core`        | Defines `default.hooks/v1` and runs its handlers ([`src/host/service.ts`](src/host/service.ts); [shape](../../foundation/core/README.md#hooksv1)).                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `log/v1`                              | `core`        | The warnings `Thread execution unavailable` and `Skill source left out` ([`src/host/executor.ts`](src/host/executor.ts), [`src/host/skills/sources.ts`](src/host/skills/sources.ts); [shape](../../foundation/core/README.md#logv1)).                                                                                                                                                                                                                                                                                                                                                                                        |
+| `log/v1`                              | `core`        | The warnings `Thread execution unavailable`, `Thread execution unconfigured` and `Skill source left out` ([`src/host/executor.ts`](src/host/executor.ts), [`src/host/skills/sources.ts`](src/host/skills/sources.ts); [shape](../../foundation/core/README.md#logv1)).                                                                                                                                                                                                                                                                                                                                                       |
 | `ui/v1`                               | `core`        | `define(tag, element)` defines the element `default-skill-call` and answers a disposable ([`src/client/index.ts`](src/client/index.ts); [shape](../../foundation/core/README.md#uiv1)).                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `runtime.lease/v1` (optional)         | `runtime`     | `describe` answers `{ id, root }`, for the OS probe's cache; `exec({ cmd, timeoutMs })` answers `{ exitCode, stdout }` among its fields, for the OS probe and the scans of `.agents/skills` and `.agents/agents`; `readFile(path)` answers the text of a workspace skill or a workspace agent ([`src/host/prompts/variables.ts`](src/host/prompts/variables.ts), [`src/host/skills/sources.ts`](src/host/skills/sources.ts), [`src/host/agents/definitions.ts`](src/host/agents/definitions.ts), [`src/host/skills/load-skill.ts`](src/host/skills/load-skill.ts); [shape](../../runtime/runtime/README.md#runtimeleasev1)). |
 | `runtime.workspace/v1` (optional)     | `runtime`     | `cwd(call)` answers the Thread's working directory now ([`src/host/skills/sources.ts`](src/host/skills/sources.ts); [shape](../../runtime/runtime/README.md#runtimeworkspacev1)).                                                                                                                                                                                                                                                                                                                                                                                                                                            |
@@ -571,8 +571,8 @@ afresh for each prompt:
    already has a turn boundary and the stored history is longer than it: the
    agent continues that history without appending the input again.
 3. It reads the configuration through `host-config/v1` and resolves the
-   Thread's execution ([Model](#model)); an unavailable execution fails the
-   run here.
+   Thread's execution ([Model](#model)); an unconfigured or unavailable
+   execution fails the run here.
 4. It starts reading the prompt variables and lists the tools of `tools/v1`;
    a tool not made with `defineTool` fails the run here ([Tools](#tools)).
    It then reads the skills ([Skills](#skills)) and the workspace agents
@@ -797,7 +797,18 @@ a <key> value.` while it builds the agent: after the system prompt and the
   `providerId` runs on its own provider, model and effort; a Thread without
   one runs on the workspace default's provider, with its own model and effort
   over the default's when set ([`src/host/executor.ts`](src/host/executor.ts)).
-- A Thread without `providerId` is never unavailable. A Thread with one is
+- When the configuration has no provider, or the Thread has no `providerId`
+  and the configuration has no `models.execution`, the execution is
+  `unconfigured` (`executor/v1` 1.7.0): after the configuration read, and
+  before the tools, skills and agents reads and any model request, the run
+  logs one warning `Thread execution unconfigured` with `{ threadId }` and
+  rejects with a `ContractError` whose `code` is
+  `thread_execution_unconfigured` and whose message is `No model is configured
+for this thread. Add a provider and choose a model in Settings.` A manual
+  compaction of such a Thread throws that message and answers
+  `{ status: 'failed', code: 'summarizer_failed' }`
+  ([`src/host/compact.ts`](src/host/compact.ts)).
+- Otherwise a Thread without `providerId` is never unavailable. A Thread with one is
   unavailable when it has no `model` (`issue: 'model'`, `model: ''`), when no
   configured provider has that id (`issue: 'provider'`), or when that
   provider lists models and none has that name (`issue: 'model'`); an effort
@@ -1125,8 +1136,8 @@ provider call (counting the enveloped input) and after every
 **Manual.** `compact` reads the configuration: `refused` / `disabled` when
 compaction is disabled. It condenses with the `policy` the runtime passes
 (`tailMinMessages`, `summaryMaxChars`), and summarizes with the Thread's
-resolved provider and model, without effort; an unavailable execution or a
-`models/v1` failure fails it as `summarizer_failed`.
+resolved provider and model, without effort; an unconfigured or unavailable
+execution, or a `models/v1` failure, fails it as `summarizer_failed`.
 
 **Planning** ([`src/host/compaction/compact.ts`](src/host/compaction/compact.ts),
 [`boundaries.ts`](src/host/compaction/boundaries.ts)). The span `[0, end)`
@@ -1314,23 +1325,24 @@ the schema and the initial configuration, with `maxTurns`, are in
 
 ## Errors and failure behavior
 
-| Failure                                                        | Result                                                                                                                                                                    |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Missing or invalid built-in agent file                         | `activate` rejects, naming the file by its bundle-relative path; the supervisor quarantines `default` with `activate_failed` and stops its process, which serves nothing. |
-| Missing or invalid template                                    | The run that first renders it fails.                                                                                                                                      |
-| Unavailable Thread execution                                   | Warning logged; `run` rejects with `code: 'thread_execution_unavailable'`.                                                                                                |
-| Tool not made with `defineTool`, unmet tool setting            | `run` rejects before the model is called.                                                                                                                                 |
-| Invalid agent instructions on the Thread                       | `run` rejects before its first model request.                                                                                                                             |
-| `tools/v1`, `skills/v1`, `host-config/v1` or `models/v1` fails | `run` rejects with that error.                                                                                                                                            |
-| Unknown time zone                                              | `run` rejects with a `RangeError`.                                                                                                                                        |
-| Sandbox, workspace or a skill source cannot answer             | The list it would add is empty or kept; the run goes on.                                                                                                                  |
-| Generation process lost under a tool call                      | History saved as it stands; `run` rejects with the abort reason; the next run answers the call.                                                                           |
-| Context overflow                                               | One forced condensation; the run fails with the provider's error.                                                                                                         |
-| `session.attachment` rejects                                   | The request carrying that line rejects, and so does every later request of the run carrying it.                                                                           |
-| Compaction failure                                             | `compaction.failed` recorded; a run goes on, `compact` answers `failed`.                                                                                                  |
-| `load_skill` failure                                           | Only that tool call fails.                                                                                                                                                |
-| `default.agents/v1` failure                                    | `ContractError` `invalid_input`, `not_found` or `invalid_definition`.                                                                                                     |
-| A write fails                                                  | The runtime's persistence error reaches the run.                                                                                                                          |
+| Failure                                                                | Result                                                                                                                                                                    |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Missing or invalid built-in agent file                                 | `activate` rejects, naming the file by its bundle-relative path; the supervisor quarantines `default` with `activate_failed` and stops its process, which serves nothing. |
+| Missing or invalid template                                            | The run that first renders it fails.                                                                                                                                      |
+| Unconfigured Thread execution (no provider, or no execution to follow) | Warning logged; `run` rejects with `code: 'thread_execution_unconfigured'`.                                                                                               |
+| Unavailable Thread execution                                           | Warning logged; `run` rejects with `code: 'thread_execution_unavailable'`.                                                                                                |
+| Tool not made with `defineTool`, unmet tool setting                    | `run` rejects before the model is called.                                                                                                                                 |
+| Invalid agent instructions on the Thread                               | `run` rejects before its first model request.                                                                                                                             |
+| `tools/v1`, `skills/v1`, `host-config/v1` or `models/v1` fails         | `run` rejects with that error.                                                                                                                                            |
+| Unknown time zone                                                      | `run` rejects with a `RangeError`.                                                                                                                                        |
+| Sandbox, workspace or a skill source cannot answer                     | The list it would add is empty or kept; the run goes on.                                                                                                                  |
+| Generation process lost under a tool call                              | History saved as it stands; `run` rejects with the abort reason; the next run answers the call.                                                                           |
+| Context overflow                                                       | One forced condensation; the run fails with the provider's error.                                                                                                         |
+| `session.attachment` rejects                                           | The request carrying that line rejects, and so does every later request of the run carrying it.                                                                           |
+| Compaction failure                                                     | `compaction.failed` recorded; a run goes on, `compact` answers `failed`.                                                                                                  |
+| `load_skill` failure                                                   | Only that tool call fails.                                                                                                                                                |
+| `default.agents/v1` failure                                            | `ContractError` `invalid_input`, `not_found` or `invalid_definition`.                                                                                                     |
+| A write fails                                                          | The runtime's persistence error reaches the run.                                                                                                                          |
 
 ## Build and test
 

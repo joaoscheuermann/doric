@@ -29,11 +29,15 @@ Feature docs that describe this bundle's behavior across bundles:
 
 [`manifest.json`](manifest.json):
 
-- `id`: `settings`; `version`: `1.12.2`; `engines.doric`: `^1.9.0`;
+- `id`: `settings`; `version`: `1.13.0`; `engines.doric`: `^1.9.0`;
   `description`: "The settings window."
-- `provides`: `settings.config/v1@1.1.0`, `settings.models/v1@1.0.0`.
+- `provides`: `settings.config/v1@1.3.0`, `settings.models/v1@1.2.0`. Both
+  live versions are above the numbers the `.proto` headers give the planned
+  asynchronous forms of [grpc-processes](../../../docs/designs/grpc-processes.md)
+  (`settings.config/v1` 1.2.0, `settings.models/v1` 1.1.0), which are not
+  built; the headers note the collision for grpc-processes to resolve.
 - `requires`: `hooks/v1@^1.0.0`, `ui/v1@^1.0.0`, `navigation/v1@^1.0.0`,
-  `regions/v1@^1.0.0`, `host-config/v1@^1.2.0`, `secrets/v1@^1.0.0`,
+  `regions/v1@^1.0.0`, `host-config/v1@^1.4.0`, `secrets/v1@^1.0.0`,
   `models/v1@^1.3.0`, `tools/v1@^1.0.0`.
 - `optional`: `core.open-settings/v1`, `workspace.dashboard/v1`.
 
@@ -81,7 +85,7 @@ Both are client contracts, provided in each window that loads the part, and
 local: their methods take functions and hand back live values. Their
 declarations are in [`src/contracts/`](src/contracts/).
 
-### `settings.config/v1` (1.1.0)
+### `settings.config/v1` (1.3.0)
 
 The settings window's one autosave draft, for a section another bundle draws
 ([`src/contracts/config.ts`](src/contracts/config.ts),
@@ -99,6 +103,9 @@ interface SettingsConfig {
 type ConfigurationDraft = Configuration; // see Data
 ```
 
+Since 1.3.0 the draft's `models.execution` may be absent: the configuration
+has no default execution.
+
 - `draft()` answers the window's draft, or `undefined` before the
   configuration has loaded and while no settings view is mounted.
 - `setDraft(update)` replaces the draft with `update(draft)` at once, so two
@@ -108,7 +115,7 @@ type ConfigurationDraft = Configuration; // see Data
 - `subscribe(listener)` calls `listener` after every change of the draft; a
   listener that throws is logged and does not stop the others.
 
-### `settings.models/v1` (1.0.0)
+### `settings.models/v1` (1.2.0)
 
 Everything the footer execution picker shows, and the execution each pick
 yields ([`src/contracts/models.ts`](src/contracts/models.ts),
@@ -146,11 +153,12 @@ interface EffortChoice {
 }
 type ExecutionView =
   | { status: 'loading'; error?: ErrorInfo; reloading: boolean }
+  | { status: 'unconfigured'; error?: ErrorInfo; reloading: boolean } // a configuration with no provider was read
   | {
       status: 'ready';
       error?: ErrorInfo;
       reloading: boolean;
-      execution: ModelExecution; // the execution shown
+      execution?: ModelExecution; // the execution shown; absent with no default execution and no stored provider
       icon?: string; // SVG of the shown model's icon
       value: string; // the `value` of the shown model's choice
       listsModels: boolean; // false: no provider lists a model
@@ -173,10 +181,16 @@ them: a view with a key its type does not name fails the call with
 
 - `view(stored)` reads the stored configuration from the window's query cache
   (key `['config', 'snapshot']`). Before the configuration was read it answers
-  `{ status: 'loading' }`. Once it was read it answers a ready view of
+  `{ status: 'loading' }`. A read configuration with no provider answers
+  `{ status: 'unconfigured', error?, reloading }`, with no choice and no icon
+  request. Otherwise it answers a ready view of
   `stored`, resolved against the configuration by `resolveThreadExecution` of
   [`runtime/contracts`](../../runtime/runtime/README.md), or of the default
-  execution `models.execution` when `stored` is absent:
+  execution `models.execution` when `stored` is absent. With no default
+  execution and a `stored` without `providerId` (or none), the ready view has
+  no `execution` key, no `icon`, `value: ''`, `efforts: []` and
+  `effortLabel: 'Unavailable'`; its groups are each provider's own models, and
+  each choice's `execution` is the default that picking it writes:
   - `groups` are the models each provider lists, one group per provider in
     configuration order, each labelled with the provider's id, or `Provider
 <n>` while the id is empty; with a single provider the one group has no
@@ -196,7 +210,8 @@ them: a view with a key its type does not name fails the call with
     the shown effort's label, `None` when the execution names none, and
     `Unavailable` when `efforts` is empty.
   - `typedProviderId` is the shown provider when a configured provider has
-    that id, else the default execution's provider.
+    that id, else the default execution's provider when there is one, else
+    the first configured provider.
   - `icon` and each choice's `icon` come from `models/v1.icons` (see
     [Icons](#icons)); a failed icon read draws no icon.
   - `error` is the last failure of the configuration read, kept while a read
@@ -416,8 +431,9 @@ Each section has a description the search matches, in
   Add provider control, disabled while the host declares no kind. The address
   is the value of the kind's `url` field, or `—`. Removing the provider the
   default execution names sets the execution's provider to the first
-  remaining provider (empty when none remains) and keeps its model and
-  effort. Above it: the kinds-read notice (see [Errors](#errors-and-failure)),
+  remaining provider and keeps its model and effort; removing the last
+  provider sets `models` to `{}`, no default execution. With no provider the
+  table shows its empty text, and that draft saves. Above it: the kinds-read notice (see [Errors](#errors-and-failure)),
   an alert "No provider kind is available" when the host declares none, and
   an alert "No API token is stored yet" while no `API_TOKEN` credential
   exists. Add and Edit open the provider page
@@ -429,7 +445,16 @@ Each section has a description the search matches, in
   efforts the model lists, without `none` ("Not offered by this model" when
   it lists none); a Turn limit; and a Tool result limit, empty for the host's
   default. Changing the provider or the model sets the effort to the one the
-  new model starts at, or none when it lists none
+  new model starts at, or none when it lists none. With no default execution
+  and no provider, the three pickers are replaced by "No provider is
+  configured. Add a provider to choose the model prompts run on."; with
+  providers, no Provider picker is drawn, "Choose a model of the first
+  provider. The provider can be changed once a model is set." stands in its
+  place, the model field (value `''`) writes the default on the first
+  provider, and the effort shows "Not offered by this model". While there is
+  no default execution, writing a provider that lists at least one model
+  (added, replaced, or filled by a catalog read) selects its first model with
+  its start effort (`applyProviderDraft`); a chosen default is never replaced
   ([`settings-execution.tsx`](src/client/components/organisms/settings-execution.tsx),
   [`config.ts`](src/client/domain/config.ts), `updateModel`).
 - **Threads:** a switch "Archive finished agent threads"
@@ -529,7 +554,7 @@ The configuration types ([`src/contracts/configuration.ts`](src/contracts/config
 ```ts
 type Configuration = {
   providers: readonly ProviderConfiguration[];
-  models: { execution: ModelExecution };
+  models: { execution?: ModelExecution }; // absent: no default execution
   execution: {
     maxTurns: number;
     maxToolResultChars?: number;
@@ -636,7 +661,6 @@ name):
 
 1. Providers (`configurationIssue`, then `providerFieldsIssue` and
    `modelsIssue` for each provider in order):
-   - no provider: "Add at least one provider.";
    - an id empty after trimming or longer than 128 characters: "Enter an id
      between 1 and 128 characters for every provider.";
    - an id already used: "Provider ids must be unique.";
@@ -663,7 +687,9 @@ name):
      <name>."; outside the known set: "Choose a known reasoning effort for
      <name>."; and a default effort the model does not list: "Model <name>
      defaults to an effort it does not list.".
-2. The default execution: a provider id no provider has: "Choose the provider
+2. The default execution, only when the draft has one (a draft with no
+   provider or no default execution passes this step): a provider id no
+   provider has: "Choose the provider
    that runs prompts."; a model empty after trimming or longer than 512
    characters: "Enter a model between 1 and 512 characters."; an effort
    outside the known set, refused even when the model lists no efforts, or no

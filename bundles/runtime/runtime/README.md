@@ -50,10 +50,10 @@ bundles.
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `manifestVersion` | `1`                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `id`              | `runtime`                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `version`         | `3.0.0`                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `version`         | `3.1.0`                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `engines.doric`   | `^1.0.0`                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `description`     | Project and Thread model, queue, recovery, delegation and lease coordination.                                                                                                                                                                                                                                                                                                                                                            |
-| `provides`        | `runtime/v2@2.1.0`, `runtime.threads/v1@1.10.0`, `runtime.workspace/v1@1.3.0`, `runtime.lease/v1@1.5.0`, `runtime.attachments/v1@1.1.0`, `runtime.hooks/v1@1.3.0`, `runtime.usage/v1@1.1.0`, `runtime.records/v1@1.0.0`, `runtime.prompt-finished/v1@1.1.0`, `runtime.project/v1@1.2.0`, `runtime.thread/v1@1.4.0`, `runtime.history/v1@1.1.0`, `runtime.migration/v1@1.1.0`, `runtime.attachment/v1@1.1.0`, `executor.session/v1@1.0.0` |
+| `provides`        | `runtime/v2@2.1.0`, `runtime.threads/v1@1.11.0`, `runtime.workspace/v1@1.3.0`, `runtime.lease/v1@1.5.0`, `runtime.attachments/v1@1.1.0`, `runtime.hooks/v1@1.3.0`, `runtime.usage/v1@1.1.0`, `runtime.records/v1@1.0.0`, `runtime.prompt-finished/v1@1.1.0`, `runtime.project/v1@1.2.0`, `runtime.thread/v1@1.4.0`, `runtime.history/v1@1.1.0`, `runtime.migration/v1@1.1.0`, `runtime.attachment/v1@1.1.0`, `executor.session/v1@1.0.0` |
 | `requires`        | `storage/v1@^1.1.0`, `events/v1@^1.0.0`, `hooks/v1@^1.0.0`, `core.event-hooks/v1@^1.0.0`, `log/v1@^1.0.0`, `secrets/v1@^1.0.0`, `models/v1@^1.0.0`, `host-config/v1@^1.0.0`, `sandbox/v1@^1.1.0`                                                                                                                                                                                                                                         |
 | `optional`        | `executor/v1`                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `desktopScope`    | `runtime/v2`, `runtime.threads/v1`, `runtime.lease/v1` and `runtime.attachments/v1` each take `projectId`, `threadId` and `promptId` from a window's call scope                                                                                                                                                                                                                                                                          |
@@ -960,7 +960,7 @@ unchanged ([`rpc/threads.ts`](src/host/rpc/threads.ts)). A non-empty page
 whose last sequence is below `lastSequence` was cut or the record runs ahead of
 its last event; either way the next cursor is that sequence, and when the
 record runs ahead that one extra call answers an empty page. The manifest
-provides `runtime.threads/v1@1.10.0`.
+provides `runtime.threads/v1@1.11.0`.
 
 `instruct` gives a Thread an instruction from the calling bundle: a steer whose
 source is `{ kind: 'bundle', bundleId, reason, retain? }`, where `bundleId` is
@@ -1407,6 +1407,9 @@ type ExecutorCompactionResult =
   runs the default agent ([`runner.ts`](src/host/domain/runner.ts)).
 - `run` and `compact` resolve the Thread's provider, model and effort with
   `resolveThreadExecution`; the runtime requires `^1.4.0` for that.
+- Since 1.7.0, a `run` whose resolution is `unconfigured` rejects with
+  `thread_execution_unconfigured`, and a `compact` so resolved answers
+  `{ status: 'failed', code: 'summarizer_failed' }`.
 
 ### `sandbox/v1`
 
@@ -1474,7 +1477,8 @@ for every acquisition
 - **Execution rules** ([`execution.ts`](src/contracts/execution.ts)), pure and
   shared with the `default` executor and the settings client:
   `ExecutionConfiguration`, `ThreadExecution`, `threadExecutionIssues`
-  (`['provider', 'model', 'effort']`), `resolveThreadExecution`, `modelEfforts`,
+  (`['provider', 'model', 'effort']`), `resolveThreadExecution`,
+  `resolveStoredThreadExecution`, `modelEfforts`,
   `modelDefaultEffort`, `modelStartEffort` (see
   [Execution](#execution-provider-model-and-effort)).
 - **Fences** ([`fences.ts`](src/contracts/fences.ts)): `fenceMarker`,
@@ -1839,10 +1843,21 @@ U+FFFD ([`store/records.ts`](src/host/store/records.ts)).
 
 - A top-level Thread stores the workspace default `models.execution`
   (`providerId`, `model`, and `effort` only when it is a `ReasoningEffort`). A
-  reader's child stores its parent's execution, as `resolveThreadExecution`
-  resolves it. Creation rejects with the configuration's error when the
-  configuration cannot be read, creating nothing.
-- `resolveThreadExecution(thread, configuration)`: a Thread without
+  reader's child of a parent with a stored `providerId` keeps the parent's
+  stored values through `resolveStoredThreadExecution`, even under
+  `providers: []`; only a child of an executionless parent stores its
+  parent's execution as `resolveThreadExecution` resolves it. With no default execution (`runtime.threads/v1` 1.11.0), a
+  top-level Thread, and a child of a parent without `providerId` whose
+  resolution is `unconfigured`, store no `providerId`, `model` or `effort` and
+  follow the default, like a legacy Thread; there is no marker. A child of a
+  parent with `providerId` stores the parent's stored values
+  (`resolveStoredThreadExecution`) whatever the configuration holds. Creation
+  rejects with the configuration's error when the configuration cannot be
+  read, creating nothing.
+- `resolveThreadExecution(thread, configuration)` first answers
+  `{ status: 'unconfigured' }` when the configuration has no provider, or the
+  Thread has no `providerId` and the configuration has no `models.execution`,
+  whatever `model` or `effort` the Thread carries. Otherwise a Thread without
   `providerId` resolves to the default's provider with `thread.model ??
 default.model` and `thread.effort ?? default.effort` (`source: 'default'`); a
   Thread with `providerId` but no `model` is `unavailable` (`issue: 'model'`,
@@ -1872,7 +1887,11 @@ default.model` and `thread.effort ?? default.effort` (`source: 'default'`); a
   or
   `Effort "<effort>" is not supported by model "<model>". Supported efforts: <reasonings, comma-separated>.`;
   a `resolve` rejection is passed through unchanged. The
-  `agent` is never inherited.
+  `agent` is never inherited. Under a parent without `providerId` whose
+  resolution is `unconfigured`, a spawn that names neither `model` nor
+  `effort` creates the child with no execution; one that names either is
+  refused before the lock, creating nothing, with
+  `ContractError('invalid_execution', 'The parent thread has no provider, and no default execution is configured.', { issue: 'provider' })`.
 - `setThreadExecution` validates the same way with `model` and `effort` both
   counted, answers `invalid` or `unresolvable` without writing, and otherwise
   writes provider, model and effort in one write (an absent `effort` removes
