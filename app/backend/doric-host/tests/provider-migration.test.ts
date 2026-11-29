@@ -91,7 +91,7 @@ void test('migrates supported providers without changing identities, credentials
     );
     const loaded = await legacyLoad(resources.database);
     assert.equal(
-      loaded.configuration.models.execution.providerId,
+      loaded.configuration.models.execution?.providerId,
       'openrouter',
     );
     assert.deepEqual(

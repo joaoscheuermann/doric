@@ -62,9 +62,6 @@ it.
   stored.
 - Read and write the settings space only through `createConfigStore`, so that
   every read and write passes through the same normalizers.
-- Keep `defaultConfig` in `src/host/config/schema.ts` equal to the
-  configuration the database migrations seed, and change both in one change:
-  `app/backend/doric-host/tests/persistence.test.ts` asserts they are equal.
 - When [`bundles/AGENTS.md`](../../AGENTS.md) requires raising the version of
   `host-config/v1` or `host-config.configuration/v1`, raise both to the same
   version, in both `provides` entries of [`manifest.json`](manifest.json) (the

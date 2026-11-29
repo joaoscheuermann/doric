@@ -296,9 +296,9 @@ const reasoningModel = z
   })
   .strict();
 
-const providers = z.array(provider).min(1);
+const providers = z.array(provider);
 
-const models = z.object({ execution: reasoningModel }).strict();
+const models = z.object({ execution: reasoningModel.optional() }).strict();
 
 /**
  * The context-compaction policy one execution carries: when the conversation's
@@ -382,10 +382,13 @@ const execution = z
 
 interface ProviderReferences {
   readonly providers: readonly { readonly id: string }[];
-  readonly models: { readonly execution: { readonly providerId: string } };
+  readonly models: { readonly execution?: { readonly providerId: string } };
 }
 
-/** Provider IDs stay unique and every model profile references a known one. */
+/**
+ * Provider IDs stay unique and the default execution, when present, references
+ * a known one.
+ */
 const referencesKnownProviders = (
   value: ProviderReferences,
   context: z.RefinementCtx,
@@ -404,7 +407,9 @@ const referencesKnownProviders = (
     ids.add(id);
   });
 
-  if (!ids.has(value.models.execution.providerId)) {
+  const execution = value.models.execution;
+
+  if (execution !== undefined && !ids.has(execution.providerId)) {
     context.addIssue({
       code: 'custom',
       message: 'Model references an unavailable provider.',
@@ -478,35 +483,13 @@ export const providerCredentials = (
   });
 
 /**
- * The credential the baseline migration seeds for the seeded provider, so the
- * stored configuration and this default agree.
- */
-const baselineCredentialId = '00000000-0000-4000-8000-000000000002';
-
-/**
- * The configuration a host starts with. It is the baseline migration's own
- * OpenRouter provider after catalog consolidation, with an empty model list
- * until an operator names the models it may use.
+ * The configuration a never-written settings space starts with: no provider,
+ * no default execution and no credential, so a fresh store needs nothing it
+ * does not hold. A provider and a model are chosen in Settings.
  */
 export const defaultConfig: ConfigInput = {
-  providers: [
-    {
-      id: 'openrouter',
-      kind: 'openrouter',
-      configuration: {
-        endpoint: 'https://openrouter.ai/api/v1',
-        token: baselineCredentialId,
-      },
-      models: [],
-    },
-  ],
-  models: {
-    execution: {
-      providerId: 'openrouter',
-      model: 'deepseek/deepseek-v4-flash-0731',
-      effort: 'low',
-    },
-  },
+  providers: [],
+  models: {},
   execution: { maxTurns: 32 },
   tools: {},
 };

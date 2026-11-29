@@ -1,4 +1,4 @@
-// `host-config/v1` (host, 1.3.0): the one Doric configuration, served by
+// `host-config/v1` (host, 1.4.0): the one Doric configuration, served by
 // `host-config`. It reads the active configuration and replaces it through
 // the serialized `PUT /config` pipeline. The value is the settings message of
 // `host-config.configuration/v1`; `host-config` validates a replacement
@@ -6,6 +6,8 @@
 // contract's rules cannot reach.
 //
 // 1.3.0: the schema moves from zod to `.proto` with the same fields.
+// 1.4.0: the value is that of host-config.configuration/v1 1.4.0: it may have
+// no provider and no default execution.
 syntax = "proto3";
 
 package doric.host_config.v1;

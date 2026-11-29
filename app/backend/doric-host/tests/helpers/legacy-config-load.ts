@@ -164,12 +164,16 @@ export const legacyReplace = (
                   ${JSON.stringify(provider.fieldValues)}::jsonb,
                   ${provider.credentialId}::uuid,
                   ${JSON.stringify(provider.models)}::jsonb)`;
+      // The old tables always hold an `EXECUTION` row.
+      const execution = config.models.execution;
+      if (execution === undefined)
+        throw new TypeError('A legacy configuration needs an execution model.');
       await transaction.$executeRaw`
         INSERT INTO model_configuration
           (configuration_id, role, provider_id, model, effort)
-        VALUES (1, 'EXECUTION', ${config.models.execution.providerId},
-                ${config.models.execution.model},
-                ${config.models.execution.effort ?? null})`;
+        VALUES (1, 'EXECUTION', ${execution.providerId},
+                ${execution.model},
+                ${execution.effort ?? null})`;
       await transaction.$executeRaw`
         UPDATE doric_configuration SET
           revision = revision + 1,

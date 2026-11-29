@@ -10,7 +10,7 @@ import { ConfigurationValueSchema } from 'host-config/contracts/gen/doric/host_c
 import { HostConfigService } from 'host-config/contracts/gen/doric/host_config/v1/host_config_pb.js';
 import {
   type ConfigInput,
-  defaultConfig,
+  providerConfig,
   providerCredentials,
   unpackConfiguration,
 } from 'host-config/testing';
@@ -162,15 +162,15 @@ const githubToken: CredentialCreate = {
   secret: 'ghp_token',
 };
 
-/** `defaultConfig` plus the `openrouter` provider `held`, whose catalog every replacement reads. */
+/** `providerConfig` plus the `openrouter` provider `held`, whose catalog every replacement reads. */
 const withHeld = (
   catalog: HeldCatalog,
   token: string,
   extra: Partial<ConfigInput> = {},
 ): ConfigInput => ({
-  ...defaultConfig,
+  ...providerConfig,
   providers: [
-    ...defaultConfig.providers,
+    ...providerConfig.providers,
     {
       id: 'held',
       kind: 'openrouter',
@@ -183,7 +183,7 @@ const withHeld = (
 
 /**
  * Each way a configuration names a credential. `naming(id, catalogToken,
- * catalog)` is `defaultConfig` plus, always, an `openrouter` provider `held`
+ * catalog)` is `providerConfig` plus, always, an `openrouter` provider `held`
  * whose `endpoint` is `catalog`'s and whose `models` lists its model (so
  * every replacement reads the catalog), and the reference under test:
  * - a provider's token: `held`'s own `token` is `id`;
@@ -265,7 +265,7 @@ for (const { name, credential, naming, invalidMessage } of references) {
       );
       assert.equal(await host.remove(id), 'referenced');
 
-      assert.deepEqual(await host.replace(defaultConfig), {
+      assert.deepEqual(await host.replace(providerConfig), {
         status: 'replaced',
       });
       assert.equal(await host.remove(id), 'deleted');

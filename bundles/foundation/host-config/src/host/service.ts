@@ -17,15 +17,15 @@ import { SettingsService } from 'bundle/contracts/gen/doric/settings/v1/settings
 import { ToolsService } from 'bundle/contracts/gen/doric/tools/v1/tools_pb.js';
 import { type HookHandlers, type HostContext, onHostStart } from 'bundle/host';
 
-import type {
-  ConfigReplaceResult,
-  DoricConfiguration,
-} from '../contracts/index.js';
 import {
   DoricConfigurationSchema,
   type HostConfigService,
   type ReplaceResponseSchema,
 } from '../contracts/gen/doric/host_config/v1/host_config_pb.js';
+import type {
+  ConfigReplaceResult,
+  DoricConfiguration,
+} from '../contracts/index.js';
 import { ConfigInputSchema } from './config/schema.js';
 import { type ConfigService, createConfigService } from './config/service.js';
 import { createSpaceConfigStore } from './config/store.js';
@@ -82,8 +82,9 @@ export interface HostConfigImplementations {
    *
    * Both RPCs fail with:
    * - `unavailable` before `activate` ran;
-   * - `Current`: the `Entry` call's `ContractError` (`settings_missing` when
-   *   the space was never written).
+   * - `Current`: the `Entry` call's `ContractError` other than
+   *   `settings_missing`, since a never-written space answers `defaultConfig`
+   *   at revision 0.
    */
   readonly hostConfig: ServiceImpl<typeof HostConfigService>;
   /**
@@ -320,7 +321,10 @@ export const createHostConfigServices = (): HostConfigServices => {
         await startup.log('info', 'Doric configuration activated', {
           configRevision: snapshot.revision,
           providerCount: snapshot.configuration.providers.length,
-          executionModel: asJson(snapshot.configuration.models.execution),
+          executionModel:
+            snapshot.configuration.models.execution === undefined
+              ? null
+              : asJson(snapshot.configuration.models.execution),
           maxTurns: snapshot.configuration.execution.maxTurns,
         });
       });

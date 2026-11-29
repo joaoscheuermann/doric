@@ -1,4 +1,4 @@
-// `host-config.configuration/v1` (host, 1.3.0): the settings space that holds
+// `host-config.configuration/v1` (host, 1.4.0): the settings space that holds
 // the one Doric configuration, owned by `host-config`. Its value is the message
 // `ConfigurationValue`, which crosses `settings/v1` as a `google.protobuf.Any`
 // and is validated against this file's rules. The rules that need the provider
@@ -7,6 +7,8 @@
 // value they reject before it is written.
 //
 // 1.3.0: the schema moves from zod to `.proto` with the same fields.
+// 1.4.0: `providers` may be empty and `models.execution` absent: a
+// configuration with no provider and no default execution.
 syntax = "proto3";
 
 package doric.host_config.configuration.v1;
@@ -34,11 +36,11 @@ message ConfigurationValue {
   option (buf.validate.message).cel = {
     id: "configuration_value.known_provider"
     message: "Model references an unavailable provider."
-    expression: "!has(this.models) || this.providers.exists(p, p.id == this.models.execution.provider_id)"
+    expression: "!has(this.models) || !has(this.models.execution) || this.providers.exists(p, p.id == this.models.execution.provider_id)"
   };
-  // The model providers the host may use; at least one.
-  repeated ConfigurationProvider providers = 1 [(buf.validate.field).repeated.min_items = 1];
-  // The model new executions start on.
+  // The model providers the host may use; empty for none.
+  repeated ConfigurationProvider providers = 1;
+  // The default execution; an empty message when none is chosen.
   ConfigurationModels models = 2 [(buf.validate.field).required = true];
   // The execution limits.
   ConfigurationExecution execution = 3 [(buf.validate.field).required = true];
@@ -134,8 +136,9 @@ message ConfigurationModel {
 
 // The models the configuration names.
 message ConfigurationModels {
-  // The model new executions start on.
-  ExecutionModel execution = 1 [(buf.validate.field).required = true];
+  // The provider, model and effort a new top-level Thread stores; absent when
+  // none is chosen. Present only with a provider of `providers`.
+  ExecutionModel execution = 1;
 }
 
 // The provider, model and effort an execution starts on.

@@ -149,3 +149,56 @@ test('(c) a client header and a "(host, until phase 4)" header are not checked',
     [],
   );
 });
+
+test('(d) the provider-less configuration: the four host headers it changes are provided at their versions, host-config at 1.4.0', () => {
+  const changed = [
+    {
+      bundle: 'bundles/foundation/host-config',
+      proto: 'proto/doric/host_config/configuration/v1/configuration.proto',
+    },
+    {
+      bundle: 'bundles/foundation/host-config',
+      proto: 'proto/doric/host_config/v1/host_config.proto',
+    },
+    {
+      bundle: 'bundles/runtime/runtime',
+      proto: 'proto/doric/runtime/threads/v1/threads.proto',
+    },
+    {
+      // Declared by `runtime`, provided by `default`.
+      bundle: 'bundles/runtime/default',
+      proto: '../runtime/proto/doric/executor/v1/executor.proto',
+    },
+  ];
+  const provided = changed.map(({ bundle, proto }) => {
+    const [header] = protoHeaders([
+      {
+        path: proto,
+        source: readFileSync(join(root, bundle, proto), 'utf8'),
+      },
+    ]);
+    assert.ok(header !== undefined, `${proto} has no header`);
+    assert.equal(header.environment, 'host');
+    const manifest = JSON.parse(
+      readFileSync(join(root, bundle, 'manifest.json'), 'utf8'),
+    );
+
+    return {
+      id: header.id,
+      header: header.version,
+      provides: (manifest.provides ?? []).find((entry) =>
+        entry.startsWith(`${header.id}@`),
+      ),
+    };
+  });
+
+  for (const { id, header, provides } of provided)
+    assert.equal(provides, `${id}@${header}`);
+  assert.deepEqual(
+    provided.slice(0, 2).map(({ id, header }) => [id, header]),
+    [
+      ['host-config.configuration/v1', '1.4.0'],
+      ['host-config/v1', '1.4.0'],
+    ],
+  );
+});

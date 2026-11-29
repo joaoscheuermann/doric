@@ -95,7 +95,11 @@ import {
   configurationSettingsId,
 } from '../src/host/configuration.js';
 import { createHostConfigServices } from '../src/host/service.js';
-import { packConfiguration, unpackConfiguration } from '../src/testing.js';
+import {
+  packConfiguration,
+  providerConfig,
+  unpackConfiguration,
+} from '../src/testing.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -200,7 +204,7 @@ const core: Caller = { bundleId: 'core', version: '1.0.0', generation: 1 };
 // ---------------------------------------------------------------------------
 // Fixtures
 
-const PROVIDER_TOKEN = defaultConfig.providers[0]?.configuration.token ?? '';
+const PROVIDER_TOKEN = providerConfig.providers[0]?.configuration.token ?? '';
 const CLAUDE_TOKEN = '00000000-0000-4000-8000-000000000003';
 const GIT_CREDENTIAL = '00000000-0000-4000-8000-000000000004';
 const GITHUB_CREDENTIAL = '00000000-0000-4000-8000-000000000005';
@@ -215,10 +219,10 @@ const storedCredentials = [
   { id: C9, kind: 'GIT' },
 ];
 
-const clone = (config: ConfigInput = defaultConfig): ConfigInput =>
+const clone = (config: ConfigInput = providerConfig): ConfigInput =>
   structuredClone(config) as ConfigInput;
 
-/** `defaultConfig` with `maxTurns` set, to tell two replacements apart. */
+/** `providerConfig` with `maxTurns` set, to tell two replacements apart. */
 const withMaxTurns = (maxTurns: number): ConfigInput => {
   const config = clone();
 
@@ -352,6 +356,8 @@ interface HarnessOptions {
   /** The `tools/v1.List` answer's `tools`, as JSON. */
   readonly tools?: readonly JsonValue[];
   readonly settingsRegisterError?: ContractError;
+  /** The error of every `settings/v1.Entry`, if any. */
+  readonly entryError?: ContractError;
   readonly getError?: ContractError;
   readonly secretsListError?: ContractError;
   readonly stageError?: ContractError;
@@ -420,6 +426,7 @@ const harness = (options: HarnessOptions = {}) => {
       },
       entry: (request) => {
         calls.push('settings.entry');
+        if (options.entryError !== undefined) throw options.entryError;
         requireSpace(request.id);
 
         return { settingsEntry: entryOf() };
@@ -450,7 +457,7 @@ const harness = (options: HarnessOptions = {}) => {
         const revision = (space?.revision ?? 0) + 1;
 
         space = {
-          value: request.value ?? packed(defaultConfig),
+          value: request.value ?? packed(providerConfig),
           revision,
           updatedAt: updatedAtOf(revision),
         };
@@ -623,6 +630,28 @@ const handleStart = (h: Harness) =>
     ),
   });
 
+/** The revision and time `core` gives a never-written space. */
+const NEVER_WRITTEN_AT = '1970-01-01T00:00:00.000Z';
+
+/** `Current`'s answer as the JSON of `GET /config`. */
+const currentBody = async (h: Harness): Promise<JsonObject> => {
+  const response = await within(h.hostConfig().current({}), 'Current');
+
+  assert.ok(response.doricConfiguration !== undefined);
+
+  return toJson(DoricConfigurationSchema, response.doricConfiguration, {
+    alwaysEmitImplicit: true,
+  }) as JsonObject;
+};
+
+/** The start step's `Doric configuration activated` log request. */
+const activatedLog = (h: Harness): JsonValue | undefined =>
+  h.startup.find(
+    ({ method, request }) =>
+      method === 'log' &&
+      (request as JsonObject).message === 'Doric configuration activated',
+  )?.request;
+
 /** The calls of a replacement, without the store's load and catalog reads. */
 const pipeline = (calls: readonly string[]) =>
   calls.filter(
@@ -723,20 +752,60 @@ describe('Current', () => {
     assert.equal(body.updatedAt, updatedAtOf(4));
   });
 
-  test('B4: Current before the first write fails with settings_missing; after a write the next Current reads again and answers it', async (t) => {
+  test('T-37: Current before the first write answers defaultConfig at revision 0, and a Replace then writes revision 1', async (t) => {
     const h = await started(t);
 
-    await assertFails(h.hostConfig().current({}), 'settings_missing');
+    assert.deepEqual(await currentBody(h), {
+      configuration: asJson(defaultConfig),
+      revision: 0,
+      updatedAt: NEVER_WRITTEN_AT,
+    });
+
+    const response = await replace(h, defaultConfig);
+
+    assert.equal(response.status.case, 'replaced');
+    if (response.status.case === 'replaced')
+      assert.equal(response.status.value.config?.revision, 1);
+    assert.deepEqual(h.sets, [storedForm(defaultConfig)]);
+  });
+
+  test('T-37: a value stored in the never-written space outside Replace is not seen, since Current keeps the revision-0 snapshot', async (t) => {
+    const h = await started(t);
+
+    assert.equal((await currentBody(h)).revision, 0);
 
     h.store(clone(), 1);
 
-    const response = await within(h.hostConfig().current({}), 'Current');
+    assert.deepEqual(await currentBody(h), {
+      configuration: asJson(defaultConfig),
+      revision: 0,
+      updatedAt: NEVER_WRITTEN_AT,
+    });
+  });
 
-    assert.equal(response.doricConfiguration?.revision, 1);
-    assert.equal(
-      response.doricConfiguration?.configuration?.execution?.maxTurns,
-      defaultConfig.execution.maxTurns,
-    );
+  test('T-37: an Entry failing with internal fails Current and the start step with internal', async (t) => {
+    const h = await started(t, {
+      entryError: new ContractError('internal', 'store broken'),
+    });
+
+    await assertFails(h.hostConfig().current({}), 'internal');
+    await assertFails(handleStart(h), 'internal');
+    assert.equal(h.calls.includes('models.prepare'), false);
+  });
+
+  test('T-4: Current answers a stored defaultConfig as its JSON, with models {}', async (t) => {
+    const h = await started(t, {
+      stored: { value: clone(defaultConfig), revision: 1 },
+    });
+
+    const body = await currentBody(h);
+
+    assert.deepEqual(body, {
+      configuration: asJson(defaultConfig),
+      revision: 1,
+      updatedAt: updatedAtOf(1),
+    });
+    assert.deepEqual((body.configuration as JsonObject).models, {});
   });
 });
 
@@ -775,7 +844,20 @@ describe('Replace', () => {
       assert.equal(response.status.value.config?.revision, 2);
   });
 
-  test('B6: an input the schema refuses answers invalid and makes no router call', async (t) => {
+  test('T-4: Replace(defaultConfig) over a stored defaultConfig answers replaced at revision 2 and stores it', async (t) => {
+    const h = await started(t, {
+      stored: { value: clone(defaultConfig), revision: 1 },
+    });
+
+    const response = await replace(h, defaultConfig);
+
+    assert.equal(response.status.case, 'replaced');
+    if (response.status.case === 'replaced')
+      assert.equal(response.status.value.config?.revision, 2);
+    assert.deepEqual(h.sets, [storedForm(defaultConfig)]);
+  });
+
+  test('B6: an input with no models and no execution ({ providers: [] }) answers invalid and makes no router call', async (t) => {
     const h = await started(t, { stored: { value: clone(), revision: 1 } });
     const before = h.calls.length;
 
@@ -1074,11 +1156,57 @@ describe('start step', () => {
     assert.equal(h.calls.includes('models.prepare'), false);
   });
 
-  test('B15: with the space unwritten Handle fails with settings_missing', async (t) => {
+  test('T-37: with the space unwritten Handle activates defaultConfig at revision 0 and writes nothing', async (t) => {
     const h = await started(t);
 
-    await assertFails(handleStart(h), 'settings_missing');
-    assert.equal(h.calls.includes('models.prepare'), false);
+    await within(handleStart(h), 'Handle onHostStartHook');
+
+    const snapshot = {
+      configuration: defaultConfig,
+      revision: 0,
+      updatedAt: NEVER_WRITTEN_AT,
+    };
+
+    assert.deepEqual(activatedLog(h), {
+      level: 'info',
+      message: 'Doric configuration activated',
+      fields: asJson({
+        configRevision: 0,
+        providerCount: 0,
+        executionModel: null,
+        maxTurns: 32,
+      }),
+    });
+    assert.deepEqual(h.prepares, [{ configuration: asJson(snapshot) }]);
+    assert.equal(h.calls.includes('settings.set'), false);
+  });
+
+  test('T-5: the start step over a stored defaultConfig logs no provider and no execution model, and prepares the snapshot', async (t) => {
+    const h = await started(t, {
+      stored: { value: clone(defaultConfig), revision: 1 },
+    });
+
+    await within(handleStart(h), 'Handle onHostStartHook');
+
+    assert.deepEqual(activatedLog(h), {
+      level: 'info',
+      message: 'Doric configuration activated',
+      fields: asJson({
+        configRevision: 1,
+        providerCount: 0,
+        executionModel: null,
+        maxTurns: 32,
+      }),
+    });
+    assert.deepEqual(h.prepares, [
+      {
+        configuration: asJson({
+          configuration: defaultConfig,
+          revision: 1,
+          updatedAt: updatedAtOf(1),
+        }),
+      },
+    ]);
   });
 });
 
@@ -1157,7 +1285,7 @@ describe('before activate', () => {
       Promise.resolve().then(() =>
         implementations.hostConfig.replace(
           create(ReplaceRequestSchema, {
-            input: fromJson(ValueSchema, asJson(defaultConfig)),
+            input: fromJson(ValueSchema, asJson(providerConfig)),
           }),
           handlerContext(),
         ),

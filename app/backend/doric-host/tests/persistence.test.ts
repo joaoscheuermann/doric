@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-import { type ConfigInput, defaultConfig } from 'host-config/testing';
+import { type ConfigInput, providerConfig } from 'host-config/testing';
 
 import {
   databaseFixture,
@@ -514,7 +514,7 @@ integrationTest(
           AND p.proname = 'guard_thread_tree'`,
       [],
     );
-    assert.deepEqual((await configs.load()).configuration, defaultConfig);
+    assert.deepEqual((await configs.load()).configuration, providerConfig);
     // The configuration is still one singleton: its settings space.
     await assert.rejects(database.$executeRaw`
       INSERT INTO storage_document (type, id, revision, value)
@@ -563,7 +563,7 @@ integrationTest(
   async ({ credentials, configs }) => {
     // The seeded provider credential is referenced by the seeded provider.
     assert.equal(
-      await credentials.remove(defaultConfig.providers[0].configuration.token),
+      await credentials.remove(providerConfig.providers[0].configuration.token),
       'referenced',
     );
     // A name a kind already uses is a conflict, not a second credential.
@@ -586,13 +586,13 @@ integrationTest(
     if (created.status !== 'saved') return;
 
     await configs.replace({
-      ...defaultConfig,
+      ...providerConfig,
       gitCredentialId: created.credential.id,
     });
     assert.equal(await credentials.remove(created.credential.id), 'referenced');
 
     // Clearing the choice releases it, so it can be deleted exactly once.
-    await configs.replace(defaultConfig);
+    await configs.replace(providerConfig);
     assert.equal(await credentials.remove(created.credential.id), 'deleted');
     assert.equal(await credentials.remove(created.credential.id), 'missing');
   },
@@ -611,7 +611,7 @@ integrationTest(
     if (created.status !== 'saved') return;
 
     const configured = await configs.replace({
-      ...defaultConfig,
+      ...providerConfig,
       gitCredentialId: created.credential.id,
     });
     assert.equal(
@@ -623,7 +623,7 @@ integrationTest(
       created.credential.id,
     );
 
-    const cleared = await configs.replace(defaultConfig);
+    const cleared = await configs.replace(providerConfig);
     assert.equal(cleared.configuration.gitCredentialId, undefined);
   },
 );
@@ -640,14 +640,14 @@ integrationTest(
     if (local.status !== 'saved') return;
 
     const configuration: ConfigInput = {
-      ...structuredClone(defaultConfig),
+      ...structuredClone(providerConfig),
       // The store answers providers in id order, so this one is written in it.
       providers: [
         {
           id: 'codex',
           kind: 'codex',
           configuration: {
-            token: defaultConfig.providers[0].configuration.token,
+            token: providerConfig.providers[0].configuration.token,
             fedramp: 'true',
           },
         },
@@ -714,7 +714,7 @@ integrationTest(
         models: [],
       },
     ]);
-    assert.deepEqual((await configs.load()).configuration, defaultConfig);
+    assert.deepEqual((await configs.load()).configuration, providerConfig);
   },
 );
 

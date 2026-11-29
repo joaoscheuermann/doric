@@ -1,4 +1,4 @@
-import type { Settings } from 'bundle/contracts';
+import { isContractError, type Settings } from 'bundle/contracts';
 import { providerKind } from 'llms';
 
 import type { ConfigurationSettings } from '../configuration.js';
@@ -7,6 +7,7 @@ import {
   type ConfigInput,
   ConfigInputSchema,
   type DoricConfig,
+  defaultConfig,
 } from './schema.js';
 
 export interface ConfigStore {
@@ -111,7 +112,10 @@ const toSettings = (config: ConfigInput): ConfigInput => ({
 
 /** The configuration space as a store reads and writes it. */
 export interface ConfigSpace {
-  /** The stored entry; rejects as the provider does (`settings_missing`, …). */
+  /**
+   * The stored entry; rejects as the provider does (`settings_missing`, …);
+   * the store answers `settings_missing` with `defaultConfig`.
+   */
   entry(): Promise<SpaceEntry>;
   /** Writes `value` and answers the entry the write produced. */
   set(value: ConfigInput): Promise<SpaceEntry>;
@@ -119,7 +123,9 @@ export interface ConfigSpace {
 
 /**
  * `createConfigStore`'s rules over any space:
- * - `load` answers `fromSettings(await space.entry())`;
+ * - `load` answers `fromSettings(await space.entry())`, or `defaultConfig` at
+ *   revision 0 and `updatedAt` `1970-01-01T00:00:00.000Z` when the space was
+ *   never written (`settings_missing`); it writes nothing;
  * - `replace` writes `toSettings(config)` and answers `fromSettings` of the
  *   written entry.
  *
@@ -129,7 +135,19 @@ export interface ConfigSpace {
  */
 export const createSpaceConfigStore = (space: ConfigSpace): ConfigStore => ({
   async load() {
-    return fromSettings(await space.entry());
+    try {
+      return fromSettings(await space.entry());
+    } catch (error) {
+      if (isContractError(error) && error.code === 'settings_missing') {
+        return {
+          configuration: defaultConfig,
+          revision: 0,
+          updatedAt: '1970-01-01T00:00:00.000Z',
+        };
+      }
+
+      throw error;
+    }
   },
 
   async replace(config) {

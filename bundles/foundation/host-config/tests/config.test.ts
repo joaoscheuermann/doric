@@ -26,11 +26,12 @@ import {
   configurationSettingsId,
 } from '../src/host/configuration.js';
 import type { Credential } from '../src/host/credentials/kind.js';
+import { providerConfig } from '../src/testing.js';
 import { credentialResolver } from './helpers/credentials.js';
 
 /** The credential the seeded baseline provider authenticates with. */
 const providerCredential: Credential = {
-  id: defaultConfig.providers[0].configuration.token,
+  id: providerConfig.providers[0].configuration.token,
   kind: 'API_TOKEN',
   name: 'OPENROUTER_API_KEY',
   secret: 'sk_stored',
@@ -45,7 +46,7 @@ const gitCredential: Credential = {
 };
 
 /** The provider's own values, so a case can break exactly one of them. */
-const providerOf = () => structuredClone(defaultConfig.providers[0]);
+const providerOf = () => structuredClone(providerConfig.providers[0]);
 
 /**
  * A configuration whose one provider is the value under test, executed by it, so
@@ -55,11 +56,11 @@ const providerOf = () => structuredClone(defaultConfig.providers[0]);
 const withProvider = (
   provider: { readonly id: string } & Readonly<Record<string, unknown>>,
 ): unknown => ({
-  ...structuredClone(defaultConfig),
+  ...structuredClone(providerConfig),
   providers: [provider],
   models: {
     execution: {
-      ...defaultConfig.models.execution,
+      ...providerConfig.models.execution,
       providerId: provider.id,
     },
   },
@@ -72,12 +73,47 @@ const withProvider = (
 const withCompaction = (
   contextCompaction: Record<string, unknown>,
 ): unknown => ({
-  ...structuredClone(defaultConfig),
-  execution: { ...defaultConfig.execution, contextCompaction },
+  ...structuredClone(providerConfig),
+  execution: { ...providerConfig.execution, contextCompaction },
 });
 
-void test('accepts the complete default configuration', () => {
-  assert.equal(ConfigInputSchema.safeParse(defaultConfig).success, true);
+void test('accepts the default configuration, which has no provider and no default execution, as it is', () => {
+  const parsed = ConfigInputSchema.safeParse(defaultConfig);
+
+  assert.equal(parsed.success, true);
+  assert.deepEqual(parsed.data, defaultConfig);
+});
+
+void test('accepts providers with no default execution', () => {
+  assert.equal(
+    ConfigInputSchema.safeParse({ ...providerConfig, models: {} }).success,
+    true,
+  );
+});
+
+void test('refuses a default execution on a provider the configuration does not hold', () => {
+  const parsed = ConfigInputSchema.safeParse({
+    ...defaultConfig,
+    models: { execution: { providerId: 'gone', model: 'm' } },
+  });
+
+  assert.equal(parsed.success, false);
+  assert.deepEqual(
+    parsed.error?.issues.map(({ message, path }) => ({ message, path })),
+    [
+      {
+        message: 'Model references an unavailable provider.',
+        path: ['models', 'execution', 'providerId'],
+      },
+    ],
+  );
+});
+
+void test('refuses a configuration without models', () => {
+  const withoutModels: Record<string, unknown> = { ...defaultConfig };
+  delete withoutModels.models;
+
+  assert.equal(ConfigInputSchema.safeParse(withoutModels).success, false);
 });
 
 void test('carries each provider kind with the values that kind declares', () => {
@@ -290,9 +326,9 @@ void test('rejects a list the kind does not keep, and a kind that omits one it d
 void test('accepts a model list a kind keeps while it holds nothing yet', () => {
   // A migrated provider has no models of its own until an operator names them,
   // and the execution section is what falls back to a typed model.
-  const [provider] = defaultConfig.providers;
+  const [provider] = providerConfig.providers;
   assert.deepEqual(provider?.models, []);
-  assert.equal(ConfigInputSchema.safeParse(defaultConfig).success, true);
+  assert.equal(ConfigInputSchema.safeParse(providerConfig).success, true);
 });
 
 void test('rejects a model list entry that repeats, is empty, or carries a bad effort', () => {
@@ -332,13 +368,13 @@ void test('rejects a model list entry that repeats, is empty, or carries a bad e
 });
 
 void test('rejects model profiles that reference an unavailable provider', () => {
-  const invalid = structuredClone(defaultConfig);
+  const invalid = structuredClone(providerConfig);
   invalid.models.execution.providerId = 'missing';
   assert.equal(ConfigInputSchema.safeParse(invalid).success, false);
 });
 
 void test('rejects fields outside the Direct configuration contract', () => {
-  const invalid = { ...structuredClone(defaultConfig), routing: {} };
+  const invalid = { ...structuredClone(providerConfig), routing: {} };
   assert.equal(ConfigInputSchema.safeParse(invalid).success, false);
 });
 
@@ -360,7 +396,7 @@ void test('accepts an execution that carries a whole context-compaction policy',
 void test('keeps an execution that names no context-compaction policy acceptable', () => {
   // No default is injected: an absent policy stays absent, and the consumer
   // applies its own defaults, as it does for `maxToolResultChars`.
-  assert.deepEqual(ConfigInputSchema.parse(defaultConfig).execution, {
+  assert.deepEqual(ConfigInputSchema.parse(providerConfig).execution, {
     maxTurns: 32,
   });
 });
@@ -394,7 +430,7 @@ void test('rejects a context-compaction policy outside the shape the host stores
 
 /** A configuration whose profile is the value under test, loosely typed. */
 const withProfile = (profile: Record<string, unknown>): unknown => ({
-  ...structuredClone(defaultConfig),
+  ...structuredClone(providerConfig),
   profile,
 });
 
@@ -457,13 +493,13 @@ void test('keeps a configuration that names no profile without one', () => {
 });
 
 void test('rejects duplicate provider identifiers', () => {
-  const invalid = structuredClone(defaultConfig);
+  const invalid = structuredClone(providerConfig);
   invalid.providers.push(structuredClone(invalid.providers[0]));
   assert.equal(ConfigInputSchema.safeParse(invalid).success, false);
 });
 
 void test('names the credential each provider secret field carries', () => {
-  const [provider] = defaultConfig.providers;
+  const [provider] = providerConfig.providers;
   assert.ok(provider !== undefined);
 
   assert.deepEqual(
@@ -506,7 +542,7 @@ void test('rejects a provider that references a credential of the wrong kind', a
 
 void test('rejects a configuration that references an unstored credential', async () => {
   const harness = configHarness({ credentials: [providerCredential] });
-  const invalid = structuredClone(defaultConfig);
+  const invalid = structuredClone(providerConfig);
   invalid.gitCredentialId = gitCredential.id;
 
   assert.deepEqual(await harness.service.replace(invalid), {
@@ -520,7 +556,7 @@ void test('answers a body the schema refuses as the invalid configuration it alw
   const harness = configHarness();
 
   assert.deepEqual(
-    await harness.service.replace({ ...defaultConfig, unknown: true }),
+    await harness.service.replace({ ...providerConfig, unknown: true }),
     { status: 'invalid', message: 'The Doric configuration is invalid.' },
   );
   assert.deepEqual(harness.writes, []);
@@ -540,7 +576,7 @@ void test('accepts a Git identity and a GitHub token of the right kinds', async 
   harness.store([providerCredential, gitCredential, github]);
 
   const result = await harness.service.replace({
-    ...structuredClone(defaultConfig),
+    ...structuredClone(providerConfig),
     gitCredentialId: gitCredential.id,
     githubCredentialId: github.id,
   });
@@ -551,7 +587,7 @@ void test('accepts a Git identity and a GitHub token of the right kinds', async 
     gitCredential.id,
   );
   assert.deepEqual(result.config.configuration.githubCredentialId, github.id);
-  assert.deepEqual(harness.writes, [defaultConfig.models.execution.model]);
+  assert.deepEqual(harness.writes, [providerConfig.models.execution.model]);
 });
 
 void test('refuses a configuration a bundled tool cannot read, before anything is built', async () => {
@@ -593,7 +629,7 @@ void test('fills the listed models from the catalog models/v1 reads for their ki
     },
   });
   const configuration: ConfigInput = {
-    ...structuredClone(defaultConfig),
+    ...structuredClone(providerConfig),
     providers: [
       {
         ...providerOf(),
@@ -649,7 +685,7 @@ void test('a kind whose catalog is its model list stores every model the catalog
       }) as CatalogResult,
   });
   const configuration: ConfigInput = {
-    ...structuredClone(defaultConfig),
+    ...structuredClone(providerConfig),
     providers: [
       {
         ...providerOf(),
@@ -687,7 +723,7 @@ void test('a catalog-listed provider with no models yet is read, and a failed re
   });
   const configuration = (models: ConfigInput['providers'][number]['models']) =>
     ({
-      ...structuredClone(defaultConfig),
+      ...structuredClone(providerConfig),
       providers: [{ ...providerOf(), models }],
     }) as ConfigInput;
 
@@ -725,6 +761,68 @@ void test('builds the candidate providers before storing, then activates the sto
   assert.deepEqual(await harness.service.current(), result.config);
 });
 
+void test('replaces with the default configuration, which reads no catalog and stores no execution', async () => {
+  const requests: { kind: string; configuration: Record<string, string> }[] =
+    [];
+  const harness = configHarness({
+    catalog: async (input) => {
+      requests.push(input);
+      return { status: 'absent' };
+    },
+  });
+
+  const result = await harness.service.replace(defaultConfig);
+
+  assert.equal(result.status, 'replaced');
+  assert.deepEqual(requests, []);
+  assert.deepEqual(harness.writes, ['']);
+  assert.deepEqual(harness.prepared, [
+    { model: '', revision: undefined },
+    { model: '', revision: 2 },
+  ]);
+  const current = await harness.service.current();
+  assert.deepEqual(current.configuration, defaultConfig);
+  assert.equal(current.revision, 2);
+});
+
+void test('fills a catalog-listed provider with no default execution from its catalog', async () => {
+  const requests: { kind: string; configuration: Record<string, string> }[] =
+    [];
+  const harness = configHarness({
+    catalogListed: ['openrouter'],
+    catalog: async (input) => {
+      requests.push(input);
+      return {
+        status: 'read',
+        models: [
+          {
+            id: 'listed/model',
+            reasonings: ['low'],
+            parameters: [],
+            mandatory: false,
+          },
+        ],
+      };
+    },
+  });
+  const configuration: ConfigInput = {
+    ...structuredClone(providerConfig),
+    providers: [{ ...providerOf(), models: [] }],
+    models: {},
+  };
+
+  const result = await harness.service.replace(configuration);
+
+  assert.ok(result.status === 'replaced');
+  assert.deepEqual(requests, [
+    { kind: 'openrouter', configuration: providerOf().configuration },
+  ]);
+  assert.deepEqual(result.config.configuration.providers[0]?.models, [
+    { name: 'listed/model', reasonings: ['low'] },
+  ]);
+  assert.deepEqual(result.config.configuration.models, {});
+});
+
 void test('serializes concurrent replacements in request order', async () => {
   const harness = configHarness({ blockedBuild: 'first' });
   const firstWrite = harness.service.replace(configured('first'));
@@ -750,7 +848,7 @@ void test('keeps the active configuration and accepts later replacements after a
   assert.deepEqual(harness.writes, []);
   assert.equal(
     (await harness.service.current()).configuration.models.execution?.model,
-    defaultConfig.models.execution.model,
+    providerConfig.models.execution.model,
   );
 
   assert.equal(
@@ -791,7 +889,7 @@ void test('loads the stored configuration once, and again after a failed load', 
       load: async () => {
         loads += 1;
         if (fail) throw new Error('database unavailable');
-        return snapshot(defaultConfig, 1);
+        return snapshot(providerConfig, 1);
       },
       replace: async () => {
         throw new Error('unexpected write');
@@ -808,8 +906,8 @@ void test('loads the stored configuration once, and again after a failed load', 
 
   await assert.rejects(service.current(), /database unavailable/);
   fail = false;
-  assert.deepEqual(await service.current(), snapshot(defaultConfig, 1));
-  assert.deepEqual(await service.current(), snapshot(defaultConfig, 1));
+  assert.deepEqual(await service.current(), snapshot(providerConfig, 1));
+  assert.deepEqual(await service.current(), snapshot(providerConfig, 1));
   assert.equal(loads, 2);
 });
 
@@ -845,9 +943,9 @@ const configHarness = ({
   });
   let stored = credentials;
   const store = {
-    load: async () => snapshot(defaultConfig, revision),
+    load: async () => snapshot(providerConfig, revision),
     replace: async (configuration: ConfigInput) => {
-      const model = configuration.models.execution.model;
+      const model = configuration.models.execution?.model ?? '';
       if (model === failedWrite) throw new Error('store unavailable');
       writes.push(model);
       return snapshot(configuration, ++revision);
@@ -860,7 +958,7 @@ const configHarness = ({
         ? (input as unknown as DoricConfig)
         : undefined;
     const configuration = (stored?.configuration ?? input) as ConfigInput;
-    const model = configuration.models.execution.model;
+    const model = configuration.models.execution?.model ?? '';
     if (model === blockedBuild) await buildGate;
     if (model === failedBuild) throw new Error('providers unavailable');
     prepared.push({ model, revision: stored?.revision });
@@ -898,7 +996,7 @@ const configHarness = ({
 };
 
 const configured = (model: string) => {
-  const config = structuredClone(defaultConfig);
+  const config = structuredClone(providerConfig);
   config.models.execution.model = model;
   return config;
 };
@@ -961,11 +1059,11 @@ const storedService = (settings: Settings) =>
   });
 
 void test('stores a profile and answers it after the host loads again', async () => {
-  const settings = memorySettings(structuredClone(defaultConfig));
+  const settings = memorySettings(structuredClone(providerConfig));
   const profile = { name: 'Ana', timezone: 'America/Sao_Paulo' };
 
   const result = await storedService(settings).replace({
-    ...structuredClone(defaultConfig),
+    ...structuredClone(providerConfig),
     profile,
   });
 
@@ -978,7 +1076,7 @@ void test('stores a profile and answers it after the host loads again', async ()
 });
 
 void test('loads a configuration stored before profiles existed without one', async () => {
-  const settings = memorySettings(structuredClone(defaultConfig));
+  const settings = memorySettings(structuredClone(providerConfig));
 
   const loaded = await storedService(settings).current();
 
@@ -989,7 +1087,7 @@ void test('loads a configuration stored before profiles existed without one', as
 // §9, T-20, T-21, AC13).
 
 const withThreads = (threads: unknown): unknown => ({
-  ...structuredClone(defaultConfig),
+  ...structuredClone(providerConfig),
   threads,
 });
 
@@ -1032,13 +1130,13 @@ void test('T-20 refuses an unknown key in threads or autoArchive and an unknown 
 });
 
 void test('T-20 stores threads.autoArchive and answers it after the host loads again', async () => {
-  const settings = memorySettings(structuredClone(defaultConfig));
+  const settings = memorySettings(structuredClone(providerConfig));
   const threads = {
     autoArchive: { agentThreads: false, mainThreadsAfter: '30d' as const },
   };
 
   const result = await storedService(settings).replace({
-    ...structuredClone(defaultConfig),
+    ...structuredClone(providerConfig),
     threads,
   });
 
@@ -1050,7 +1148,7 @@ void test('T-20 stores threads.autoArchive and answers it after the host loads a
 
 void test('T-20 reads a configuration stored without threads without one', async () => {
   const loaded = await storedService(
-    memorySettings(structuredClone(defaultConfig)),
+    memorySettings(structuredClone(providerConfig)),
   ).current();
 
   assert.equal('threads' in loaded.configuration, false);
@@ -1059,7 +1157,7 @@ void test('T-20 reads a configuration stored without threads without one', async
 void test('T-21 the current configuration passes a stored threads through', async () => {
   const threads = { autoArchive: { mainThreadsAfter: 'never' as const } };
   const settings = memorySettings({
-    ...structuredClone(defaultConfig),
+    ...structuredClone(providerConfig),
     threads,
   });
 
