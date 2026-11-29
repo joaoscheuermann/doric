@@ -2,7 +2,7 @@
 
 - Status: `accepted` (phases 0–3 built; phase 3 closed by the owner's decision
   A75 with T8, AC3.6 and the host and desktop end-to-end tests on `postgres`
-  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S83b built, see
+  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S83c built, see
   "Phase 4"; phases 5–8 to come)
 
 ## Problem
@@ -495,6 +495,36 @@ at the limit answers `backfillWithin5s: true` and `commitOver5s: false`, with no
 The owner made these sandbox release numbers binding, since the sandbox cannot
 produce the CI's numbers (PF5), and AC4.25 closes on them for (a) and (b), the
 confirming run closing (a); (c) comes with S87. No T4 row names S77c: it is AC4.25's measurement (PF4).
+
+### Phase 4: latency baseline (RK22)
+
+Slice S83c measured RK22's baseline with `npx nx run doric-host:bench-rk22` on
+`postgres` at S83's HEAD, the last commit before the switch S84, in the
+sandbox, whose numbers count (A86). The first run is the binding baseline; S90
+measures phase 4 against it, and a p99 over three times the baseline's sends
+the question to the owner before phase 5. Each operation is 100 warm-up calls,
+then 1,000 measured calls one at a time, with 1 KiB payloads.
+
+| Operation                          | p50 / p99, first run (ms) | p50 / p99, repeat (ms) | Mean / max, first run (ms) |
+| ---------------------------------- | ------------------------- | ---------------------- | -------------------------- |
+| append (Thread event by `runtime`) | 11.755 / 16.591           | 11.624 / 16.504        | 12 / 21.098                |
+| event (by `comments`)              | 13.022 / 18.025           | 12.97 / 18.776         | 13.398 / 24.003            |
+| put (unique index)                 | 10.478 / 15.047           | 10.317 / 15.113        | 10.879 / 16.959            |
+| query (100 documents)              | 41.891 / 49.525           | 40.495 / 49.623        | 42.086 / 55.725            |
+
+Environment: `postgres:18.4-alpine3.24@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15`,
+the image of compose and CI, run with `--network container:<sandbox>` on
+`127.0.0.1:55432` after `nx run doric-host:migrate`; Node 22.23.5; an AMD
+Ryzen 9 3900X, 24 CPUs, 31.29 GiB; linux x64; Docker 29.6.2. The sandbox has
+no host `cargo`, so a `cargo` shim ran cargo in `rust:1.100.0`.
+
+Deviations forced by the code at S83, accepted by the coordinator: the
+harness adds `rk22-bench` to `enabled` in a copy of `composition.json`, since
+`composition.overrides.json` accepts only `{disabled}`; `rk22-bench`'s
+events go, as `comments`' do, to a made-up scope written to
+`runtime.thread.events/<threadId>`, since `core` allows one event sink per
+generation and `runtime` holds it (from S84 it uses its own
+`EventSinkService`); the event payload is 1 KiB.
 
 ## Current behavior and contracts
 
@@ -2166,6 +2196,52 @@ S83b's verification: `migrate` 7 of 7; the host's other tests 19 pass and 63
 skip (they need a database); `build-storage-scripts` builds; tsc and biome
 clean; no engine process left running.
 
+Slice S83c (spec version 6.78; S72–S83b committed in `2fda905c`, the phase-3
+desktop fixes in `a778e097`, S83c not yet committed) completes S83 with the
+harness of RK22: `app/backend/doric-host/tests/bench/rk22.ts`, the fixture
+`tests/fixtures/bundles/rk22-bench/` and the target `doric-host:bench-rk22`.
+The fixture's protos declare the contract `rk22-bench/v1` (`Run`, exposed
+`DESKTOP`), the stream entry `rk22-bench.events/`, the storage type
+`rk22-bench.item/v1` with the unique index `byName` and the event
+`rk22-bench.appended/v1`; their descriptors are built at run time with
+`npx buf build`, behind the `options.proto` closure. The harness is report-only
+and not in CI: it prints JSON lines, an environment line first, exits 1 only
+on an error, refuses `concurrency` and `durationMs` until S90, checks that no
+bundle process is left and drops its fresh database. Its numbers are in
+"Phase 4: latency baseline (RK22)".
+
+S83c's verification, the end-to-end baseline at S83's HEAD on `postgres` (RK39,
+AC4.21):
+
+- The host's tests with `DORIC_TEST_DATABASE_URL`: 89 of 89 pass, the 63
+  database-gated ones included.
+- `doric-host-e2e:e2e`: 4 tests, 1 pass, 3 fail with
+  `sandbox_acquisition_failed`. `packages/docker-sandbox` needs nftables
+  `CAP_NET_ADMIN` (`host.js:113`), which the sandbox container lacks; running
+  them would need a privileged container writing nftables rules into the shared
+  Docker host, which the coordinator did not do. Not runnable in this sandbox:
+  delegates across isolated conversations; killing `default`'s process; a
+  repository created outside the Thread reaching `Watch` as `cwdRepo`.
+- `doric-app-e2e:e2e`, under `xvfb-run` with `ELECTRON_DISABLE_SANDBOX=1`:
+  first 62 pass and 10 cancelled; after `a778e097`, 75 tests, 72 pass, 0 fail,
+  3 skipped.
+
+The phase-3 defects `a778e097` fixed, traced before S84 as RK39 asks:
+
+1. The test helper `hostOnlyBundle` read schemas the build no longer writes for
+   host contracts; the build matches the spec.
+2. desktopMain did not map `<id>/contracts/gen/`, so `chat` was quarantined;
+   fixed in `app.ts` and `module-hooks.ts`.
+3. The window's import map lacked `storage/rpc/chunks`, which
+   `runtime/contracts/executor-serving.js` imports since S62b1; fixed in
+   `doric-platform`'s `packages.config.mjs` and `build.mjs`, with a new test
+   that every bare import of a bundle's built contracts module is mapped.
+4. The desktop Connect relay's index lacked the basic contracts, so
+   `SecretsService.List` answered `unknown_contract`; fixed with
+   `withBasicContracts` in `app.ts`, as the host does since S62d3.
+5. A `generation_lost` test rewrote delivered sequences, against the spec;
+   fixed in the test.
+
 ## Evolution
 
 - 2026-11-22: phase 0 of
@@ -3544,3 +3620,9 @@ sandbox pool` then `Sandbox pool configured` with the `logSandboxPool`
   S72–S83a committed in `9dd2cf9f`: `storage-migrate.mjs init` over
   `openEngineSession`, the target `build-storage-scripts` and its step in the
   image; `init` never clears a store (Q1); not run by compose before S84.
+- 2026-11-28: phase 4, slice S83c, of
+  [the spec](../designs/grpc-processes.md) (version 6.78), not yet committed;
+  S72–S83b committed in `2fda905c`: the RK22 harness `doric-host:bench-rk22`
+  and its baseline on `postgres`; the end-to-end baseline (desktop 72 pass and
+  3 skipped of 75; 3 of 4 host cases not runnable in the sandbox); five
+  phase-3 desktop defects fixed in `a778e097`. S83 is complete.

@@ -1,0 +1,23 @@
+// `rk22-bench.appended/v1` (host, 1.0.0): the event type of RK22's fixture
+// bundle, appended through `events/v1.Append` as `comments` appends its
+// events.
+syntax = "proto3";
+
+package doric.rk22_bench.appended.v1;
+
+import "doric/platform/v1/options.proto";
+
+option (doric.platform.v1.contract) = {
+  id: "rk22-bench.appended/v1"
+  cardinality: CARDINALITY_ONE
+  environment: ENVIRONMENT_HOST
+};
+
+// An event of the benchmark: 1 KiB of text.
+message Rk22BenchAppended {
+  option (doric.platform.v1.event).type = "rk22-bench.appended/v1";
+  // The event's position in its run.
+  uint32 index = 1;
+  // The padding that makes the event 1 KiB.
+  string body = 2;
+}

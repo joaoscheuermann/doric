@@ -1,0 +1,13 @@
+{
+  "manifestVersion": 1,
+  "id": "rk22-bench",
+  "version": "1.0.0",
+  "engines": { "doric": "^1.0.0" },
+  "description": "Test fixture: RK22's benchmark bundle, staged only by app/backend/doric-host/tests/bench/rk22.ts. Its Run times storage appends, event appends, unique puts and 100-document queries.",
+  "provides": [
+    "rk22-bench/v1@1.0.0",
+    "rk22-bench.item/v1@1.0.0",
+    "rk22-bench.appended/v1@1.0.0"
+  ],
+  "requires": ["storage/v1@^1.1.0", "events/v1@^1.0.0"]
+}

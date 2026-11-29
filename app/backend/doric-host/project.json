@@ -43,6 +43,18 @@
         "parallel": false
       }
     },
+    "bench-rk22": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["^build", "build"],
+      "options": {
+        "commands": [
+          "tsc -p app/backend/doric-host/tsconfig.spec.json",
+          "node app/backend/doric-host/dist-tests/tests/bench/rk22.js"
+        ],
+        "parallel": false
+      }
+    },
     "migrate": {
       "executor": "nx:run-commands",
       "options": {

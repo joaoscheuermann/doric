@@ -458,6 +458,22 @@ bundle into `dist/bundles`, and tested with `npx nx run doric-host:test`; the
 commands and what the tests cover are listed under
 [Validation](#validation).
 
+`npx nx run doric-host:bench-rk22` (`cache: false`, depends on `build`) compiles
+`tsconfig.spec.json` and runs `dist-tests/tests/bench/rk22.js`, the RK22
+latency harness. It is report-only and not run in CI. It copies `dist/bundles`
+to a temporary directory, stages the fixture bundle `rk22-bench`
+(`tests/fixtures/bundles/rk22-bench/`, descriptors built with `npx buf build`),
+writes a copy of `composition.json` with `rk22-bench` added to `enabled`, and
+boots the host platform on a fresh PostgreSQL database through
+`DORIC_DATABASE_URL`. For each operation (`append`, `event`, `put`, `query`)
+it runs 100 warm-up calls and 1,000 measured calls with 1 KiB payloads through
+the public listener, and prints JSON lines, an environment line first, with
+the p50 and p99. It exits 1 only on an error, refuses `concurrency` and
+`durationMs` until S90, checks that no bundle process is left and drops the
+database. The baseline is in
+[bundle-processes.md](../../../docs/features/bundle-processes.md), "Phase 4:
+latency baseline (RK22)".
+
 ### Bundles and composition
 
 The host reads the installed bundles below `DORIC_BUNDLES_PATH` and the

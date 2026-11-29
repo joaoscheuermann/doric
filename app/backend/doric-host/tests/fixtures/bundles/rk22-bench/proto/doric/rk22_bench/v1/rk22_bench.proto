@@ -1,0 +1,64 @@
+// `rk22-bench/v1` (host, 1.0.0): RK22's fixture bundle (spec
+// `docs/designs/grpc-processes.md`, "Risks", RK22, and "Phase 4's slices",
+// "The harness of RK22"). `Run` makes `count` storage operations of one kind,
+// one at a time, each timed inside the bundle's process, and answers each
+// call's time. Exposed on the public listener, through which
+// `app/backend/doric-host/tests/bench/rk22.ts` calls it. Not a product
+// contract: only the harness stages this bundle.
+syntax = "proto3";
+
+package doric.rk22_bench.v1;
+
+import "doric/platform/v1/options.proto";
+
+option (doric.platform.v1.contract) = {
+  id: "rk22-bench/v1"
+  cardinality: CARDINALITY_ONE
+  environment: ENVIRONMENT_HOST
+};
+
+// RK22's operations.
+service Rk22BenchService {
+  // Runs `count` calls of `operation`, one at a time, and answers the
+  // milliseconds of each. The operations: `append` (a 1 KiB entry appended
+  // to the bundle's own stream `rk22-bench.events/<id>`), `event` (an
+  // `events/v1.Append` of `rk22-bench.appended/v1`), `put` (a 1 KiB document
+  // of `rk22-bench.item/v1` with a new id and `name`) and `query` (a page of
+  // 100 documents of `rk22-bench.item/v1` by `byName`). An unknown operation,
+  // a `concurrency` above 1, a `duration_ms` (both unused until S90) and a
+  // `query` before 100 documents exist are `invalid_input`.
+  rpc Run(RunRequest) returns (RunResponse) {
+    option (doric.platform.v1.method).expose = EXPOSE_DESKTOP;
+  }
+}
+
+// What to run.
+message RunRequest {
+  // `append`, `event`, `put` or `query`.
+  string operation = 1;
+  // How many calls; 0 runs none.
+  uint32 count = 2;
+  // How many calls run at once; 0 or 1 is one at a time. Only 1 is served
+  // until S90, which adds measurement (f).
+  uint32 concurrency = 3;
+  // How long to run instead of `count` calls; 0 runs `count` calls. Unused
+  // until S90.
+  uint32 duration_ms = 4;
+}
+
+// What ran.
+message RunResponse {
+  // The milliseconds of each call, in the order they ended.
+  repeated double samples_ms = 1;
+  // How many calls ran.
+  uint32 calls = 2;
+}
+
+// An entry of the bundle's own stream: 1 KiB of text.
+message Rk22BenchEntry {
+  option (doric.platform.v1.stream_entry).prefix = "rk22-bench.events/";
+  // The entry's position in its run.
+  uint32 index = 1;
+  // The padding that makes the entry 1 KiB.
+  string body = 2;
+}
