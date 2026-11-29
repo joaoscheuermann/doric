@@ -87,6 +87,22 @@ export const bundleContracts = {
   },
 };
 
+/**
+ * Workspace packages a window-loaded `<id>/contracts` module imports, each
+ * entry one file in the `<package>@<PLATFORM_ASSETS_VERSION>` folder:
+ * `storage/rpc/chunks`, the chunk codec `runtime/contracts` imports (S62b1;
+ * S85a keeps it). Its own imports must be mapped specifiers
+ * (`bundle/contracts`).
+ */
+export const workspaceModules = [
+  {
+    specifier: 'storage/rpc/chunks',
+    package: 'storage',
+    source: 'packages/storage/src/rpc/chunks.ts',
+    file: 'rpc/chunks.js',
+  },
+];
+
 export const desktopUi = {
   package: 'desktop',
   root: 'packages/desktop',

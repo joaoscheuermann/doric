@@ -19,6 +19,31 @@ export type NextResolve = (
 ) => ResolveResult;
 
 /**
+ * An import map's prefix rule: the longest key ending in `/` that starts
+ * `specifier`, its target followed by the rest of `specifier`.
+ */
+const prefixTarget = (
+  imports: Readonly<Record<string, string>>,
+  specifier: string,
+): string | undefined => {
+  let best: string | undefined;
+
+  for (const key of Object.keys(imports)) {
+    if (
+      key.endsWith('/') &&
+      specifier.startsWith(key) &&
+      (best === undefined || key.length > best.length)
+    ) {
+      best = key;
+    }
+  }
+
+  return best === undefined
+    ? undefined
+    : `${imports[best]}${specifier.slice(best.length)}`;
+};
+
+/**
  * `moduleRoots`: `file://` prefixes whose `.js` files are ES modules (the
  * platform packages and the artifact cache carry no `package.json` type).
  */
@@ -34,7 +59,7 @@ export const createResolveHook =
   ): ResolveResult => {
     const target = Object.hasOwn(imports, specifier)
       ? imports[specifier]
-      : undefined;
+      : prefixTarget(imports, specifier);
 
     if (target !== undefined) {
       return { url: target, shortCircuit: true, format: 'module' };

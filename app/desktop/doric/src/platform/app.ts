@@ -21,6 +21,7 @@ import { DiagnosticsService } from 'bundle/contracts/gen/doric/platform/diagnost
 import {
   type CatalogIndex,
   catalogIndexFromDescriptors,
+  withBasicContracts,
 } from 'bundle/platform';
 import {
   catalogSnapshot,
@@ -907,7 +908,9 @@ export class DesktopPlatform {
 
     const index = await descriptorSets(this.cache, bundles)
       .then((sets) =>
-        sets.length === 0 ? undefined : catalogIndexFromDescriptors(sets),
+        sets.length === 0
+          ? undefined
+          : withBasicContracts(catalogIndexFromDescriptors(sets)),
       )
       .catch((error: unknown) => {
         this.log.warn(
@@ -991,6 +994,14 @@ export class DesktopPlatform {
         if (file !== undefined) {
           imports[`${bundle.id}/contracts`] = pathToFileURL(file).href;
         }
+      }
+
+      // `<id>/contracts/gen/<path>_pb.js`, as the window's import map serves it.
+      if (bundle.files.some((file) => file.path.startsWith('contracts/gen/'))) {
+        imports[`${bundle.id}/contracts/gen/`] = `${
+          pathToFileURL(join(this.cache.directoryOf(bundle), 'contracts', 'gen'))
+            .href
+        }/`;
       }
     }
 

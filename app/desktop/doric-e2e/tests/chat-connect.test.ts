@@ -38,16 +38,30 @@ import {
 /** The answer the Thread's log reads after the restart. */
 const RESTARTED = 'The snapshot after the restart of runtime.';
 
-/** `row`'s event with every string equal to `ANSWER` replaced. */
-const restarted = (row: ReturnType<typeof logOf>[number]) => ({
-  ...row,
-  event: Object.fromEntries(
-    Object.entries(row.event).map(([key, value]) => [
-      key,
-      value === ANSWER ? RESTARTED : value,
-    ]),
-  ),
-});
+/**
+ * The Thread's log after the restart of `runtime`: the log delivered before
+ * it, then a second prompt that ran after it, numbered after the old cursor
+ * (a resumed `WatchThread` never sends a delivered sequence again, spec
+ * section 3, "Resumable streams"), whose answer reads `RESTARTED`.
+ */
+const restartedLog = (threadId: string) => {
+  const before = logOf(threadId);
+
+  return [
+    ...before,
+    ...before.map((row) => ({
+      ...row,
+      promptId: row.promptId.replace(/1$/, '2'),
+      sequence: row.sequence + before.length,
+      event: Object.fromEntries(
+        Object.entries(row.event).map(([key, value]) => [
+          key,
+          value === ANSWER ? RESTARTED : value,
+        ]),
+      ),
+    })),
+  ];
+};
 
 describe('the chat over Connect (T3.13)', () => {
   let host: FakeHost;
@@ -115,7 +129,7 @@ describe('the chat over Connect (T3.13)', () => {
     });
 
     // `runtime` restarts: the next opening reads the log as it is now.
-    connect.replaceLog(PLAN.id, logOf(PLAN.id).map(restarted));
+    connect.replaceLog(PLAN.id, restartedLog(PLAN.id));
     const [first] = planWatches().filter((opening) => !opening.closed);
     assert.ok(first !== undefined);
     first.end(

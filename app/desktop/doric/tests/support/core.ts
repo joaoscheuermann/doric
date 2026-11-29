@@ -162,8 +162,23 @@ export const hostOnlyBundle = async (
     ['contracts.json', Buffer.from(JSON.stringify(descriptor))],
   ]);
 
+  // The build writes no schema document for a contract the host part serves
+  // beyond its recording: copy one only where the build wrote it. Such a
+  // contract is described by `descriptors.binpb`, the index `doric:connect`
+  // routes by, which is kept whole.
+  const built = new Set(real.bundle.files.map((file) => file.path));
+
+  if (built.has('descriptors.binpb')) {
+    content.set(
+      'descriptors.binpb',
+      await readFile(join(dist, 'descriptors.binpb')),
+    );
+  }
+
   for (const entry of entries) {
-    content.set(entry.schema, await readFile(join(dist, entry.schema)));
+    if (built.has(entry.schema)) {
+      content.set(entry.schema, await readFile(join(dist, entry.schema)));
+    }
   }
 
   const client = entries.some((entry) => entry.environment === 'client');

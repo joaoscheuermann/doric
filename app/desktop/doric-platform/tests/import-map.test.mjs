@@ -51,7 +51,7 @@ describe('the platform import map', () => {
     }
   });
 
-  test('serves exactly React, ReactDOM, Lexical, Base UI, desktop/ui, zod, @bufbuild/protobuf, @connectrpc/connect, bundle/contracts and bundle/client', () => {
+  test('serves exactly React, ReactDOM, Lexical, Base UI, desktop/ui, zod, @bufbuild/protobuf, @connectrpc/connect, bundle/contracts, bundle/client and storage/rpc/chunks', () => {
     const roots = new Set(
       Object.keys(imports).map((specifier) => {
         const parts = specifier.split('/');
@@ -70,6 +70,7 @@ describe('the platform import map', () => {
           '@bufbuild/protobuf',
           '@connectrpc/connect',
           'bundle',
+          'storage',
         ].includes(root) || root.startsWith('@lexical/'),
         `unexpected platform package ${root}`,
       );
@@ -87,6 +88,7 @@ describe('the platform import map', () => {
       '@base-ui/react/merge-props',
       'zod',
       'bundle/contracts',
+      'storage/rpc/chunks',
       'desktop/ui',
       'desktop/ui/',
     ]) {
@@ -162,6 +164,46 @@ describe('the platform import map', () => {
         `${name} is not mapped`,
       );
     }
+  });
+
+  // A window loads each bundle's built `contracts` module and its generated
+  // files as they are (`generationImportMap`): every bare import they make is
+  // either the platform map's or another bundle's `<id>/contracts` and
+  // `<id>/contracts/gen/…`, which the generation's map adds.
+  test('maps every bare specifier the bundles\' built contracts modules import', () => {
+    const bundles = join(workspace, 'bundles');
+    const dists = readdirSync(bundles)
+      .flatMap((group) =>
+        statSync(join(bundles, group)).isDirectory()
+          ? readdirSync(join(bundles, group)).map((name) =>
+              join(bundles, group, name, 'dist'),
+            )
+          : [],
+      )
+      .filter((dist) => existsSync(join(dist, 'manifest.json')));
+    const ids = new Set(
+      dists.map((dist) => manifest(join(dist, 'manifest.json')).id),
+    );
+    const byBundle = (specifier) => {
+      const id = specifier.split('/')[0];
+      return (
+        ids.has(id) &&
+        (specifier === `${id}/contracts` ||
+          specifier.startsWith(`${id}/contracts/gen/`))
+      );
+    };
+    const scripts = dists
+      .map((dist) => join(dist, 'contracts'))
+      .filter((dir) => existsSync(dir))
+      .flatMap((dir) => filesUnder(dir))
+      .filter((path) => path.endsWith('.js'));
+    assert.ok(scripts.length > 0);
+    const unmapped = scripts.flatMap((path) =>
+      bareImports(readFileSync(path, 'utf8'))
+        .filter((specifier) => !(specifier in imports) && !byBundle(specifier))
+        .map((specifier) => `${relative(workspace, path)} imports ${specifier}`),
+    );
+    assert.deepEqual(unmapped, []);
   });
 
   test('maps every Base UI specifier desktop/ui and the client bundles import', () => {

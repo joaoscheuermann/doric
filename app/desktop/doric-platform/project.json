@@ -24,6 +24,7 @@
         "{workspaceRoot}/dist/app/desktop/doric/assets/platform/@base-ui",
         "{workspaceRoot}/dist/app/desktop/doric/assets/platform/@bufbuild",
         "{workspaceRoot}/dist/app/desktop/doric/assets/platform/bundle@*",
+        "{workspaceRoot}/dist/app/desktop/doric/assets/platform/storage@*",
         "{workspaceRoot}/dist/app/desktop/doric/assets/platform/desktop@*",
         "{workspaceRoot}/dist/app/desktop/doric/assets/schemas"
       ],

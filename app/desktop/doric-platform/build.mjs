@@ -26,6 +26,7 @@ import {
   platformUrl,
   react,
   schemas,
+  workspaceModules,
 } from './packages.config.mjs';
 
 const workspace = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -204,6 +205,24 @@ groups.push({
     }),
   ],
 });
+
+// Workspace modules a window-loaded `<id>/contracts` imports, one folder per
+// package, built like the contracts group (platform-neutral: a `node:` import
+// fails the build).
+for (const name of [...new Set(workspaceModules.map((entry) => entry.package))]) {
+  groups.push({
+    kind: 'contracts',
+    package: name,
+    dir: folder(name, PLATFORM_ASSETS_VERSION),
+    entries: workspaceModules
+      .filter((entry) => entry.package === name)
+      .map((entry) => ({
+        specifier: entry.specifier,
+        file: entry.file,
+        source: join(workspace, entry.source),
+      })),
+  });
+}
 
 // desktop/ui: every UI code subpath of its export map (CSS and JSON excluded).
 const desktopUiRoot = join(workspace, desktopUi.root);
