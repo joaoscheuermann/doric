@@ -1,8 +1,5 @@
-import {
-  isContractError,
-  type Storage,
-  type StreamEntry,
-} from 'bundle/contracts';
+import { isContractError, type StreamEntry } from 'bundle/contracts';
+import type { JsonStorage } from 'storage';
 
 import type { ThreadEvent } from '../../contracts/model.js';
 import {
@@ -48,7 +45,7 @@ export const toThreadEvent = (entry: StreamEntry): ThreadEvent => {
  * entries (the protocol refuses that read), like a query past the last row.
  */
 const readPage = async (
-  storage: Storage,
+  storage: Pick<JsonStorage, 'read'>,
   threadId: string,
   afterSequence: number,
   limit: number,
@@ -78,7 +75,7 @@ const cursorOf = (sequence: number): number =>
  * append goes.
  */
 export const logAfter = async (
-  storage: Storage,
+  storage: Pick<JsonStorage, 'read'>,
   threadId: string,
   sequence: number,
 ): Promise<{ readonly entries: StreamEntry[]; readonly last: number }> => {
@@ -97,21 +94,21 @@ export const logAfter = async (
 
 /** Every entry after `sequence`, in order. */
 export const entriesAfter = async (
-  storage: Storage,
+  storage: Pick<JsonStorage, 'read'>,
   threadId: string,
   sequence: number,
 ): Promise<StreamEntry[]> =>
   (await logAfter(storage, threadId, sequence)).entries;
 
 export const eventsAfter = async (
-  storage: Storage,
+  storage: Pick<JsonStorage, 'read'>,
   threadId: string,
   sequence: number,
 ): Promise<readonly ThreadEvent[]> =>
   (await entriesAfter(storage, threadId, sequence)).map(toThreadEvent);
 
 export const eventsAfterPage = async (
-  storage: Storage,
+  storage: Pick<JsonStorage, 'read'>,
   threadId: string,
   sequence: number,
   limit: number,

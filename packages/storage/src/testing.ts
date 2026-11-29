@@ -6,6 +6,8 @@
  * in-process `Kv` or `Storage`: a test that needs one opens an engine.
  */
 import type { DescFile } from '@bufbuild/protobuf';
+import type { Client } from '@connectrpc/connect';
+import type { StorageService } from 'bundle/contracts/gen/doric/storage/v2/storage_pb.js';
 
 import type { Storage } from './client/types.js';
 import type { KvTarget } from './conformance/kv/index.js';
@@ -38,6 +40,16 @@ export interface TestEngine extends KvTarget {
     files: readonly DescFile[],
     generation?: number,
   ): Promise<Storage>;
+  /**
+   * A raw `storage/v2` `StorageService` client over the engine's transport,
+   * every call stamped with `{ caller, generation }`, `generation` 1 when
+   * absent, as the router stamps a call; it registers nothing, so a caller
+   * that has not registered sends its own `Register` first. Calls reject
+   * with `ConnectError`, not `ContractError`, and with code `unavailable`
+   * once the engine is closed. A router harness answers
+   * `use(StorageService)` with it.
+   */
+  raw(caller: string, generation?: number): Client<typeof StorageService>;
 }
 
 /**

@@ -1,4 +1,5 @@
-import type { CommitBatch, Storage } from 'bundle/contracts';
+import type { CommitBatch } from 'bundle/contracts';
+import type { JsonStorage } from 'storage';
 
 import type { HistoryPatch, HistoryReader } from '../../contracts/executor.js';
 import {
@@ -20,7 +21,7 @@ const type = historyType.type;
 
 /** Every history part of a Thread. */
 export const historyParts = (
-  storage: Storage,
+  storage: Pick<JsonStorage, 'query'>,
   threadId: string,
 ): Promise<{ readonly type: string; readonly id: string }[]> =>
   queryAll(storage, { type, index: 'byThread', equals: [threadId] }).then(
@@ -33,7 +34,7 @@ export const historyParts = (
  * stored now.
  */
 export const historyReader = async (
-  storage: Storage,
+  storage: Pick<JsonStorage, 'query' | 'get'>,
   threadId: string,
 ): Promise<HistoryReader> => {
   const [first] = (

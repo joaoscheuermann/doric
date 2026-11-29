@@ -1,4 +1,4 @@
-import type { Storage } from 'bundle/contracts';
+import type { JsonStorage } from 'storage';
 
 import {
   attachmentType,
@@ -37,7 +37,7 @@ export interface RuntimeStores {
 }
 
 export const createRuntimeStores = (
-  storage: Storage,
+  storage: JsonStorage,
   options: ThreadStoreOptions,
 ): RuntimeStores => {
   const set = createDocumentSet(storage);

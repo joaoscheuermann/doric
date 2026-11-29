@@ -1,4 +1,4 @@
-import type { Storage } from 'bundle/contracts';
+import type { JsonStorage } from 'storage';
 
 import type { ThreadEvent } from '../contracts/model.js';
 import type { ArchiveSchedule } from './domain/archiver.js';
@@ -101,7 +101,7 @@ export const createRuntimeCore = ({
 
 /** The runtime's stores over storage/v1, rewinding through executor/v1. */
 export const runtimeStores = (
-  storage: Storage,
+  storage: JsonStorage,
   ports: Pick<RuntimePorts, 'executor'>,
   publish?: (event: ThreadEvent) => void,
 ): RuntimeStores =>

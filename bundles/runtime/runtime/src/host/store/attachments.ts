@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
-import { type CallArg, ContractError, type Storage } from 'bundle/contracts';
+import { type CallArg, ContractError } from 'bundle/contracts';
+import type { JsonStorage } from 'storage';
 
 import {
   ATTACHMENT_MAX_BYTES,
@@ -85,7 +86,7 @@ const keysOf = (
 
 export const createAttachmentStore = (
   storage: Pick<
-    Storage,
+    JsonStorage,
     'get' | 'query' | 'commit' | 'putBlob' | 'getBlob' | 'deleteBlob'
   >,
   now: () => Date = () => new Date(),

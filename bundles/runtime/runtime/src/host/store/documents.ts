@@ -1,10 +1,10 @@
 import {
   type CommitBatch,
   isContractError,
-  type Storage,
   type StorageQuery,
   type StoredDocument,
 } from 'bundle/contracts';
+import type { JsonStorage } from 'storage';
 
 /*
  * The write protocol of the runtime's documents (design 57 §3.3 as revised).
@@ -102,13 +102,13 @@ const merge = (
 
 /** The registry shared by every document family of one store set. */
 export interface DocumentSet {
-  readonly storage: Storage;
+  readonly storage: JsonStorage;
   /** Drops the cached document of `type`/`id` in whichever family holds it. */
   forget(type: string, id: string): void;
   documents<Value>(type: string): Documents<Value>;
 }
 
-export const createDocumentSet = (storage: Storage): DocumentSet => {
+export const createDocumentSet = (storage: JsonStorage): DocumentSet => {
   const families = new Map<string, Documents<unknown>>();
 
   const set: DocumentSet = {
@@ -225,7 +225,7 @@ const createDocuments = <Value>(
  * many are read (the page sizes stay within the protocol's 1000).
  */
 export const queryAll = async (
-  storage: Pick<Storage, 'query'>,
+  storage: Pick<JsonStorage, 'query'>,
   query: Omit<StorageQuery, 'limit' | 'cursor'>,
   count = Number.POSITIVE_INFINITY,
 ): Promise<StoredDocument[]> => {

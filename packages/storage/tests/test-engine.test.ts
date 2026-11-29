@@ -11,8 +11,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
-import { create } from '@bufbuild/protobuf';
-import { isContractError } from 'bundle/contracts';
+import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
+import { FileDescriptorSetSchema } from '@bufbuild/protobuf/wkt';
+import { closure, isContractError } from 'bundle/contracts';
 import {
   CommitRequestSchema,
   GetRequestSchema,
@@ -277,5 +278,58 @@ describe('openTestEngine', { timeout: caseTimeoutMs }, () => {
     await engine.storage('x', [itemFile('x', 'extra').file], 1);
 
     assert.deepEqual(await dump(engine), registered);
+  });
+
+  test("TE4: a raw client of conformance registers, and its Get answers what the bundle's storage wrote", async (t) => {
+    await isolateTmpdir();
+
+    const engine = await openTestEngine();
+    const conformance = itemFile('conformance');
+    const key = { type: 'conformance.item/v1', id: 'one' };
+
+    t.after(() => engine.close());
+
+    const storage = await engine.storage('conformance', [conformance.file]);
+
+    await storage.commit({
+      put: [{ ...key, value: itemOf(conformance.item, 'written') }],
+    });
+
+    const raw = engine.raw('conformance');
+
+    await raw.register({
+      descriptorSet: toBinary(
+        FileDescriptorSetSchema,
+        create(FileDescriptorSetSchema, {
+          file: closure([conformance.file]).map((file) => file.proto),
+        }),
+      ),
+    });
+
+    const items = await collect(raw.get(key));
+    const [first, ...chunks] = items;
+
+    assert.equal(first?.item.case, 'document');
+    assert.deepEqual(
+      first?.item.case === 'document'
+        ? {
+            type: first.item.value.type,
+            id: first.item.value.id,
+            revision: first.item.value.revision,
+          }
+        : undefined,
+      { ...key, revision: 1 },
+    );
+
+    const bytes = Buffer.concat(
+      chunks.map((chunk) =>
+        chunk.item.case === 'chunk' ? chunk.item.value : new Uint8Array(),
+      ),
+    );
+
+    assert.deepEqual(
+      fromBinary(conformance.item, bytes),
+      itemOf(conformance.item, 'written'),
+    );
   });
 });
