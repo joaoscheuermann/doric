@@ -2,7 +2,7 @@
 
 - Status: `accepted` (phases 0–3 built; phase 3 closed by the owner's decision
   A75 with T8, AC3.6 and the host and desktop end-to-end tests on `postgres`
-  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S85b built (S85b not yet
+  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S86 built (S86 not yet
   committed), the host booting on `sqlite` since S84, see "Phase 4"; phases
   5–8 to come)
 
@@ -2184,8 +2184,10 @@ answers the caller `doric` and `close()`; it rejects with `The engine bundle
 sqlite is not staged in <path>.`, with the resolution's recovery reason, or,
 when `sqlite` is not active, with its quarantine message (or `The engine bundle
 sqlite is <state>.`). `src/storage/migrate/index.ts` is the command, exit codes
-0, 1 and 2: any argument but `init` prints `usage: node storage-migrate.mjs
-init` and exits 1 without touching the store; an unset or empty
+0, 1 and 2: `init` with extra arguments prints `usage: node
+storage-migrate.mjs init`, and no arguments or an unknown command print `usage:
+node storage-migrate.mjs init | check-source [--source <URL>]` (since S86);
+both exit 1 without touching the store; an unset or empty
 `DORIC_STORAGE_PATH` exits 1 with `DORIC_STORAGE_PATH is not set.`; the bundles
 are `DORIC_BUNDLES_PATH`, else `bundles/` beside the script. With the session
 open: the marker present exits 0; any key without a marker exits 2 with `The
@@ -2336,6 +2338,29 @@ source data with the same helper; `runtime`'s adapter-capture live recorder,
 which loaded files that no longer exist, is deleted with its live case, the
 replay cases kept; `defineStorageType` stays (its users read `xType.type`),
 while `runtimeStorageTypes` is deleted.
+
+Slice S86 (spec version 6.83; S85b committed in `4e65b94e`, S86 not yet
+committed) builds the migration's transform and `check-source`: the 1.x reader
+(`app/backend/doric-host/src/storage/legacy/`), the conversion of every 1.x
+value to its 2.0 message (`src/storage/persisted-json.ts`), the walk and its
+report (`src/storage/migrate/source.ts`) and the command
+`storage-migrate.mjs check-source [--source <URL>]`, which reads a 1.x
+database in one read-only transaction, prints counts, dropped keys and one
+line per failing row, never prints the URL, writes nothing, and exits 0, 2 (the
+source is short of the last 1.x migration) or 1 (T4.1, T4.14); bad arguments
+print `usage: node storage-migrate.mjs check-source [--source <URL>]`. It reads
+each type's message from the staged bundles' descriptors (`DORIC_BUNDLES_PATH`,
+else `bundles/` beside the script) and connects with a 10 s timeout. Decisions
+(coordinator, deviations from the spec): the cut of oversized events and the
+size and index-key limits wait for S87, so `check-source` prints no cut counts
+until then; the walk is the new file `source.ts`; an event type with no
+message is kept whole, and the spec's stop list is reworded to match; a 1.x
+migration counts as applied when `finished_at` is set and `rolled_back_at` is
+null; a stream row with no declared prefix fails as `failed <stream> 0:`; an
+event envelope is recognized by its descriptor's shape (a scalar `type` and a
+`Struct` `event`); `runtime.thread/v1`'s 1.x `pending` array is read as
+`PendingPrompts { prompts }`, and its dropped keys are reported in the 1.x
+shape, `pending[].…` (Q9).
 
 ## Evolution
 
@@ -3755,3 +3780,10 @@ sandbox pool` then `Sandbox pool configured` with the `logSandboxPool`
   v2 kit's own `tuple.ts` and `IndexScalar` in `client/types.ts` (`keys.ts` had
   other importers), `stage7`'s paged reads and `keyed.ts`' T4.23 parity case
   removed, the adapter-capture recorder deleted, `defineStorageType` kept.
+- 2026-11-30: phase 4, slice S86, of
+  [the spec](../designs/grpc-processes.md) (version 6.83), not yet committed;
+  S85b committed in `4e65b94e`. S86 adds the 1.x reader, the transform to 2.0
+  messages and `storage-migrate.mjs check-source`. Deviations: no cut or size
+  limits until S87, the new `migrate/source.ts`, event types with no message
+  kept whole, `rolled_back_at` null required for an applied migration, the 1.x
+  `pending` array read as `PendingPrompts`.

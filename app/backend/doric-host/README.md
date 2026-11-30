@@ -2331,6 +2331,10 @@ so the `sqlite` bundle keeps its store there and the host measures that
 filesystem
 ([Storage protection](#storage-protection)).
 
+### Checking a 1.x database
+
+`node dist/storage-migrate.mjs check-source [--source <URL>]`, built by `build-storage-scripts` beside `init`, reads every row of a 1.x PostgreSQL database, converts it to its 2.0 message and prints a report; it starts no bundle and writes nothing, so it can run against the live 1.x database before an upgrade. The URL is `--source`, or else `DORIC_V1_DATABASE_URL`; with neither, or an empty one, it exits 1 with `No 1.x database: pass --source <URL> or set DORIC_V1_DATABASE_URL.` The whole read is one read-only transaction, and the URL, which holds the password, is never printed; the connection times out after 10 s. Bad arguments print `usage: node storage-migrate.mjs check-source [--source <URL>]`, and no arguments or an unknown command print `usage: node storage-migrate.mjs init | check-source [--source <URL>]`; both exit 1. The report, on stdout, has one line per item: `<type>: <n> documents` (credentials count under `core.credential/v1`), `<prefix>: <s> streams, <n> entries`, `blobs: <n>`, one `dropped <type> <id> <path>` or `dropped <stream> <sequence> <path>` per dropped key, one `failed <type> <id>: <error>`, `failed <stream> <sequence>: <error>` or `failed blob <hash>: <error>` per row that does not convert, and last `Every 1.x row converts; nothing was written.` or `<n> rows do not convert; nothing was written.` It exits 0 when every row converts, 2 with `Upgrade to the last 1.x release first.` when the database is short of the last 1.x migration, and 1 otherwise (a failing row, bad arguments, an unreachable database). Until S87 it does not apply the cut of oversized events or the size and index-key limits, so it prints no cut counts. It needs the staged bundles: it takes each type's message from their descriptors, in `DORIC_BUNDLES_PATH` or else `bundles/` beside the script. Run from anywhere else, every document fails with `No storage_type message declares …`.
+
 ### The sandbox image
 
 The Docker profile runs sandboxes from the image built from
@@ -2517,7 +2521,7 @@ pages a delete frees are reused by later writes and the file never shrinks
 **1.x.** 1.x kept everything in PostgreSQL. Its 22 migrations are kept,
 byte for byte, as fixtures of the one-time migration's tests
 ([`tests/fixtures/postgres-v1/migrations/`](tests/fixtures/postgres-v1/migrations/)),
-which apply them to a test database and read the 1.x rows with SQL.
+which apply them to a test database and read the 1.x rows with SQL. To check a 1.x database before an upgrade, see [Checking a 1.x database](#checking-a-1x-database).
 
 ### Network exposure
 
@@ -2700,7 +2704,7 @@ plugin of [`nx.json`](../../../nx.json).
 | `npx nx run doric-host:build`                    | Builds every project the host depends on, runs `build-bundles`, then compiles `src/` with `tsc` into `dist/`; a type error fails it.                                                                                                                                                                                                                                                                                                                                                                                |
 | `npx nx run doric-host:typecheck`                | Runs `tsc --build tsconfig.json --emitDeclarationOnly` after `build` and every dependency's `typecheck`; checks `src/` only.                                                                                                                                                                                                                                                                                                                                                                                        |
 | `npx nx run doric-host:build-bundles`            | Builds every Nx project tagged `type:bundle` and stages every bundle into `dist/bundles` with `stage --dev`; never cached.                                                                                                                                                                                                                                                                                                                                                                                          |
-| `npx nx run doric-host:test`                     | Builds the host, compiles `src/` and `tests/` into `dist-tests/` (`tsconfig.spec.json`), and runs `dist-tests/tests/*.test.js` with `node --test`; never cached.                                                                                                                                                                                                                                                                                                                                                    |
+| `npx nx run doric-host:test`                     | Builds the host, compiles `src/` and `tests/` into `dist-tests/` (`tsconfig.spec.json`), and runs `dist-tests/tests/*.test.js` and `dist-tests/tests/storage/*.test.js` with `node --test`; never cached.                                                                                                                                                                                                                                                                                                           |
 | `npx nx run doric-host:migrate`                  | Runs `storage-migrate.mjs init` on the store at `DORIC_STORAGE_PATH` ([Database](#database)); it checks nothing else.                                                                                                                                                                                                                                                                                                                                                                                               |
 | `npx nx run doric-host-e2e:e2e`                  | Runs the host workflow over `doric.api.*` on a disposable store and Docker sandbox; needs `DORIC_TEST_SANDBOX=true`, and creates a sandbox container and volume per case that creates a Project (the flow, AC3.5 and T6, a repository created through a terminal reaching `Watch` as `cwdRepo` after `GetGit`). The sandbox cases need `nft` and `CAP_NET_ADMIN` in the Docker host's network namespace and fail with `sandbox_acquisition_failed` otherwise; a failed Project stops the case with its `errorCode`. |
 | `npx nx run agent:test`                          | The reusable agent loop the host depends on.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -2714,7 +2718,8 @@ window may call (against
 `bridge-exposure.snapshot.json`), the
 sandbox provider choice, the Socket.IO buffer size, the
 credential adapter and its reference races, the 1.x migrations over seeded
-PostgreSQL schemas, and that no log line carries a resolved secret.
+PostgreSQL schemas, the conversion of 1.x values to 2.0 messages
+([`storage/persisted-json.test.ts`](tests/storage/persisted-json.test.ts)), `check-source`, and that no log line carries a resolved secret.
 
 The cases that boot the platform (`bundles`, `credential-adapter`,
 `papercraft-library` and `reference-race`) go through [`helpers/platform.ts`](tests/helpers/platform.ts),
@@ -2727,13 +2732,15 @@ configuration over `secrets/v1` and `settings/v1` with `host-config/testing`.
 replacement in flight with
 [`helpers/held-catalog.ts`](tests/helpers/held-catalog.ts), a local server that
 holds `openrouter`'s `GET /v1/models`. Only the 1.x migration's tests,
-[`stage7-migration.test.ts`](tests/stage7-migration.test.ts) and
-[`provider-migration.test.ts`](tests/provider-migration.test.ts), need
+[`stage7-migration.test.ts`](tests/stage7-migration.test.ts),
+[`provider-migration.test.ts`](tests/provider-migration.test.ts) and the
+`check-source` cases S1–S4 of [`storage/migrate.test.ts`](tests/storage/migrate.test.ts), need
 `DORIC_TEST_DATABASE_URL`, a PostgreSQL server whose role may create schemas,
 and skip without it: [`helpers/persistence-fixture.ts`](tests/helpers/persistence-fixture.ts)
 creates a schema per case, applies the 1.x SQL of
 [`tests/fixtures/postgres-v1/migrations/`](tests/fixtures/postgres-v1/migrations/)
-in name order and answers a `pg` client. `DORIC_TEST_SANDBOX=true` also runs the
+in name order, records them in `_prisma_migrations` (its `applied` option,
+by default every name of `migrationNames()`), and answers a `pg` client. `DORIC_TEST_SANDBOX=true` also runs the
 cases that start a sandbox. `doric-host-e2e:e2e` requires it and fails before
 running any test without it
 ([`doric-host-e2e/project.json`](../doric-host-e2e/project.json)).

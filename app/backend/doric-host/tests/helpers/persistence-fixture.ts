@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 
 import pg from 'pg';
@@ -40,7 +40,63 @@ export interface PersistenceFixtureOptions {
    * {@link migrationDirectory}, joined in name order: 1.x's full chain.
    */
   readonly migration?: () => Promise<string>;
+  /**
+   * The migration names recorded as applied in `_prisma_migrations`, which
+   * the fixture always creates with Prisma's DDL after `migration` runs. Each
+   * name gets one row: a random UUID `id`, the sha256 hex of its
+   * `migration.sql` as `checksum`, `finished_at = now()`,
+   * `rolled_back_at = NULL` and `applied_steps_count = 1`, in the given
+   * order.
+   *
+   * The default is {@link migrationNames}() when `migration` is omitted, and
+   * `[]` when `migration` is given.
+   *
+   * A name with no directory under {@link migrationDirectory} makes setup
+   * reject with the read error, after cleanup (as every setup failure does).
+   * A `_prisma_migrations` table the `migration` SQL already created makes
+   * setup reject with PostgreSQL's error.
+   */
+  readonly applied?: readonly string[];
 }
+
+/**
+ * The directory names under {@link migrationDirectory}, sorted: the 22 names
+ * of 1.x's chain, the same list as `legacyMigrations`. It reads the directory
+ * and rejects with the read error.
+ */
+export const migrationNames = async (): Promise<readonly string[]> =>
+  (await readdir(migrationDirectory)).sort();
+
+/** Prisma's DDL of its migrations table. */
+const prismaMigrationsTable = `CREATE TABLE "_prisma_migrations" (
+  "id" VARCHAR(36) PRIMARY KEY NOT NULL,
+  "checksum" VARCHAR(64) NOT NULL,
+  "finished_at" TIMESTAMPTZ,
+  "migration_name" VARCHAR(255) NOT NULL,
+  "logs" TEXT,
+  "rolled_back_at" TIMESTAMPTZ,
+  "started_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+  "applied_steps_count" INTEGER NOT NULL DEFAULT 0
+)`;
+
+/** Creates `_prisma_migrations` on `client` and records `names` as finished. */
+const recordApplied = async (
+  client: pg.Client,
+  names: readonly string[],
+): Promise<void> => {
+  await client.query(prismaMigrationsTable);
+
+  for (const name of names) {
+    const sql = await readFile(`${migrationDirectory}/${name}/migration.sql`);
+
+    await client.query(
+      `INSERT INTO "_prisma_migrations"
+         ("id", "checksum", "finished_at", "migration_name", "rolled_back_at", "applied_steps_count")
+       VALUES ($1, $2, now(), $3, NULL, 1)`,
+      [randomUUID(), createHash('sha256').update(sql).digest('hex'), name],
+    );
+  }
+};
 
 /** A fresh 1.x schema, from {@link persistenceFixture}. */
 export interface PersistenceFixture {
@@ -75,7 +131,7 @@ const connect = (connectionString: string): pg.Client =>
 
 /** 1.x's full chain: every `<name>/migration.sql`, joined in name order. */
 const allMigrations = async (): Promise<string> => {
-  const migrations = (await readdir(migrationDirectory)).sort();
+  const migrations = await migrationNames();
   return (
     await Promise.all(
       migrations.map((entry) =>
@@ -87,8 +143,9 @@ const allMigrations = async (): Promise<string> => {
 
 /**
  * Creates a fresh schema in the database of `connectionString` (the test's
- * `DORIC_TEST_DATABASE_URL`) and applies `options.migration` to it. It owns
- * only that schema and its two connections.
+ * `DORIC_TEST_DATABASE_URL`) and applies `options.migration` to it. After
+ * `migration`, it creates `_prisma_migrations` and records `options.applied`
+ * as finished rows. It owns only that schema and its two connections.
  *
  * If setup fails, whatever was created is released first. The promise then
  * rejects with the setup error, or with an `AggregateError` ("Fixture setup
@@ -100,6 +157,9 @@ export async function persistenceFixture(
   options: PersistenceFixtureOptions = {},
 ): Promise<PersistenceFixture> {
   const migration = options.migration ?? allMigrations;
+  const applied =
+    options.applied ??
+    (options.migration === undefined ? await migrationNames() : []);
   const cleanup = cleanupStack();
   try {
     const schema = `persistence_${randomUUID().replaceAll('-', '')}`;
@@ -114,6 +174,7 @@ export async function persistenceFixture(
     cleanup.defer(() => sql.end());
     await sql.connect();
     await sql.query(await migration());
+    await recordApplied(sql, applied);
     const client = connect(url.toString());
     cleanup.defer(() => client.end());
     await client.connect();

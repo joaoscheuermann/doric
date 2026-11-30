@@ -8,6 +8,12 @@
 // The store is read and seeded by a reduced platform of the test's own,
 // `sqlite` as core, as the caller `doric`. Build first:
 // `doric-host:build-storage-scripts` and the spec compilation.
+//
+// `storage-migrate.mjs check-source` (slice S86, T4.14, AC4.13) runs over a
+// 1.x schema of `persistenceFixture` in the database of
+// `DORIC_TEST_DATABASE_URL`, seeded by `persisted-v1.ts`, with the bundles
+// `doric-host:build` stages in `dist/bundles`; its cases are skipped when
+// that variable is unset.
 
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -41,6 +47,20 @@ import {
   withBasicContracts,
 } from 'bundle/platform';
 import { DiagnosticsStore } from 'bundle/runtime';
+
+import {
+  migrationNames,
+  type PersistenceFixture,
+  type PersistenceFixtureOptions,
+  persistenceFixture,
+} from '../helpers/persistence-fixture.js';
+import {
+  documents,
+  entries,
+  seedLegacy,
+  thread,
+  threadStream,
+} from './persisted-v1.js';
 
 /** The repository's root, from `dist-tests/tests/storage`. */
 const repositoryRoot = resolve(
@@ -120,7 +140,10 @@ const tempDir = async (t: TestContext, name: string): Promise<string> => {
 
 interface Run {
   readonly code: number | null;
+  /** stdout and stderr together. */
   readonly output: string;
+  /** stdout alone. */
+  readonly stdout: string;
 }
 
 /**
@@ -148,6 +171,7 @@ const runMigrate = (
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let output = '';
+    let stdout = '';
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
       reject(new Error(`storage-migrate.mjs ${args.join(' ')} timed out`));
@@ -155,6 +179,7 @@ const runMigrate = (
 
     child.stdout.on('data', (chunk: Buffer) => {
       output += chunk.toString('utf8');
+      stdout += chunk.toString('utf8');
     });
     child.stderr.on('data', (chunk: Buffer) => {
       output += chunk.toString('utf8');
@@ -165,7 +190,7 @@ const runMigrate = (
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      resolveRun({ code, output });
+      resolveRun({ code, output, stdout });
     });
   });
 };
@@ -475,4 +500,359 @@ describe('storage-migrate.mjs init', () => {
       { hostId: written.hostId, storageGeneration: written.storageGeneration },
     );
   });
+});
+
+/** The database of the check-source cases; they are skipped without it. */
+const connectionString = process.env.DORIC_TEST_DATABASE_URL;
+
+const needsDatabase = {
+  skip:
+    connectionString === undefined
+      ? 'DORIC_TEST_DATABASE_URL is not set'
+      : false,
+};
+
+/** The bundles `doric-host:build` stages, whose descriptors check-source reads. */
+const hostBundles = join(hostRoot, 'dist/bundles');
+
+/** Exit 2 when the source is not the last 1.x schema (plan S86, Q5). */
+const upgradeFirstMessage = 'Upgrade to the last 1.x release first.';
+
+/** Exit 1 with no URL (plan S86, Q7). */
+const noSourceMessage =
+  'No 1.x database: pass --source <URL> or set DORIC_V1_DATABASE_URL.';
+
+/** Exit 1 with a bad check-source argument (plan S86, Q7). */
+const checkSourceUsage =
+  'usage: node storage-migrate.mjs check-source [--source <URL>]';
+
+/** The report's last line when every row converts (plan S86, Q8). */
+const everyRowConverts = 'Every 1.x row converts; nothing was written.';
+
+/** A 1.x schema of `persistenceFixture`, closed after `t`. */
+const legacyFixture = async (
+  t: TestContext,
+  options: PersistenceFixtureOptions = {},
+): Promise<PersistenceFixture> => {
+  assert.ok(connectionString);
+
+  const fixture = await persistenceFixture(connectionString, options);
+
+  t.after(() => fixture.close());
+
+  return fixture;
+};
+
+/** The full chain, every migration applied, seeded with `persisted-v1.ts`. */
+const seededFixture = async (t: TestContext): Promise<PersistenceFixture> => {
+  const fixture = await legacyFixture(t);
+
+  await seedLegacy(fixture.client);
+
+  return fixture;
+};
+
+/** `check-source ...args` with the host's staged bundles, plus `env`. */
+const checkSource = (
+  args: readonly string[],
+  env: Readonly<Record<string, string | undefined>> = {},
+): Promise<Run> =>
+  runMigrate(['check-source', ...args], {
+    DORIC_BUNDLES_PATH: hostBundles,
+    ...env,
+  });
+
+/** The non-empty lines of `text`. */
+const linesOf = (text: string): string[] =>
+  text.split('\n').filter((line) => line.trim() !== '');
+
+/**
+ * Every row of every table of the fixture's schema, `_prisma_migrations`
+ * included, as JSON text, by table, each table's rows in a fixed order.
+ */
+const dump = async (
+  fixture: PersistenceFixture,
+): Promise<Record<string, string[]>> => {
+  const { rows: tables } = await fixture.client.query<{ name: string }>(
+    `SELECT table_name AS name FROM information_schema.tables
+     WHERE table_schema = $1 AND table_type = 'BASE TABLE'
+     ORDER BY table_name`,
+    [fixture.schema],
+  );
+  const result: Record<string, string[]> = {};
+
+  for (const { name } of tables) {
+    const { rows } = await fixture.client.query<{ row: string }>(
+      `SELECT row_to_json(t)::text AS row FROM "${name}" t ORDER BY 1`,
+    );
+
+    result[name] = rows.map(({ row }) => row);
+  }
+
+  return result;
+};
+
+/** The documents per type in the fixture, credentials as `core.credential/v1`. */
+const documentCounts = async (
+  fixture: PersistenceFixture,
+): Promise<Map<string, number>> => {
+  const counts = new Map<string, number>();
+  const { rows } = await fixture.client.query<{ type: string; n: string }>(
+    'SELECT "type", count(*) AS n FROM "storage_document" GROUP BY "type"',
+  );
+
+  for (const { type, n } of rows) counts.set(type, Number(n));
+
+  const [credentials] = (
+    await fixture.client.query<{ n: string }>(
+      'SELECT count(*) AS n FROM "credential"',
+    )
+  ).rows;
+  const credentialCount = Number(credentials?.n ?? 0);
+
+  if (credentialCount > 0) {
+    counts.set(
+      'core.credential/v1',
+      (counts.get('core.credential/v1') ?? 0) + credentialCount,
+    );
+  }
+
+  return counts;
+};
+
+/** Every `dropped …` line the seeded fixture's report holds (P1, P4, P5). */
+const seededDropped = (): string[] => [
+  ...documents.flatMap(({ type, id, dropped }) =>
+    dropped.map((path) => `dropped ${type} ${id} ${path}`),
+  ),
+  ...entries.flatMap(({ sequence, dropped }) =>
+    dropped.map((path) => `dropped ${threadStream} ${sequence} ${path}`),
+  ),
+];
+
+/** Asserts that `lines` holds `line`. */
+const assertHas = (lines: readonly string[], line: string): void => {
+  assert.ok(
+    lines.includes(line),
+    `a line is ${JSON.stringify(line)}; lines:\n${lines.join('\n')}`,
+  );
+};
+
+describe('storage-migrate.mjs check-source', () => {
+  test(
+    'S1: over the seeded last 1.x schema it reports every count and dropped key, exits 0 and writes nothing',
+    needsDatabase,
+    async (t) => {
+      const fixture = await seededFixture(t);
+      const storage = await tempDir(t, 's1');
+      const counts = await documentCounts(fixture);
+      const before = await dump(fixture);
+
+      const run = await checkSource(['--source', fixture.url], {
+        DORIC_STORAGE_PATH: storage,
+      });
+
+      assert.equal(run.code, 0, run.output);
+
+      const lines = linesOf(run.stdout);
+
+      for (const [type, n] of counts) {
+        assertHas(lines, `${type}: ${n} documents`);
+      }
+      assertHas(
+        lines,
+        `runtime.thread.events/: 1 streams, ${entries.length} entries`,
+      );
+      assertHas(lines, 'blobs: 1');
+      assert.deepEqual(
+        lines.filter((line) => line.startsWith('dropped ')).sort(),
+        seededDropped().sort(),
+      );
+      assert.deepEqual(
+        lines.filter((line) => line.startsWith('failed ')),
+        [],
+      );
+      assert.equal(lines.at(-1), everyRowConverts);
+      assert.deepEqual(
+        await dump(fixture),
+        before,
+        'every 1.x row is unchanged',
+      );
+      assert.deepEqual(await readdir(storage), [], 'no store is created');
+    },
+  );
+
+  test(
+    'S2: a source short of the last migration exits 2',
+    needsDatabase,
+    async (t) => {
+      const names = await migrationNames();
+      const fixture = await legacyFixture(t, { applied: names.slice(0, -1) });
+
+      const run = await checkSource(['--source', fixture.url]);
+
+      assert.equal(run.code, 2, run.output);
+      assertLine(run, upgradeFirstMessage);
+    },
+  );
+
+  test(
+    'S2: a migration row that has not finished exits 2',
+    needsDatabase,
+    async (t) => {
+      const names = await migrationNames();
+      const fixture = await legacyFixture(t);
+
+      await fixture.client.query(
+        'UPDATE "_prisma_migrations" SET "finished_at" = NULL WHERE "migration_name" = $1',
+        [names[names.length - 1]],
+      );
+
+      const run = await checkSource(['--source', fixture.url]);
+
+      assert.equal(run.code, 2, run.output);
+      assertLine(run, upgradeFirstMessage);
+    },
+  );
+
+  test('S2: a rolled-back migration row exits 2', needsDatabase, async (t) => {
+    const names = await migrationNames();
+    const fixture = await legacyFixture(t);
+
+    await fixture.client.query(
+      'UPDATE "_prisma_migrations" SET "rolled_back_at" = now() WHERE "migration_name" = $1',
+      [names[0]],
+    );
+
+    const run = await checkSource(['--source', fixture.url]);
+
+    assert.equal(run.code, 2, run.output);
+    assertLine(run, upgradeFirstMessage);
+  });
+
+  test(
+    'S2: a source without _prisma_migrations exits 2',
+    needsDatabase,
+    async (t) => {
+      const fixture = await legacyFixture(t);
+
+      await fixture.client.query('DROP TABLE "_prisma_migrations"');
+
+      const run = await checkSource(['--source', fixture.url]);
+
+      assert.equal(run.code, 2, run.output);
+      assertLine(run, upgradeFirstMessage);
+    },
+  );
+
+  test(
+    'S3: DORIC_V1_DATABASE_URL without --source gives the --source result',
+    needsDatabase,
+    async (t) => {
+      const fixture = await seededFixture(t);
+
+      const bySource = await checkSource(['--source', fixture.url]);
+      const byVariable = await checkSource([], {
+        DORIC_V1_DATABASE_URL: fixture.url,
+      });
+
+      assert.equal(bySource.code, 0, bySource.output);
+      assert.equal(byVariable.code, 0, byVariable.output);
+      assert.deepEqual(linesOf(byVariable.stdout), linesOf(bySource.stdout));
+    },
+  );
+
+  test(
+    'S3: no URL, or an empty one, exits 1 with the no-source message',
+    needsDatabase,
+    async () => {
+      for (const [args, env] of [
+        [[], {}],
+        [[], { DORIC_V1_DATABASE_URL: '' }],
+        [['--source', ''], {}],
+      ] as const) {
+        const run = await checkSource(args, env);
+
+        assert.equal(run.code, 1, run.output);
+        assertLine(run, noSourceMessage);
+      }
+    },
+  );
+
+  test(
+    'S3: an unknown check-source argument exits 1 with the usage line',
+    needsDatabase,
+    async () => {
+      const run = await checkSource(['--frobnicate']);
+
+      assert.equal(run.code, 1, run.output);
+      assertLine(run, checkSourceUsage);
+    },
+  );
+
+  test(
+    'S4: every row that does not convert gets its own failed line, the valid rows are still counted, and it exits 1',
+    needsDatabase,
+    async (t) => {
+      const fixture = await seededFixture(t);
+      const badHash = `sha256:${'0'.repeat(64)}`;
+
+      await fixture.client.query(
+        `INSERT INTO "storage_document" ("type", "id", "revision", "value")
+       VALUES ('ghost.thing/v1', 'ghost-1', 1, '{}'),
+              ('runtime.thread/v1', 'not-a-uuid', 1, $1::jsonb)`,
+        [JSON.stringify({ ...thread.value, id: 'not-a-uuid' })],
+      );
+      await fixture.client.query(
+        `INSERT INTO "storage_stream" ("stream", "last_sequence") VALUES ('ghost.events/x', 1)`,
+      );
+      await fixture.client.query(
+        `INSERT INTO "storage_stream_entry" ("stream", "sequence", "value")
+       VALUES ('ghost.events/x', 1, '{}')`,
+      );
+      await fixture.client.query(
+        'INSERT INTO "storage_blob" ("hash", "bytes", "size") VALUES ($1, $2, 8)',
+        [badHash, Buffer.from('tampered', 'utf8')],
+      );
+
+      const run = await checkSource(['--source', fixture.url]);
+
+      assert.equal(run.code, 1, run.output);
+
+      const lines = linesOf(run.stdout);
+      const failed = lines.filter((line) => line.startsWith('failed '));
+      const failedWith = (prefix: string): string[] =>
+        failed.filter((line) => line.startsWith(prefix));
+
+      assert.equal(
+        failedWith('failed ghost.thing/v1 ghost-1:').length,
+        1,
+        run.stdout,
+      );
+      assert.equal(
+        failedWith('failed runtime.thread/v1 not-a-uuid:').length,
+        1,
+        run.stdout,
+      );
+      assert.equal(
+        failedWith('failed ghost.events/x 1:').length,
+        1,
+        run.stdout,
+      );
+      assert.equal(
+        failedWith('failed ghost.events/x ').length,
+        2,
+        `the stream row and its entry each fail; ${run.stdout}`,
+      );
+      assert.equal(failedWith(`failed blob ${badHash}:`).length, 1, run.stdout);
+      assert.equal(failed.length, 5, run.stdout);
+      assertHas(lines, 'runtime.thread/v1: 1 documents');
+      assertHas(
+        lines,
+        `runtime.thread.events/: 1 streams, ${entries.length} entries`,
+      );
+      assertHas(lines, 'blobs: 1');
+      assert.equal(lines.at(-1), '5 rows do not convert; nothing was written.');
+    },
+  );
 });
