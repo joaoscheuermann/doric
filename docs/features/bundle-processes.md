@@ -2,8 +2,8 @@
 
 - Status: `accepted` (phases 0–3 built; phase 3 closed by the owner's decision
   A75 with T8, AC3.6 and the host and desktop end-to-end tests on `postgres`
-  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S87c built (S87b committed in
-  `2a514e7b`, S87c not yet committed), the host booting on `sqlite` since S84, see "Phase 4"; phases
+  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S88a built (S87c committed in
+  `a184be40`, S88a not yet committed; S88b, the inspection tool, to come), the host booting on `sqlite` since S84, see "Phase 4"; phases
   5–8 to come)
 
 ## Problem
@@ -2415,7 +2415,7 @@ ascending order, as JavaScript orders object keys; no
 cut leaves a lone surrogate; each cut step re-encodes the event, a cost
 accepted for a one-time migration.
 
-Slice S87c (spec version 6.86, not yet committed) adds `storage-migrate.mjs
+Slice S87c (spec version 6.86, committed in `a184be40`) adds `storage-migrate.mjs
 copy [--source <URL>] [--replace]` (`migrate/{copy,host,import,verify}.ts`,
 `legacy/fingerprint.ts`). It boots `sqlite` through `openEngineSession`, reads
 the marker, the migration progress and the heartbeat, refuses (exit 2) a
@@ -2440,6 +2440,43 @@ inserts the `OPENROUTER_API_KEY` credential itself, the seed credential is a
 real envelope, and B1 waits for the host to settle, since the host resumes the
 copied running thread. B1 took 72.9 s; the whole `doric-host` suite with the
 database about 125 s.
+
+Slice S88a (spec version 6.87, not yet committed) is the engine's half of S88;
+S88b adds the inspection tool. `storage/v2` gains `Check`, its thirteenth
+method, for the caller `doric` only: one read transaction over every key, one
+`CheckViolation { prefix, key, problem, message }` per broken invariant, then
+one `CheckCount` per prefix. `problem` is one of nine names
+(`key_undecodable`, `wrong_prefix`, `chunk_missing`, `value_undecodable`,
+`index_missing`, `index_orphan`, `stream_behind`, `blob_mismatch`,
+`schema_missing`), validated with `in`, and `key` is at least one byte. Keys
+under `doric/` are counted, not checked, and the scan ends at `[0xFF]`, so keys
+starting with `0xFF` are neither counted nor checked (no contract writes one); a
+header that does not decode gets `value_undecodable` and no chunk or index
+problem, with `wrong_prefix` too when misplaced; a stream head that does not
+decode is reported at the head only; a malformed tuple is `key_undecodable`;
+`Check` decodes each `("schema", hash)` record it reads, of up to 2 MiB, with a
+per-scan cache and never the engine's `Pools` cache, so a damaged schema gives
+`value_undecodable` at each document of its type and `schema_missing` at its
+type record; a hash that does not match is no violation. `Inspect` gains the `tuples`
+scope (a bundle id or `doric`; a struct, list or non-finite element is
+`invalid_input` with `details.tuple`, the index of the first bad one; `after`
+is never an error) and the `raw` scope. Values of documents, entries and blobs
+are joined; type declarations, stream heads and marks come in `record_json`
+with `value_size` 0; every other key, every key under `doric/` and an
+undecodable header come raw, in chunks of at most 1 MiB, so a 2 MiB schema
+fits. A mark's tuple is `["stream.mark", stream, P]` (`layout::mark_of`). A
+document's chunk keys are read with their own `["doc.chunk", …]` request.
+There is no keys-only flag (Q13). With `DORIC_SQLITE_READ_ONLY=1`, and only
+`1`, the engine opens the store with `open_read_only`: readers only, no file
+created, an absent file or a `user_version` other than 1 refused; every write,
+`Register` included, answers `unavailable` `The store is read-only.` after its
+request's checks and before any store read (`DeleteBlob` for every hash,
+malformed ones included), and the activation logs
+`SQLite <v> is open read-only.`. `KvEngine::write` is now an `async fn`, and
+`KvEngine::read_only` tells the mode. Risks: a read-only engine needs a
+writable directory for `-shm` (a read-only volume is untested),
+and `Check` or a large `raw` read holds one snapshot, so the host's WAL grows
+meanwhile.
 
 ## Evolution
 
@@ -3891,3 +3928,13 @@ sandbox pool` then `Sandbox pool configured` with the `logSandboxPool`
   `Check` until S88 (Q4, Q15); `--replace` clears even an unchanged source
   (Q13); the report before the stop line (Q10); the migrations checked before
   any clear or fingerprint; `<message> (<code>)` for an `Import` failure.
+- 2026-11-30: phase 4, slice S88a, of
+  [the spec](../designs/grpc-processes.md) (version 6.87), not yet committed;
+  S87c committed in `a184be40`. S88a adds `storage/v2.Check`, `Inspect`'s
+  `tuples` and `raw` scopes, `layout::mark_of` and the engine's read-only mode
+  (`DORIC_SQLITE_READ_ONLY=1`). Decisions: S88 split into S88a (engine) and
+  S88b (tool); schemas over 1 MiB answered raw in 1 MiB chunks, `Check`
+  decoding up to 2 MiB (Q2); values joined, mark tuples, `doric/` always raw
+  (Q3); `tuples` accepts `doric`, `details.tuple` for a bad element (Q4); the
+  read-only mode refuses every write, `Register` included (Q5); `Check`'s
+  nine problems and their rules (Q6); no keys-only flag (Q13).

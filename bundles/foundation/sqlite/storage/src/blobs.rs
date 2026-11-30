@@ -183,16 +183,21 @@ fn decode_header(value: &[u8]) -> Result<BlobHeader, ContractError> {
 }
 
 /// Deletes the blob `hash` of `bundle`, its header and its chunks, in one
-/// write transaction. A malformed or unknown hash is a no-op.
+/// write transaction. A malformed or unknown hash is a no-op, except on a
+/// read-only engine, which refuses every hash.
 ///
 /// # Errors
 ///
-/// The errors of the write.
+/// [`doric_sqlite::read_only_error`] when `engine` is read-only, before the
+/// hash is looked at; then the errors of the write.
 pub async fn delete<E: KvEngine>(
     engine: &E,
     bundle: &str,
     hash: &str,
 ) -> Result<(), ContractError> {
+    if engine.read_only() {
+        return Err(doric_sqlite::read_only_error());
+    }
     if !well_formed(hash) {
         return Ok(());
     }

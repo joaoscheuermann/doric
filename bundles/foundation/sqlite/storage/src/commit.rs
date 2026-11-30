@@ -362,7 +362,8 @@ impl Batch {
 ///
 /// # Errors
 ///
-/// Any error writes nothing. In the read transaction, for the first item in
+/// Any error writes nothing. First [`doric_sqlite::read_only_error`] when
+/// `engine` is read-only, before any read. In the read transaction, for the first item in
 /// batch order that fails: `unknown_type` (details `{type}`, message `Storage
 /// type <type> is not defined.`) for a type with no stored declaration;
 /// `invalid_input` for a put's value that does not decode, for a type with
@@ -387,6 +388,9 @@ pub async fn apply<E: KvEngine>(
     watchers: &Watchers,
     items: Items,
 ) -> Result<f64, ContractError> {
+    if engine.read_only() {
+        return Err(doric_sqlite::read_only_error());
+    }
     let items = Arc::new(items);
     let (read_items, read_pools) = (Arc::clone(&items), pools.clone());
     let planned = engine

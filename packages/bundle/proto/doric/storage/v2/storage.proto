@@ -21,11 +21,19 @@
 // a malformed cursor) and `not_owner` (a type, stream or blob outside the
 // caller's prefix, or the caller `doric`). A commit that fails applies nothing.
 //
-// `Import` and `Inspect` serve only the caller `doric`; any other caller is
-// `not_owner`. They name the prefix in the request: an `Import`'s
-// `ImportStart.owner`, an `Inspect`'s type or stream namespace. An `Import`
-// that fails writes nothing; its errors name the failing record in
-// `details` (`type` and `id`, `stream` and `sequence`, or `hash`).
+// `Import`, `Inspect` and `Check` serve only the caller `doric`; any other
+// caller is `not_owner`. `Import` names its prefix in `ImportStart.owner`, and
+// `Inspect` in its scope: a type's or a stream's namespace, a bundle of
+// `tuples`, or the range of `raw`. An `Import` that fails writes nothing; its
+// errors name the failing record in `details` (`type` and `id`, `stream` and
+// `sequence`, or `hash`). `Check` reads every key in one read transaction and
+// answers each broken invariant of the layout, then the counts per prefix.
+//
+// A provider opened read-only (the engine's `DORIC_SQLITE_READ_ONLY=1`)
+// answers `unavailable` ("The store is read-only.") to `Register`, `Commit`,
+// `Import`, `PutBlob` and `DeleteBlob`, after their request checks and before
+// any check that reads the store; `DeleteBlob` refuses every hash, malformed
+// ones included. Its reads answer as before.
 syntax = "proto3";
 
 package doric.storage.v2;
@@ -69,6 +77,10 @@ service StorageService {
   // The caller `doric` only: one scope read in one read transaction, each
   // record as an `item` followed by its value's chunks.
   rpc Inspect(InspectRequest) returns (stream InspectResponse);
+  // The caller `doric` only: the layout's invariants over the whole store, in
+  // one read transaction: one `violation` per broken invariant, then one
+  // `count` per prefix.
+  rpc Check(CheckRequest) returns (stream CheckResponse);
 }
 
 // The caller's storage descriptors.
@@ -531,10 +543,9 @@ message InspectRequest {
     InspectDocument document = 1;
     // A stream's entries, under the prefix of its owner.
     InspectEntries entries = 2;
-    // The keys under `bundle`'s prefix whose tuple starts with `tuple`
-    // (S88; until then `invalid_input`).
+    // The keys under `bundle`'s prefix whose tuple starts with `tuple`.
     InspectTuples tuples = 3;
-    // The keys of `[start, end)` (S88; until then `invalid_input`).
+    // The keys of `[start, end)`, whatever their prefix.
     InspectRaw raw = 4;
   }
 }
@@ -559,12 +570,16 @@ message InspectEntries {
   uint32 limit = 3;
 }
 
-// The keys under a bundle's prefix whose tuple starts with `tuple`.
+// The keys under a bundle's prefix whose tuple starts with `tuple`: the range
+// `[max(base, after ‖ 0x00), base ‖ 0xFF)`, where `base` is `<bundle>/`
+// followed by `tuple`'s encoding. An `after` outside that range never widens
+// it; at most, it empties it.
 message InspectTuples {
-  // The bundle whose prefix is read.
+  // The bundle whose prefix is read: a bundle id (`^[a-z][a-z0-9-]*$`) or
+  // `doric`.
   string bundle = 1;
-  // The leading elements of the tuple; each a string, a number, a boolean or
-  // null.
+  // The leading elements of the tuple; each null, a boolean, a finite number
+  // or a string. Empty reads the whole prefix.
   repeated google.protobuf.Value tuple = 2;
   // Where the read continues: the keys after this whole key; empty from the
   // start.
@@ -573,7 +588,8 @@ message InspectTuples {
   uint32 limit = 4;
 }
 
-// The keys of a byte range.
+// The keys of a byte range, in key order. A `start` at or after `end`, an
+// empty `end` included, answers no key and no error.
 message InspectRaw {
   // The first key of the range.
   bytes start = 1;
@@ -602,9 +618,11 @@ message InspectResponse {
 message InspectItem {
   // The whole key, prefix included.
   bytes key = 1;
-  // The bytes before the key's first `/`, or empty.
+  // The bytes before the key's first `/` when they are UTF-8; otherwise empty.
   string prefix = 2;
-  // The key's tuple after the prefix, decoded; empty when it does not decode.
+  // The key's tuple after the prefix, decoded. A mark key's tuple ends with
+  // its position as a number: `["stream.mark", stream, position]`. Empty when
+  // the key does not decode.
   repeated google.protobuf.Value tuple = 3;
   // The record's version: the position of the commit that wrote it, a whole
   // number.
@@ -613,9 +631,14 @@ message InspectItem {
     message: "version must be a whole number"
     expression: "this == double(int(this))"
   }];
-  // The layout record in protobuf's JSON mapping, without `chunk`.
+  // The layout record in protobuf's JSON mapping, without `chunk`: set for a
+  // document, an entry, a blob, a type declaration, a stream head and a mark
+  // whose record decodes. Otherwise it is empty, and the chunks hold the raw
+  // value.
   string record_json = 5;
-  // The bytes of the chunks that follow.
+  // The bytes of the chunks that follow: the joined value of a document, an
+  // entry or a blob, nothing for another record with a `record_json`, and
+  // otherwise the raw value.
   uint32 value_size = 6;
 }
 
@@ -748,5 +771,72 @@ message ImportResponse {
   // The `truncation` items.
   uint32 truncations = 4;
   // The `blob` items, those already stored included.
+  uint32 blobs = 5;
+}
+
+// Asks for a check of the whole store. It has no field.
+message CheckRequest {}
+
+// One part of a `Check`: every `violation` comes first, then every `count`.
+message CheckResponse {
+  // The part.
+  oneof part {
+    option (buf.validate.oneof).required = true;
+    // A broken invariant, as it is found, in key order.
+    CheckViolation violation = 1;
+    // One prefix's counts, after every violation, in prefix order.
+    CheckCount count = 2;
+  }
+}
+
+// One broken invariant of the layout, at one key.
+message CheckViolation {
+  // The bytes before the key's first `/` when they are UTF-8; otherwise empty.
+  string prefix = 1;
+  // The whole key the violation is found at, prefix included.
+  bytes key = 2 [(buf.validate.field).bytes.min_len = 1];
+  // The invariant broken: `key_undecodable` (a key with no `/`, a tuple that
+  // does not decode, or a tuple whose first element names no record of the
+  // layout), `wrong_prefix` (a record under a prefix other than its owner's),
+  // `chunk_missing` (a document's, an entry's or a blob's chunk records not
+  // all present, or not summing to its size), `value_undecodable` (a layout
+  // record that does not decode as its message, or a document value that does
+  // not decode with its declaration's schema, or with no declaration),
+  // `index_missing` (an index key a document's header lists that is absent or
+  // names another document), `index_orphan` (an index entry of no declared
+  // index, or whose document does not list it), `stream_behind` (a stream
+  // whose `lastSequence` is below its highest entry, or that has entries and
+  // no head), `blob_mismatch` (a blob whose bytes do not hash to its key) or
+  // `schema_missing` (a declaration whose schema is not stored, does not
+  // decode, or lacks its message).
+  string problem = 3 [(buf.validate.field).string = {
+    in: [
+      "key_undecodable",
+      "wrong_prefix",
+      "chunk_missing",
+      "value_undecodable",
+      "index_missing",
+      "index_orphan",
+      "stream_behind",
+      "blob_mismatch",
+      "schema_missing"
+    ]
+  }];
+  // A sentence that names the record, for people; not part of the contract.
+  string message = 4;
+}
+
+// The records of one prefix the check found.
+message CheckCount {
+  // The prefix, such as `runtime` or `doric`; empty for keys with no `/`.
+  string prefix = 1;
+  // Every key under the prefix, chunk and index records included.
+  uint32 keys = 2;
+  // The documents: `("doc", type, id)` keys. Zero for `doric`.
+  uint32 documents = 3;
+  // The stream entries: `("stream.entry", stream, sequence)` keys. Zero for
+  // `doric`.
+  uint32 entries = 4;
+  // The blobs: `("blob", hash)` keys. Zero for `doric`.
   uint32 blobs = 5;
 }

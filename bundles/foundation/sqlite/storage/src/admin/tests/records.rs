@@ -82,11 +82,15 @@ async fn marks_of_one_stream_in_two_calls_are_both_read() {
 }
 
 #[test]
-fn only_the_platform_calls_import_and_inspect() {
+fn only_the_platform_calls_import_inspect_and_check() {
     let error = platform_only(&caller("a", 1)).expect_err("a is refused");
 
     assert_eq!(error.code, "not_owner");
     assert_eq!(error.message, PLATFORM_ONLY);
+    for generation in [1, 2] {
+        let core = platform_only(&caller("core", generation)).expect_err("core is refused");
+        assert_eq!(core.code, "not_owner", "core at generation {generation}");
+    }
     assert_eq!(
         PLATFORM_ONLY,
         "Only the platform calls storage/v2's Import, Inspect and Check."

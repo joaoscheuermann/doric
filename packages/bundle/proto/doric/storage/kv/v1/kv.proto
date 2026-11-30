@@ -76,7 +76,9 @@ service KvService {
   // all from one committed state.
   rpc Range(RangeRequest) returns (stream RangeResponse);
   // Takes conditions and mutations and applies them, all or none, at the end
-  // of the stream; answers the commit's position.
+  // of the stream; answers the commit's position. A provider opened read-only
+  // answers `unavailable` ("The store is read-only.") after the request's own
+  // checks and before any store read.
   rpc Commit(stream CommitRequest) returns (CommitResponse);
 }
 

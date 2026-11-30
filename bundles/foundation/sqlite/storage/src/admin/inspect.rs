@@ -1,6 +1,7 @@
 //! `Inspect`: one scope read in one read transaction ([`check`], then
-//! [`inspect`]), each record answered as an item, then its value in chunks.
-//! S87 serves `document` and `entries`; `tuples` and `raw` come with S88.
+//! [`inspect`]), each key answered as an item, then its value in chunks: one
+//! document, a stream's entries, the keys of a bundle's tuple prefix
+//! (`tuples`), or the keys of a byte range (`raw`).
 
 use std::{ops::ControlFlow, sync::LazyLock};
 
@@ -12,7 +13,7 @@ use prost_types::{Value, value::Kind};
 
 use crate::{
     commit::transaction::internal,
-    keys::{self, Element},
+    keys::Element,
     layout::{self, StreamEntryHeader},
     streams::{checked, decoded},
     v2::{
@@ -21,10 +22,7 @@ use crate::{
     },
 };
 
-/// The message of the refusal of `tuples` and `raw` until S88 (plan Q5).
-pub const LATER_SCOPES: &str = "Inspect's tuples and raw scopes come with the inspection tool.";
-
-/// The most entries of one `entries` scope.
+/// The most entries or keys of one `entries`, `tuples` or `raw` scope.
 const LIMIT: u32 = 1000;
 /// The most bytes of one `chunk` part.
 const PART_BYTES: usize = 1_048_576;
@@ -49,30 +47,51 @@ pub enum Scope {
         after: u32,
         limit: u32,
     },
+    /// Up to `limit` (1 to 1000) keys of `[start, end)`, whatever their
+    /// prefix: a `tuples` scope (its range as in `InspectTuples`) or a `raw`
+    /// one (its `start` and `end` as given). `start >= end` holds no key.
+    Keys {
+        start: Vec<u8>,
+        end: Vec<u8>,
+        limit: u32,
+    },
 }
 
 /// Checks `request` before any I/O. Pure.
 ///
 /// # Errors
 ///
-/// - `invalid_input` for an unset scope;
-/// - `invalid_input`, message [`LATER_SCOPES`], for `tuples` and `raw`;
+/// - `invalid_input`, `An Inspect request names a scope.`, for an unset
+///   scope;
 /// - for `document`, the errors of [`crate::layout::checked`] with the type's
 ///   namespace as owner (`invalid_input` for a type id of 0 or more than 128
 ///   bytes, or an id over 512 bytes);
 /// - for `entries`, the errors of [`crate::streams::checked`] with the
 ///   stream's owner (`invalid_input` for more than 512 bytes,
-///   `invalid_stream` for the form), then `invalid_input` for `limit` 0,
-///   and `limit_exceeded` (`details.limit` `"rangeLimit"`) above 1000.
+///   `invalid_stream` for the form), then the limit's errors;
+/// - `tuples`, in this order:
+///   - `invalid_input` with `details.bundle` for a `bundle` that is neither
+///     `doric` nor `^[a-z][a-z0-9-]*$` (empty included);
+///   - `invalid_input` with `details.tuple`, the element's index, for an
+///     element that is a struct, a list, an unset kind or a non-finite number,
+///     or that [`crate::keys::encode`] refuses;
+///   - the limit's errors;
+/// - `raw`: the limit's errors only;
+/// - the limit's errors (shared by `entries`, `tuples` and `raw`):
+///   `invalid_input`, `An Inspect limit is 1 to 1000; 0 is not.`, for 0, and
+///   `limit_exceeded`, `details.limit` `"rangeLimit"`, `An Inspect limit is
+///   at most 1000; <n> is not.`, above 1000.
+///
+/// An `after` outside a `tuples` range, and a `raw` range with
+/// `start >= end`, are never errors.
 pub fn check(request: &InspectRequest) -> Result<Scope, ContractError> {
     match &request.scope {
         None => Err(ContractError::new(
             "invalid_input",
             "An Inspect request names a scope.",
         )),
-        Some(Asked::Tuples(_) | Asked::Raw(_)) => {
-            Err(ContractError::new("invalid_input", LATER_SCOPES))
-        }
+        Some(Asked::Tuples(tuples)) => keys::checked_tuples(tuples),
+        Some(Asked::Raw(raw)) => keys::checked_raw(raw),
         Some(Asked::Document(document)) => {
             let bundle = document.r#type.split(['.', '/']).next().unwrap_or_default();
             layout::checked(bundle, &document.r#type, &document.id)?;
@@ -87,31 +106,34 @@ pub fn check(request: &InspectRequest) -> Result<Scope, ContractError> {
             let bundle = entries.stream.split('.').next().unwrap_or_default();
             checked(bundle, &entries.stream)?;
             not_the_platform(bundle, "stream", &entries.stream)?;
-            if entries.limit == 0 {
-                return Err(ContractError::new(
-                    "invalid_input",
-                    "An Inspect limit is 1 to 1000; 0 is not.",
-                ));
-            }
-            if entries.limit > LIMIT {
-                return Err(refusal(
-                    "limit_exceeded",
-                    format!(
-                        "An Inspect limit is at most {LIMIT}; {} is not.",
-                        entries.limit
-                    ),
-                    "limit",
-                    "rangeLimit".into(),
-                ));
-            }
             Ok(Scope::Entries {
                 bundle: bundle.to_owned(),
                 stream: entries.stream.clone(),
                 after: entries.after_sequence,
-                limit: entries.limit,
+                limit: limit(entries.limit)?,
             })
         }
     }
+}
+
+/// The `limit` of `entries`, `tuples` and `raw`, checked: the limit's errors
+/// of [`check`]. Pure.
+fn limit(limit: u32) -> Result<u32, ContractError> {
+    if limit == 0 {
+        return Err(ContractError::new(
+            "invalid_input",
+            "An Inspect limit is 1 to 1000; 0 is not.",
+        ));
+    }
+    if limit > LIMIT {
+        return Err(refusal(
+            "limit_exceeded",
+            format!("An Inspect limit is at most {LIMIT}; {limit} is not."),
+            "limit",
+            "rangeLimit".into(),
+        ));
+    }
+    Ok(limit)
 }
 
 /// Refuses a scope of the namespace `doric`, which has no prefix.
@@ -137,8 +159,24 @@ fn not_the_platform(bundle: &str, field: &str, id: &str) -> Result<(), ContractE
 ///   `after + 1 ..`, in sequence order, at most `limit`. A sequence the
 ///   stream does not hold (truncated, or past its head) has no item, and a
 ///   read past the head is not an error.
+/// - `Keys`: one item per stored key of `[start, end)`, in key order, at most
+///   `limit`, all from `txn`. Its item and value depend on the key (plan Q3):
+///   - `prefix`: the bytes before the first `/` when they are UTF-8, else
+///     empty;
+///   - `tuple`: the rest, decoded; for `("stream.mark", stream) ‖ P`,
+///     `["stream.mark", stream, P]`; empty when it does not decode;
+///   - a `("doc", type, id)`, `("stream.entry", stream, seq)` or
+///     `("blob", hash)` header that decodes: `record_json` without `chunk`,
+///     `value_size` and value as for `Document` (the value joined from the
+///     header's `chunk` and its chunk records);
+///   - a `("type", type)`, `("stream.head", stream)` or mark record that
+///     decodes: its `TypeDeclaration`, `StreamHead` or `TruncationMark` in
+///     `record_json`, `value_size` 0, and no chunk;
+///   - any other key, or a header or record that does not decode: an empty
+///     `record_json`, and the raw value as `value_size` and chunks of at most
+///     1,048,576 bytes.
 ///
-/// Each item holds:
+/// Each `Document` and `Entries` item holds:
 /// - `key`: the header's whole key (`layout::document` / `layout::entry`);
 /// - `prefix`: `bundle`;
 /// - `tuple`: the key after `<bundle>/`, decoded with [`crate::keys::decode`]
@@ -158,7 +196,9 @@ fn not_the_platform(bundle: &str, field: &str, id: &str) -> Result<(), ContractE
 /// `internal` for a stored header that does not decode, a missing chunk
 /// record, or chunks whose sizes do not sum to `value_size`, after the
 /// items already emitted; the errors of [`ReadTxn::get`] and
-/// [`ReadTxn::range`].
+/// [`ReadTxn::range`]. For `Keys`, `internal` for a missing chunk record or
+/// chunks whose sizes do not sum to the header's size, after that record's
+/// item and the items before it.
 pub fn inspect(
     txn: &mut dyn ReadTxn,
     scope: &Scope,
@@ -177,7 +217,8 @@ pub fn inspect(
             let mut header = crate::documents::decode_header(&value)?;
             let head = std::mem::take(&mut header.chunk);
             let record = Record {
-                bundle,
+                prefix: bundle.clone(),
+                tuple: tuple(&key[bundle.len() + 1..]),
                 key,
                 version,
                 json: record_json(&header, "DocumentHeader")?,
@@ -213,7 +254,7 @@ pub fn inspect(
                 }
             })?;
             for key in found {
-                let sequence = match keys::decode(&key[bundle.len() + 1..])?.last() {
+                let sequence = match crate::keys::decode(&key[bundle.len() + 1..])?.last() {
                     // The sequence of a key of this stream's entries is a u32.
                     Some(&Element::Number(sequence)) => sequence as u32,
                     _ => {
@@ -228,7 +269,8 @@ pub fn inspect(
                 let mut header = decoded::<StreamEntryHeader>(&value, "entry")?;
                 let head = std::mem::take(&mut header.chunk);
                 let record = Record {
-                    bundle,
+                    prefix: bundle.clone(),
+                    tuple: tuple(&key[bundle.len() + 1..]),
                     key,
                     version,
                     json: record_json(&header, "StreamEntryHeader")?,
@@ -243,23 +285,29 @@ pub fn inspect(
             }
             Ok(())
         }
+        Scope::Keys { start, end, limit } => keys::emit_range(txn, start, end, *limit, emit),
     }
 }
 
+mod keys;
+
 /// One record to emit: its item's fields and where its value is.
-struct Record<'a> {
-    bundle: &'a str,
+struct Record {
+    /// The item's prefix.
+    prefix: String,
+    /// The item's decoded tuple.
+    tuple: Vec<Value>,
     key: Vec<u8>,
     version: f64,
     json: String,
     value_size: u32,
-    /// The header's `chunk`.
+    /// The header's `chunk`; for a raw value, the whole value.
     head: Vec<u8>,
-    /// The header's `chunk_count`.
+    /// The header's `chunk_count`; 0 for a raw value.
     chunks: u32,
 }
 
-impl Record<'_> {
+impl Record {
     /// Emits the item, then the value: `head`, then the chunk records
     /// `chunk(1..=chunks)`, each in parts of at most 1 MiB.
     fn emit(
@@ -269,8 +317,8 @@ impl Record<'_> {
         chunk: &dyn Fn(u32) -> Vec<u8>,
     ) -> Result<ControlFlow<()>, ContractError> {
         let item = InspectItem {
-            tuple: tuple(&self.key[self.bundle.len() + 1..]),
-            prefix: self.bundle.to_owned(),
+            tuple: self.tuple,
+            prefix: self.prefix,
             key: self.key,
             version: self.version,
             record_json: self.json,
@@ -314,7 +362,7 @@ fn part(part: Part) -> InspectResponse {
 /// The decoded tuple of `key`, a key without its prefix; empty when it does
 /// not decode.
 fn tuple(key: &[u8]) -> Vec<Value> {
-    let elements = keys::decode(key).unwrap_or_default();
+    let elements = crate::keys::decode(key).unwrap_or_default();
     elements
         .into_iter()
         .map(|element| Value {

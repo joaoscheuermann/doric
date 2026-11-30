@@ -1,3 +1,5 @@
+mod read_only;
+
 use std::{
     ops::ControlFlow,
     sync::{
@@ -84,8 +86,7 @@ async fn an_empty_directory_gets_a_wal_file_of_format_1() {
 async fn keys_and_the_next_position_survive_a_reopen() {
     let dir = TempDir::new();
     let store = open(dir.path()).expect("open the store");
-    let first = store
-        .writer
+    let first = writer(&store)
         .commit(vec![put(b"a/k", b"v")])
         .await
         .expect("commit");
@@ -93,8 +94,7 @@ async fn keys_and_the_next_position_survive_a_reopen() {
 
     let store = open(dir.path()).expect("reopen the store");
     let read = collect(store.readers.get(vec![b"a/k".to_vec()])).await;
-    let second = store
-        .writer
+    let second = writer(&store)
         .commit(vec![put(b"a/l", b"w")])
         .await
         .expect("commit after the reopen");

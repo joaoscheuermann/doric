@@ -287,7 +287,7 @@ describe('servedMethods', () => {
     assert.ok(paths.includes('/demo.v1.DemoService/Watch'));
   });
 
-  test('serves no method of storage/v2 StorageService, Import and Inspect included, over a catalog that provides storage/v2', () => {
+  test('serves no method of storage/v2 StorageService, Import, Inspect and Check included, over a catalog that provides storage/v2', () => {
     const storageIndex = createCatalogIndex([
       file_doric_storage_v2_storage,
       demoHost,
@@ -296,6 +296,7 @@ describe('servedMethods', () => {
 
     assert.ok(methods.includes('Import'), methods.join(', '));
     assert.ok(methods.includes('Inspect'), methods.join(', '));
+    assert.ok(methods.includes('Check'), methods.join(', '));
 
     const storagePaths = methods.map((method) =>
       path('doric.storage.v2.StorageService', method),

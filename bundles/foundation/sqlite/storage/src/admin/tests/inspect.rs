@@ -1,11 +1,12 @@
 //! S87a: `Inspect`'s `document` scope (N1), its `entries` scope (N2), its
 //! refusals before any I/O (N3), and its one read transaction (N4), over the
-//! store of [`full_store`].
+//! store of [`full_store`]; S88a: an unset scope is the only scope refused
+//! for its kind. Its helpers serve [`super::scopes`] too.
 
 use std::sync::mpsc;
 
 use crate::{
-    admin::inspect::{LATER_SCOPES, check, inspect},
+    admin::inspect::{check, inspect},
     v2::{
         InspectDocument, InspectEntries, InspectItem, InspectRaw, InspectRequest, InspectResponse,
         InspectTuples, inspect_request::Scope as Asked, inspect_response::Part,
@@ -15,9 +16,9 @@ use crate::{
 use super::*;
 
 /// The most bytes of one `InspectResponse.chunk`.
-const CHUNK_MAX: usize = 1_048_576;
+pub(super) const CHUNK_MAX: usize = 1_048_576;
 
-fn asked(scope: Asked) -> InspectRequest {
+pub(super) fn asked(scope: Asked) -> InspectRequest {
     InspectRequest { scope: Some(scope) }
 }
 
@@ -39,14 +40,14 @@ fn of_entries(stream: &str, after: u32, limit: u32) -> InspectRequest {
 /// One record `Inspect` answered: its item, its value, and the size of each
 /// of its chunks.
 #[derive(Debug)]
-struct Record {
-    item: InspectItem,
-    value: Vec<u8>,
-    chunks: Vec<usize>,
+pub(super) struct Record {
+    pub(super) item: InspectItem,
+    pub(super) value: Vec<u8>,
+    pub(super) chunks: Vec<usize>,
 }
 
 /// The parts of one `Inspect`, grouped per record.
-fn records(parts: Vec<InspectResponse>) -> Vec<Record> {
+pub(super) fn records(parts: Vec<InspectResponse>) -> Vec<Record> {
     let mut records: Vec<Record> = Vec::new();
     for part in parts {
         match part.part.expect("a part") {
@@ -66,7 +67,7 @@ fn records(parts: Vec<InspectResponse>) -> Vec<Record> {
 }
 
 /// `check` then `inspect` of `request` in one read transaction of `engine`.
-async fn inspected(
+pub(super) async fn inspected(
     engine: &SqliteEngine,
     request: InspectRequest,
 ) -> Result<Vec<Record>, ContractError> {
@@ -84,14 +85,14 @@ async fn inspected(
         .map(records)
 }
 
-fn string(text: &str) -> Value {
+pub(super) fn string(text: &str) -> Value {
     Value {
         kind: Some(Kind::StringValue(text.to_owned())),
     }
 }
 
 /// The JSON object of `record_json`.
-fn json(item: &InspectItem) -> serde_json::Map<String, serde_json::Value> {
+pub(super) fn json(item: &InspectItem) -> serde_json::Map<String, serde_json::Value> {
     match serde_json::from_str(&item.record_json).expect("record_json is JSON") {
         serde_json::Value::Object(fields) => fields,
         other => panic!("record_json is not an object: {other}"),
@@ -213,39 +214,35 @@ async fn entries_past_the_head_answer_nothing() {
     assert!(records.is_empty());
 }
 
-fn refused(request: &InspectRequest) -> ContractError {
+pub(super) fn refused(request: &InspectRequest) -> ContractError {
     check(request).expect_err("the request is refused")
 }
 
 #[test]
-fn an_unset_scope_and_the_later_scopes_are_invalid() {
+fn an_unset_scope_is_invalid_and_tuples_and_raw_are_served() {
     let unset = refused(&InspectRequest { scope: None });
-    let tuples = refused(&asked(Asked::Tuples(InspectTuples {
-        bundle: "a".to_owned(),
-        tuple: Vec::new(),
-        after: Vec::new(),
-        limit: 10,
-    })));
-    let raw = refused(&asked(Asked::Raw(InspectRaw {
-        start: b"a/".to_vec(),
-        end: b"a0".to_vec(),
-        limit: 10,
-    })));
 
     assert_eq!(
         (unset.code.as_str(), unset.message.as_str()),
         ("invalid_input", "An Inspect request names a scope.")
     );
-    assert_eq!(
-        LATER_SCOPES,
-        "Inspect's tuples and raw scopes come with the inspection tool."
+    assert!(
+        check(&asked(Asked::Tuples(InspectTuples {
+            bundle: "a".to_owned(),
+            tuple: Vec::new(),
+            after: Vec::new(),
+            limit: 10,
+        })))
+        .is_ok()
     );
-    for error in [tuples, raw] {
-        assert_eq!(
-            (error.code.as_str(), error.message.as_str()),
-            ("invalid_input", LATER_SCOPES)
-        );
-    }
+    assert!(
+        check(&asked(Asked::Raw(InspectRaw {
+            start: b"a/".to_vec(),
+            end: b"a0".to_vec(),
+            limit: 10,
+        })))
+        .is_ok()
+    );
 }
 
 #[test]

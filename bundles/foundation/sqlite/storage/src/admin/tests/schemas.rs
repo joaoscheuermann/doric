@@ -108,7 +108,7 @@ async fn a_document_of_an_undeclared_type_is_unknown_and_nothing_is_written() {
 
 /// [`documents_set`]`(`[`NOTE_INDEXES`]`)` padded to exactly `len` bytes
 /// with a comment in its file's source info.
-fn padded_set(len: usize) -> Vec<u8> {
+pub(super) fn padded_set(len: usize) -> Vec<u8> {
     let mut set = prost_types::FileDescriptorSet::decode(documents_set(NOTE_INDEXES).as_slice())
         .expect("a descriptor set");
     let file = set

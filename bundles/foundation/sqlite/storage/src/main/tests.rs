@@ -5,6 +5,15 @@ use doric_sqlite::KvEngine as _;
 use doric_storage::{layout, schema::DESCRIPTOR_SET_BYTES};
 use prost::Message as _;
 
+/// S88a: `DORIC_SQLITE_READ_ONLY` (B-RO1), a read-only store (B-RO2, B-RO3)
+/// and `Check`'s caller.
+#[path = "tests/read_only.rs"]
+mod read_only;
+
+/// S88a: `Check` after the engine decoded the schemas it checks.
+#[path = "tests/check.rs"]
+mod check;
+
 use super::*;
 use crate::testing::{TempDir, caller, code_of, open_temp, storage_set};
 
@@ -240,7 +249,7 @@ async fn health_after_activation_measures_the_storage_path() {
     let dir = TempDir::new();
     let engine = Engine::default();
     engine
-        .activate_from(Some(dir.path().into()))
+        .activate_from(Some(dir.path().into()), false)
         .await
         .expect("the activation succeeds");
 

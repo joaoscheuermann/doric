@@ -214,6 +214,19 @@ pub fn mark(bundle: &str, stream: &str, position: f64) -> Vec<u8> {
     .concat()
 }
 
+/// The stream and position of a [`mark`] key without its prefix; `None`
+/// for any other bytes.
+pub fn mark_of(rest: &[u8]) -> Option<(String, u64)> {
+    let (head, position) = rest.split_at_checked(rest.len().checked_sub(8)?)?;
+    match keys::decode(head).ok()?.as_slice() {
+        [Element::String(kind), Element::String(stream)] if kind == "stream.mark" => Some((
+            stream.clone(),
+            u64::from_be_bytes(position.try_into().ok()?),
+        )),
+        _ => None,
+    }
+}
+
 /// The keys of `kind` (`"stream.entry"` or `"stream.chunk"`) of `stream`
 /// under `bundle`'s prefix whose sequence is `sequence` or more, in key
 /// order, up to the end of the stream's keys of that kind.

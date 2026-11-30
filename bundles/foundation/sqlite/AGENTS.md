@@ -54,10 +54,13 @@ index-key encoding (`storage/src/keys.rs`) and serves `storage/v2`'s
 S77a3b), `Read` (`storage/src/streams.rs`, S78a), and `PutBlob`, `GetBlob`,
 `DeleteBlob` (`storage/src/blobs.rs`) and `Health` (`storage/src/health.rs`,
 S78b), and `Watch` (`storage/src/watch.rs`, `storage/src/main/watch.rs`,
-S78c), and, to `doric` only, `Import` and `Inspect` (`storage/src/admin.rs`,
-`storage/src/admin/`, `storage/src/main/admin.rs`, S87a). It keeps no cache of document headers or stream heads: S78d removed
-the cache of A80 (A84), and `DORIC_SQLITE_CACHE` is gone; activation reads only
-`DORIC_STORAGE_PATH`.
+S78c), and, to `doric` only, `Import`, `Inspect` (all four scopes) and `Check`
+(`storage/src/admin.rs`, `storage/src/admin/`, `storage/src/main/admin.rs`,
+S87a and S88a). It keeps no cache of document headers or stream heads: S78d removed
+the cache of A80 (A84), and `DORIC_SQLITE_CACHE` is gone; activation reads
+`DORIC_STORAGE_PATH` and `DORIC_SQLITE_READ_ONLY`, which, when exactly `1`,
+opens the store with `open_read_only` (readers only), so every write answers
+`unavailable` `The store is read-only.` (S88a).
 Add to it no slot, route or record type of its own; what a record means belongs
 to the bundle that registers its descriptors.
 
@@ -101,13 +104,18 @@ to the bundle that registers its descriptors.
   watchers only after `COMMIT` and a rollback publishes nothing.
 - Keep `storage.kv/v1` commits (`engine/src/writer.rs`'s `run`) from reading or
   storing `data_version`; only `transact` does.
-- Read only `DORIC_STORAGE_PATH` in `activate`, with `std::env::var_os`, and
-  pass it to `activate_from`; tests call `activate_from` with the value, never
+- Read only `DORIC_STORAGE_PATH` and `DORIC_SQLITE_READ_ONLY` in `activate`,
+  with `std::env::var_os`, and pass the path and `read_only(var)`, a `bool`,
+  to `activate_from`; tests call `activate_from` with the value, never
   `set_var`, which `forbid(unsafe_code)` with edition 2024 forbids.
 - Serve the `storage/v2` methods other than `Import`, `Inspect` and `Check`
   to bundles only: refuse the caller `doric` with `not_owner`. `Import`,
   `Inspect` and `Check` are `doric`-only (`Import` and `Inspect` since S87a,
-  `Check` in S88).
+  `Check` since S88a).
+- Keep every write refused on a read-only store: a new write path checks
+  `read_only()` or goes through `KvEngine::write` or `SqliteEngine::commit`,
+  which answer `read_only_error()`. `Check` reports damage as violations, never
+  as errors.
 - Change the engine's own records only in
   `proto/doric/storage/layout/v1/layout.proto`, generated for Rust only by
   `storage/build.rs`.

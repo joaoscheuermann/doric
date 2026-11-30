@@ -1,14 +1,16 @@
-//! The [`Engine`]'s `storage/v2` `Import` and `Inspect`, which only the
-//! caller `doric` reaches ([`admin::platform_only`]).
+//! The [`Engine`]'s `storage/v2` `Import`, `Inspect` and `Check`, which only
+//! the caller `doric` reaches ([`admin::platform_only`]).
 
 use doric_bundle::{Call, ContractError, Requests};
 use doric_storage::{
     admin::{
-        self,
+        self, check,
         import::{self, Import},
         inspect,
     },
-    v2::{ImportRequest, ImportResponse, InspectRequest, InspectResponse},
+    v2::{
+        CheckRequest, CheckResponse, ImportRequest, ImportResponse, InspectRequest, InspectResponse,
+    },
 };
 use tokio_stream::{StreamExt, wrappers::ReceiverStream};
 
@@ -76,5 +78,30 @@ impl Engine {
             Err(error) => return kv::refused(error),
         };
         self.stream_read(move |txn, emit| inspect::inspect(txn, &scope, emit))
+    }
+
+    /// Serves `storage/v2`'s `Check`: [`admin::platform_only`] and
+    /// [`Engine::store`], then [`check::check`] in one read transaction in a
+    /// spawned task (`stream_read`), whose parts it streams. It serves a
+    /// read-only store too.
+    ///
+    /// # Errors
+    ///
+    /// The stream's one item is the first refusal of the two (`not_owner`
+    /// with [`admin::PLATFORM_ONLY`], then `unavailable` before
+    /// activation), and no connection is touched. Otherwise its last item is
+    /// the error of the read, after the parts already emitted.
+    pub(super) fn check_store(
+        &self,
+        call: Call,
+        request: CheckRequest,
+    ) -> ReceiverStream<Result<CheckResponse, ContractError>> {
+        let CheckRequest {} = request;
+        if let Err(error) =
+            admin::platform_only(&call.caller).and_then(|()| self.store().map(|_| ()))
+        {
+            return kv::refused(error);
+        }
+        self.stream_read(check::check)
     }
 }

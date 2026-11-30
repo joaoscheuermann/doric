@@ -5,7 +5,7 @@
 //! records ([`layout`]), a bundle's descriptors and the index values of a
 //! protobuf value decoded with them ([`schema`]), `Register` ([`register`]),
 //! `Commit` ([`commit`]), `Get` ([`documents`]), `Query` ([`query`]), and
-//! `Import` and `Inspect` ([`admin`]).
+//! `Import`, `Inspect` and `Check` ([`admin`]).
 
 use doric_bundle::{Caller, ContractError};
 

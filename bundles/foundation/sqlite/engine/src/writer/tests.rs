@@ -39,7 +39,7 @@ async fn positions_rise_by_one_and_each_version_is_its_position() {
     let (_dir, store) = open_temp();
     let mut positions = Vec::new();
     for key in [b"a/1", b"a/2", b"a/3"] {
-        positions.push(store.writer.commit(vec![put(key, b"v")]).await);
+        positions.push(writer(&store).commit(vec![put(key, b"v")]).await);
     }
 
     let read = collect(
@@ -65,12 +65,10 @@ async fn positions_rise_by_one_and_each_version_is_its_position() {
 async fn a_condition_reads_the_state_before_the_commit() {
     let (_dir, store) = open_temp();
 
-    let first = store
-        .writer
+    let first = writer(&store)
         .commit(vec![put(b"a/k", b"v"), condition(b"a/k", 0.0)])
         .await;
-    let second = store
-        .writer
+    let second = writer(&store)
         .commit(vec![Item::Delete(b"a/k".to_vec()), condition(b"a/k", 1.0)])
         .await;
     store.close().await;
@@ -82,14 +80,12 @@ async fn a_condition_reads_the_state_before_the_commit() {
 #[tokio::test]
 async fn a_failing_condition_writes_nothing_and_names_the_first_failing_key() {
     let (_dir, store) = open_temp();
-    store
-        .writer
+    writer(&store)
         .commit(vec![put(b"a/x", b"old")])
         .await
         .expect("the first commit");
 
-    let error = store
-        .writer
+    let error = writer(&store)
         .commit(vec![
             condition(b"a/x", 1.0),
             condition(b"a/y", 7.0),
@@ -100,7 +96,7 @@ async fn a_failing_condition_writes_nothing_and_names_the_first_failing_key() {
         .await
         .expect_err("a condition fails");
     let read = collect(store.readers.get(vec![b"a/x".to_vec(), b"a/z".to_vec()])).await;
-    let next = store.writer.commit(vec![put(b"a/n", b"v")]).await;
+    let next = writer(&store).commit(vec![put(b"a/n", b"v")]).await;
     store.close().await;
 
     assert_eq!(error.code, "condition_failed");
@@ -113,8 +109,7 @@ async fn a_failing_condition_writes_nothing_and_names_the_first_failing_key() {
 async fn a_later_mutation_on_the_same_key_wins() {
     let (_dir, store) = open_temp();
 
-    store
-        .writer
+    writer(&store)
         .commit(vec![
             put(b"a/p", b"1"),
             put(b"a/p", b"2"),
@@ -132,8 +127,7 @@ async fn a_later_mutation_on_the_same_key_wins() {
 #[tokio::test]
 async fn a_clear_range_includes_its_start_and_excludes_its_end() {
     let (_dir, store) = open_temp();
-    store
-        .writer
+    writer(&store)
         .commit(vec![
             put(b"a/a", b"v"),
             put(b"a/b", b"v"),
@@ -143,8 +137,7 @@ async fn a_clear_range_includes_its_start_and_excludes_its_end() {
         .await
         .expect("the puts");
 
-    store
-        .writer
+    writer(&store)
         .commit(vec![Item::ClearRange {
             start: b"a/b".to_vec(),
             end: b"a/d".to_vec(),
@@ -174,14 +167,12 @@ async fn a_clear_range_includes_its_start_and_excludes_its_end() {
 #[tokio::test]
 async fn a_positioned_put_writes_under_its_prefix_and_the_big_endian_position() {
     let (_dir, store) = open_temp();
-    store
-        .writer
+    writer(&store)
         .commit(vec![put(b"a/x", b"v")])
         .await
         .expect("the first commit");
 
-    let position = store
-        .writer
+    let position = writer(&store)
         .commit(vec![Item::PositionedPut {
             key_prefix: b"a/p/".to_vec(),
             value: b"w".to_vec(),
@@ -198,18 +189,16 @@ async fn a_positioned_put_writes_under_its_prefix_and_the_big_endian_position() 
 #[tokio::test]
 async fn close_checkpoints_the_wal_and_a_later_commit_is_unavailable() {
     let (dir, store) = open_temp();
-    store
-        .writer
+    writer(&store)
         .commit(vec![put(b"a/k", b"v")])
         .await
         .expect("a commit");
 
-    store.writer.close().await;
+    writer(&store).close().await;
 
     let wal = dir.path().join(format!("{FILE}-wal"));
     assert!(std::fs::metadata(&wal).map_or(true, |wal| wal.len() == 0));
-    let error = store
-        .writer
+    let error = writer(&store)
         .commit(vec![put(b"a/l", b"v")])
         .await
         .expect_err("the writer is closed");

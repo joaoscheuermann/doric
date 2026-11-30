@@ -3,7 +3,7 @@
 //! 17, "The engine"): it provides `storage.kv/v1` over the one SQLite file
 //! `$DORIC_STORAGE_PATH/doric.sqlite3`, and `storage/v2`'s `Register`, `Commit`,
 //! `Get`, `Query`, `Read`, `PutBlob`, `GetBlob`, `DeleteBlob`, `Health`,
-//! `Watch`, and, for the caller `doric` only, `Import` and `Inspect`; it
+//! `Watch`, and, for the caller `doric` only, `Import`, `Inspect` and `Check`; it
 //! decodes the values of indexed types with each bundle's descriptors, while
 //! the engine library reads no value.
 //!
@@ -74,14 +74,14 @@ impl Bundle for Engine {
     /// client-streaming, `Get`, `Query` and `Read`, server-streaming,
     /// `PutBlob`, client-streaming, `GetBlob`, server-streaming, `DeleteBlob`
     /// and `Health`, unary, `Watch`, server-streaming, `Import`,
-    /// client-streaming, and `Inspect`, server-streaming.
+    /// client-streaming, and `Inspect` and `Check`, server-streaming.
     fn services(&self) -> Services {
         let (get, range, commit) = (self.clone(), self.clone(), self.clone());
         let (register, documents, read) = (self.clone(), self.clone(), self.clone());
         let (pages, entries) = (self.clone(), self.clone());
         let (health, put_blob) = (self.clone(), self.clone());
         let (get_blob, delete_blob, watch) = (self.clone(), self.clone(), self.clone());
-        let (import, inspect) = (self.clone(), self.clone());
+        let (import, inspect, check) = (self.clone(), self.clone(), self.clone());
 
         Services::new()
             .server_stream(
@@ -165,19 +165,27 @@ impl Bundle for Engine {
                 "/doric.storage.v2.StorageService/Inspect",
                 move |call, request| inspect.inspect(call, request),
             )
+            .server_stream(
+                "/doric.storage.v2.StorageService/Check",
+                move |call, request| check.check_store(call, request),
+            )
     }
 
-    /// Opens the store ([`doric_sqlite::open`]) in `DORIC_STORAGE_PATH`, the
-    /// current directory when the variable is unset or empty, off the
-    /// runtime's threads, and logs [`doric_sqlite::sqlite_version`] at `info`
-    /// ([`Engine::activate_from`]).
+    /// Opens the store in `DORIC_STORAGE_PATH`, the current directory when
+    /// the variable is unset or empty, off the runtime's threads: with
+    /// [`doric_sqlite::open_read_only`] when `DORIC_SQLITE_READ_ONLY` is
+    /// exactly `1` ([`read_only`]), and with [`doric_sqlite::open`]
+    /// otherwise. It logs `SQLite <v> is open.` or `SQLite <v> is open
+    /// read-only.` at `info` ([`Engine::activate_from`]).
     ///
     /// # Errors
     ///
-    /// The error of [`doric_sqlite::open`]: `storage_path_missing`,
-    /// `storage_format_unsupported` or `internal`. The store then stays unset.
+    /// The error of the open: `storage_path_missing`,
+    /// `storage_format_unsupported` or `internal`. The store then stays
+    /// unset.
     async fn activate(&self) -> Result<(), ContractError> {
-        self.activate_from(std::env::var_os("DORIC_STORAGE_PATH"))
+        let read_only = read_only(std::env::var_os("DORIC_SQLITE_READ_ONLY"));
+        self.activate_from(std::env::var_os("DORIC_STORAGE_PATH"), read_only)
             .await
     }
 
@@ -191,29 +199,37 @@ impl Bundle for Engine {
 }
 
 impl Engine {
-    /// The activation with `storage_path` as `DORIC_STORAGE_PATH`: the open
-    /// as [`Bundle::activate`] gives it; on success the store is set, once. A
-    /// second activation keeps the first store, and closes the store it
+    /// The activation with `storage_path` as `DORIC_STORAGE_PATH` and
+    /// `read_only` as [`read_only`]'s answer: the open as
+    /// [`Bundle::activate`] gives it; on success the store is set, once. A
+    /// second activation keeps the first store and closes the store it
     /// opened.
     ///
     /// # Errors
     ///
     /// The errors of [`Bundle::activate`].
-    async fn activate_from(&self, storage_path: Option<OsString>) -> Result<(), ContractError> {
+    async fn activate_from(
+        &self,
+        storage_path: Option<OsString>,
+        read_only: bool,
+    ) -> Result<(), ContractError> {
         let dir = storage_path
             .filter(|path| !path.is_empty())
             .map_or_else(|| PathBuf::from("."), PathBuf::from);
         let opened = dir.clone();
-        let store = tokio::task::spawn_blocking(move || doric_sqlite::open(&opened))
+        let (open, mode): (fn(&std::path::Path) -> _, _) = if read_only {
+            (doric_sqlite::open_read_only, " read-only")
+        } else {
+            (doric_sqlite::open, "")
+        };
+        let store = tokio::task::spawn_blocking(move || open(&opened))
             .await
             .map_err(|error| {
                 ContractError::new("internal", format!("The open failed: {error}."))
             })??;
 
-        doric_bundle::log(
-            Level::Info,
-            &format!("SQLite {} is open.", doric_sqlite::sqlite_version()),
-        );
+        let version = doric_sqlite::sqlite_version();
+        doric_bundle::log(Level::Info, &format!("SQLite {version} is open{mode}."));
         // A second activation keeps the first store, so the store it opened
         // is closed.
         let _ = self.dir.set(dir);
@@ -236,11 +252,13 @@ impl Engine {
 
     /// Serves `Register`: [`register::prepare`](doric_storage::register::prepare),
     /// then [`Engine::store`] (`unavailable` before activation), then
-    /// [`Registrations::apply`]; answers `RegisterResponse {}`.
+    /// [`doric_sqlite::read_only_error`] when the store is read-only, even
+    /// for a set already stored, then [`Registrations::apply`]; answers
+    /// `RegisterResponse {}`.
     ///
     /// # Errors
     ///
-    /// The first error of the three, in that order; a refusal of `prepare`
+    /// The first error of the four, in that order; a refusal of `prepare`
     /// touches no connection.
     async fn register(
         &self,
@@ -249,6 +267,9 @@ impl Engine {
     ) -> Result<RegisterResponse, ContractError> {
         let registration = register::prepare(&call.caller, request.descriptor_set)?;
         let store = self.store()?;
+        if store.read_only() {
+            return Err(doric_sqlite::read_only_error());
+        }
         let applied = self.registrations.apply(store, registration);
         for rebuilt in applied.await? {
             doric_bundle::log(Level::Info, &rebuilt.to_string());
@@ -448,6 +469,12 @@ impl Engine {
         blobs::delete(self.store()?, bundle, &request.hash).await?;
         Ok(DeleteBlobResponse {})
     }
+}
+
+/// Whether `DORIC_SQLITE_READ_ONLY`'s value asks for a read-only store:
+/// `true` for exactly `"1"`, and `false` for any other value or none. Pure.
+fn read_only(value: Option<OsString>) -> bool {
+    value.is_some_and(|value| value == "1")
 }
 
 #[path = "main/admin.rs"]

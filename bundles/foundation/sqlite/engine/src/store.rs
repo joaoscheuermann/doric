@@ -33,7 +33,8 @@ pub(crate) const BUSY_TIMEOUT_MS: u32 = 5000;
 
 /// An open store: every commit goes to `writer`, every read to `readers`.
 pub struct SqliteEngine {
-    pub(crate) writer: Writer,
+    /// The writer; `None` when the store was opened by [`open_read_only`].
+    pub(crate) writer: Option<Writer>,
     pub(crate) readers: Readers,
 }
 
@@ -105,9 +106,81 @@ pub fn open(dir: &Path) -> Result<SqliteEngine, ContractError> {
         .map(|_| reader(&file))
         .collect::<Result<_, _>>()?;
     Ok(SqliteEngine {
-        writer: Writer::new(writer)?,
+        writer: Some(Writer::new(writer)?),
         readers: Readers::new(readers),
     })
+}
+
+/// Opens the existing store `dir/doric.sqlite3` for reads only: [`READERS`]
+/// connections opened with `SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX` and
+/// `busy_timeout = 5000`, with no writer connection and no writer thread. It
+/// blocks, so an async caller runs it on `tokio::task::spawn_blocking`.
+///
+/// It creates no file, sets no persistent pragma, and changes no row. SQLite
+/// itself may create the `-shm` file when it is missing and `dir` is
+/// writable. Its reads see every commit another process makes to the file,
+/// each from one committed state, as `open`'s do. Every write answers
+/// [`read_only_error`] ([`SqliteEngine::commit`], [`KvEngine::write`]).
+///
+/// # Errors
+///
+/// In this order:
+/// - `storage_path_missing`, `details.path` the `dir` as given, message
+///   `The storage path <dir> is not a directory.`, when `dir` does not exist
+///   or is not a directory;
+/// - `storage_path_missing`, `details.path` the file's path, message
+///   `The store <file> does not exist.`, when `dir/doric.sqlite3` is absent;
+/// - `storage_format_unsupported`, `details.userVersion` the number read,
+///   message `The store's format <v> is not 1.`, for a `user_version` other
+///   than [`FORMAT`] (0 included);
+/// - `internal` on any other SQLite error, with every connection opened so
+///   far closed.
+pub fn open_read_only(dir: &Path) -> Result<SqliteEngine, ContractError> {
+    if !dir.is_dir() {
+        let path = dir.to_string_lossy();
+        return Err(refusal(
+            "storage_path_missing",
+            format!("The storage path {path} is not a directory."),
+            "path",
+            path.as_ref().into(),
+        ));
+    }
+    let file = dir.join(FILE);
+    if !file.is_file() {
+        let path = file.to_string_lossy();
+        return Err(refusal(
+            "storage_path_missing",
+            format!("The store {path} does not exist."),
+            "path",
+            path.as_ref().into(),
+        ));
+    }
+    let first = reader(&file)?;
+    let version: i64 = first
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(failure)?;
+    if version != FORMAT {
+        return Err(refusal(
+            "storage_format_unsupported",
+            format!("The store's format {version} is not {FORMAT}."),
+            "userVersion",
+            (version as f64).into(),
+        ));
+    }
+    let mut readers = vec![first];
+    for _ in 1..READERS {
+        readers.push(reader(&file)?);
+    }
+    Ok(SqliteEngine {
+        writer: None,
+        readers: Readers::new(readers),
+    })
+}
+
+/// The refusal of every write to a store opened by [`open_read_only`]:
+/// `unavailable`, message `The store is read-only.`, no details. Pure.
+pub fn read_only_error() -> ContractError {
+    ContractError::new("unavailable", "The store is read-only.")
 }
 
 /// Sets up the writer connection: WAL, the pragmas, the tables and the
@@ -170,6 +243,12 @@ pub(crate) fn closed() -> ContractError {
 }
 
 impl SqliteEngine {
+    /// Whether the store was opened by [`open_read_only`]: `true` then, and
+    /// `false` for [`open`], for the store's whole life.
+    pub fn read_only(&self) -> bool {
+        self.writer.is_none()
+    }
+
     /// Reads `keys`, already checked by [`crate::limits::get`], and answers one
     /// item per key, in the order given, all from one committed state; an
     /// absent key answers no `value` and version 0. It does not block.
@@ -211,16 +290,24 @@ impl SqliteEngine {
     /// hexadecimal; `unavailable` after [`SqliteEngine::close`] or when the
     /// database is busy or locked past the busy timeout; `internal` when the
     /// next position would reach 2^53, or on any other SQLite error.
+    /// [`read_only_error`] when the store is read-only, before any work; the
+    /// file is unchanged.
     pub async fn commit(&self, items: Vec<Item>) -> Result<f64, ContractError> {
-        self.writer.commit(items).await
+        match &self.writer {
+            Some(writer) => writer.commit(items).await,
+            None => Err(read_only_error()),
+        }
     }
 
-    /// Closes the store for good: first the writer ([`Writer::close`]), which
-    /// waits for the commit in progress and checkpoints the WAL, then the
-    /// readers ([`Readers::close`]). A commit or read after it answers
-    /// `unavailable`. Calling it again does nothing.
+    /// Closes the store for good: first the writer, when there is one
+    /// ([`Writer::close`], which waits for the commit in progress and
+    /// checkpoints the WAL), then the readers ([`Readers::close`]). A
+    /// read-only store closes its readers only, with no checkpoint. A commit
+    /// or read after it answers `unavailable`. Calling it again does nothing.
     pub async fn close(&self) {
-        self.writer.close().await;
+        if let Some(writer) = &self.writer {
+            writer.close().await;
+        }
         self.readers.close().await;
     }
 }
@@ -234,16 +321,25 @@ impl KvEngine for SqliteEngine {
         self.readers.run(work)
     }
 
-    fn write<T, F>(&self, work: F) -> impl Future<Output = Result<(T, f64), ContractError>> + Send
+    // `write`: [`read_only_error`] when the store is read-only, before `work`
+    // runs; otherwise unchanged. `read` and `close` keep their contracts.
+    async fn write<T, F>(&self, work: F) -> Result<(T, f64), ContractError>
     where
         T: Send + 'static,
         F: FnOnce(&mut dyn WriteTxn) -> Result<T, ContractError> + Send + 'static,
     {
-        self.writer.write(work)
+        match &self.writer {
+            Some(writer) => writer.write(work).await,
+            None => Err(read_only_error()),
+        }
     }
 
     async fn close(&self) {
         SqliteEngine::close(self).await;
+    }
+
+    fn read_only(&self) -> bool {
+        SqliteEngine::read_only(self)
     }
 }
 
@@ -261,6 +357,7 @@ pub(crate) mod testing {
     use tokio_stream::{StreamExt, wrappers::ReceiverStream};
 
     use super::{SqliteEngine, open};
+    use crate::writer::Writer;
 
     /// A directory under `std::env::temp_dir()`, unique by pid and counter,
     /// removed with everything in it when dropped.
@@ -302,6 +399,18 @@ pub(crate) mod testing {
         let dir = TempDir::new();
         let store = open(dir.path()).expect("open the store");
         (dir, store)
+    }
+
+    /// The writer of a store opened by [`open`].
+    ///
+    /// # Panics
+    ///
+    /// When the store was opened read-only.
+    pub(crate) fn writer(store: &SqliteEngine) -> &Writer {
+        store
+            .writer
+            .as_ref()
+            .expect("the store was opened read-write")
     }
 
     /// The string detail `field` of `error`.

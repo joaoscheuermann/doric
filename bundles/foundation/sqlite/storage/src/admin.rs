@@ -1,8 +1,9 @@
-//! `storage/v2`'s `Import` and `Inspect` (spec "The storage contract",
-//! "Import, Inspect and Check"): the platform's writes and decoded reads, which
-//! name their prefix in the request. Only the caller `doric` reaches them
-//! ([`platform_only`]). `Check` comes with S88.
+//! `storage/v2`'s `Import`, `Inspect` and `Check` (spec "The storage
+//! contract", "Import, Inspect and Check"): the platform's writes, decoded
+//! reads and the layout's check. Only the caller `doric` reaches them
+//! ([`platform_only`]).
 
+pub mod check;
 pub mod import;
 pub mod inspect;
 

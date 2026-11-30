@@ -3,13 +3,16 @@
 //! [`records`], heads, entries, marks and the caller
 //! (I4–I6); in [`schemas`], `ImportStart`'s set and unknown types (I7–I9);
 //! in [`refusals`], the refusals before any I/O (I3); in [`inspect`],
-//! `Inspect` (N1–N4).
+//! `Inspect` (N1–N4). S88a: in [`scopes`], `Inspect`'s `tuples` and `raw`
+//! (X1–X9); in [`check`], `Check` (C1–C10).
 
+mod check;
 mod indexes;
 mod inspect;
 mod records;
 mod refusals;
 mod schemas;
+mod scopes;
 
 use std::ops::ControlFlow;
 
@@ -170,6 +173,23 @@ pub(super) async fn all_keys(engine: &SqliteEngine) -> Vec<Vec<u8>> {
         })
         .await
         .expect("the read succeeds")
+}
+
+/// Writes `value` under the whole `key`, as a KV `Commit` of the platform
+/// does, whatever the layout says.
+pub(super) async fn put_raw(engine: &SqliteEngine, key: Vec<u8>, value: Vec<u8>) {
+    engine
+        .commit(vec![doric_sqlite::limits::Item::Put { key, value }])
+        .await
+        .expect("the put commits");
+}
+
+/// Removes the whole `key`, as a KV `Commit` of the platform does.
+pub(super) async fn delete_raw(engine: &SqliteEngine, key: Vec<u8>) {
+    engine
+        .commit(vec![doric_sqlite::limits::Item::Delete(key)])
+        .await
+        .expect("the delete commits");
 }
 
 /// The value of the store's `key`, or `None`.

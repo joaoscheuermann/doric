@@ -2,8 +2,8 @@
 //! The key-value engine of the bundle `sqlite` (spec
 //! `docs/designs/grpc-processes.md`, section 17, "The engine"): the one SQLite
 //! file `doric.sqlite3` in a directory, opened by [`open`], with one writer
-//! thread and four read-only connections. It stores keys and values and reads
-//! no value.
+//! thread and four read-only connections, or by [`open_read_only`], with the
+//! four readers alone. It stores keys and values and reads no value.
 //!
 //! [`SqliteEngine`] serves `storage.kv/v1` through its inherent methods, and
 //! [`KvEngine`] gives a caller its read and write transactions.
@@ -13,7 +13,7 @@ use std::ops::ControlFlow;
 use doric_bundle::ContractError;
 
 pub use access::{DORIC, hex};
-pub use store::{SqliteEngine, open};
+pub use store::{SqliteEngine, open, open_read_only, read_only_error};
 
 mod access;
 pub mod limits;
@@ -117,6 +117,11 @@ pub trait KvEngine: Send + Sync + 'static {
     /// in progress, it checkpoints the WAL and closes every connection. A read
     /// or write after it answers `unavailable`; calling it again does nothing.
     fn close(&self) -> impl Future<Output = ()> + Send;
+
+    /// Whether every write answers [`read_only_error`], as
+    /// [`SqliteEngine::read_only`]: `true` for a store opened by
+    /// [`open_read_only`], for its whole life. Pure.
+    fn read_only(&self) -> bool;
 }
 
 /// The reads of one transaction, all from one committed state.

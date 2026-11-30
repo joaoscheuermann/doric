@@ -34,8 +34,7 @@ fn all(limit: u32, reverse: bool, keys_only: bool) -> RangeRequest {
 /// a prefix of another, written in neither order.
 async fn ordered_store() -> (TempDir, SqliteEngine) {
     let (dir, store) = open_temp();
-    store
-        .writer
+    writer(&store)
         .commit(vec![
             put(b"a/\xff", b"4"),
             put(b"a/\x01", b"0"),
@@ -68,8 +67,7 @@ fn ok<T>(items: Vec<Result<T, ContractError>>) -> Vec<T> {
 #[tokio::test]
 async fn get_answers_in_request_order_with_absent_and_empty_values() {
     let (_dir, store) = open_temp();
-    store
-        .writer
+    writer(&store)
         .commit(vec![put(b"a/b", b"B"), put(b"a/e", b"")])
         .await
         .expect("the puts");
@@ -162,16 +160,14 @@ async fn a_keys_only_range_answers_empty_values() {
 async fn a_commit_during_a_range_does_not_change_its_later_rows() {
     let (_dir, store) = open_temp();
     let keys: Vec<Vec<u8>> = (0..40).map(|n| format!("a/k{n:02}").into_bytes()).collect();
-    store
-        .writer
+    writer(&store)
         .commit(keys.iter().map(|key| put(key, b"v")).collect())
         .await
         .expect("the puts");
 
     let mut rows = store.readers.range(all(1000, false, false)).into_inner();
     let first = rows.recv().await.expect("a first row");
-    store
-        .writer
+    writer(&store)
         .commit(vec![
             Item::Delete(b"a/k30".to_vec()),
             put(b"a/k35", b"new"),

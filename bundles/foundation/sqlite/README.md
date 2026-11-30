@@ -27,13 +27,13 @@ see [`docs/features/bundle-processes.md`](../../../docs/features/bundle-processe
   builders `document`, `chunk`, `index` and `prefixed`), `register`, `commit`
   (`Batch`, `Items`, `apply`, `Clock`), `documents` (`check`, `get`), `query`
   (`LIMIT`, `Plan`, `check`, `page`), `streams` (`check`, `checked`, `read`),
-  `blobs`, `health`, `watch` and `admin` (`Import` and `Inspect`), the
+  `blobs`, `health`, `watch` and `admin` (`Import`, `Inspect` and `Check`), the
   constant `DESCRIPTORS` (the layout's descriptor set, embedded by `build.rs`),
   and the helper `bundle`;
   [`storage/src/main.rs`](storage/src/main.rs) serves
   `/doric.storage.v2.StorageService/Register`, `/Commit`, `/Get`, `/Query`,
-  `/Read`, `/PutBlob`, `/GetBlob`, `/DeleteBlob`, `/Health`, `/Watch`, `/Import`
-  and `/Inspect`, each
+  `/Read`, `/PutBlob`, `/GetBlob`, `/DeleteBlob`, `/Health`, `/Watch`, `/Import`,
+  `/Inspect` and `/Check`, each
   `unavailable` before activation once the caller and the request pass their
   checks; `storage/src/main/reads.rs` holds `stream_read`, `ANSWERS` and
   `query_documents`, `storage/src/blobs.rs` the blobs and
@@ -53,8 +53,22 @@ The store is `$DORIC_STORAGE_PATH/doric.sqlite3`, beside its `-wal` and `-shm`
 files. When `DORIC_STORAGE_PATH` is unset or empty, the directory is the current
 directory. The directory must exist; the engine never creates it.
 
-Activation reads only `DORIC_STORAGE_PATH`. `DORIC_SQLITE_CACHE`, which turned
-the cache of document headers on or off, is no longer read since S78d (A84).
+Activation reads `DORIC_STORAGE_PATH` and `DORIC_SQLITE_READ_ONLY` (S88a).
+`DORIC_SQLITE_CACHE`, which turned the cache of document headers on or off, is
+no longer read since S78d (A84).
+
+With `DORIC_SQLITE_READ_ONLY=1`, and only the value `1`, activation opens the
+store with `open_read_only` (`engine/src/store.rs`): four read-only connections,
+no writer connection and no writer thread. It creates no file, sets no pragma,
+and refuses a missing directory or file (`storage_path_missing`) and a
+`user_version` other than 1 (`storage_format_unsupported`); it logs
+`SQLite <v> is open read-only.` at `info`. Every write then answers
+`unavailable` with `The store is read-only.`: `storage/v2`'s `Register` (even
+when its set is already stored), `Commit`, `Import`, `PutBlob` and
+`DeleteBlob` (every hash, malformed ones included), and `storage.kv/v1`'s
+`Commit`. SQLite still needs the `-shm` file, and creates it only when the
+directory is writable, so the directory must be writable; a read-only volume
+is untested. The inspection tool runs the engine this way beside a host.
 
 Format 1 (`PRAGMA user_version = 1`) holds two tables:
 
@@ -84,8 +98,9 @@ the one it opened.
   stop) and the `storage/v2` handlers `Register`, `Commit`, `Get`, `Read`,
   `Health`, `PutBlob`, `GetBlob` and `DeleteBlob`; its `Engine` holds the
   clock, the pool cache and the `Watchers`. Its private
-  `activate_from(storage_path)` is what `activate` calls with
-  `std::env::var_os("DORIC_STORAGE_PATH")`. Its tests are in
+  `activate_from(storage_path, read_only)` is what `activate` calls with
+  `std::env::var_os("DORIC_STORAGE_PATH")` and whether
+  `DORIC_SQLITE_READ_ONLY` is exactly `1`. Its tests are in
   [`storage/src/main/tests.rs`](storage/src/main/tests.rs), declared with
   `#[path]`.
 - [`storage/src/main/reads.rs`](storage/src/main/reads.rs): `stream_read`,
@@ -94,17 +109,24 @@ the one it opened.
   (`ANSWERS`), and `query_documents`, which serves `Query`.
 - [`storage/src/main/watch.rs`](storage/src/main/watch.rs): the `Watch`
   handler.
-- [`storage/src/main/admin.rs`](storage/src/main/admin.rs): the `Import` and
-  `Inspect` handlers, which refuse any caller but `doric` with `not_owner`
-  (S87a).
+- [`storage/src/main/admin.rs`](storage/src/main/admin.rs): the `Import`,
+  `Inspect` and `Check` handlers, which refuse any caller but `doric` with
+  `not_owner` (S87a, S88a).
 - [`storage/src/admin.rs`](storage/src/admin.rs): the admin module, the
   platform's own methods of `storage/v2`;
   [`admin/import.rs`](storage/src/admin/import.rs) checks each `Import` item as
   it arrives and the call at its end, and
   [`admin/import/write.rs`](storage/src/admin/import/write.rs) writes the call in
   one write transaction; [`admin/inspect.rs`](storage/src/admin/inspect.rs)
-  reads one `Inspect` scope in one read transaction; the tests are in
-  `admin/tests.rs` and `admin/tests/{indexes,inspect,records,refusals,schemas}.rs`.
+  reads one `Inspect` scope in one read transaction, and
+  [`admin/inspect/keys.rs`](storage/src/admin/inspect/keys.rs) the items of the
+  `tuples` and `raw` scopes; [`admin/check.rs`](storage/src/admin/check.rs) and
+  [`admin/check/records.rs`](storage/src/admin/check/records.rs) run `Check`;
+  the tests are in `admin/tests.rs` and
+  `admin/tests/{indexes,inspect,records,refusals,schemas,check,scopes}.rs`, with
+  `admin/tests/check/damage.rs` and `admin/tests/scopes/refusals.rs`. The
+  read-only mode's tests are `storage/src/main/tests/read_only.rs` and
+  `engine/src/store/tests/read_only.rs`.
 - [`storage/src/kv.rs`](storage/src/kv.rs): the three handlers. Each refuses
   any caller but `doric` with `not_owner`, message
   `storage.kv/v1 serves only the platform.` and no details, before any limit,
@@ -132,7 +154,8 @@ the one it opened.
   `("schema", hash)`, `("schema.current")`, `("type", t)` and `under`; the
   document keys `document`, `chunk`, `index` and `prefixed`; `checked`, the
   type's length, namespace and id's length; `ID_BYTES` (512), `CHUNK_BYTES`
-  (983,040) and `INDEX_KEY_BYTES` (2,048).
+  (983,040) and `INDEX_KEY_BYTES` (2,048); `mark_of`, the stream and position
+  of a truncation mark's key (S88a).
 - [`storage/src/commit.rs`](storage/src/commit.rs): `Batch`, which checks each
   `Commit` item as it arrives and `finish`es into `Items`; `apply`, the read
   transaction then the writer's transaction; `Clock` and `iso`, the
@@ -221,9 +244,12 @@ the one it opened.
   and inline in `engine/src/access.rs` (`mod tests`).
 
 Every source file stays under 500 lines, so `schema`, `register` and `commit` are split.
-`doric_sqlite::hex` is public.
+`doric_sqlite::hex` is public. The engine also exports `open_read_only`,
+`read_only_error`, `SqliteEngine::read_only` and the trait method
+`KvEngine::read_only`, which tells whether the store was opened read-only.
 
-Stop waits for every commit already queued, runs
+A read-only store's stop closes its readers only and runs no checkpoint.
+Otherwise, stop waits for every commit already queued, runs
 `PRAGMA wal_checkpoint(TRUNCATE)`, closes the writer, then waits for the reads
 in progress and closes the readers. The `-wal` file is then empty unless the
 checkpoint was blocked or failed.
@@ -242,12 +268,19 @@ The engine logs at `warn`:
 Activation fails only as the file's open does (`storage_path_missing`,
 `storage_format_unsupported`, `internal`, below). The `invalid_input` of
 `DORIC_SQLITE_CACHE` is gone with the cache (S78d, A84): the variable is no
-longer read.
+longer read. A read-only activation (`DORIC_SQLITE_READ_ONLY=1`) also refuses
+a missing `doric.sqlite3` (`storage_path_missing`, `The store <file> does not
+exist.`) and a `user_version` other than 1, 0 included
+(`storage_format_unsupported`, `The store's format <v> is not 1.`). Once it is
+open, every write answers `unavailable`, `The store is read-only.`, after its
+request's checks.
 
 ### `storage.kv/v1`
 
 - `unavailable`: before a successful activation, after stop, or when the
   database stays busy or locked past the busy timeout.
+- `unavailable` `The store is read-only.`: a `Commit` on a read-only store,
+  after the request's own checks and before any store read.
 - `not_owner` with no details: any caller but `doric`, checked first (the
   opposite of `storage/v2`, which refuses `doric`). The
   library's prefix check (`engine/src/limits.rs`) never refuses over the
@@ -327,7 +360,8 @@ Any error rolls back the registration: the declaration, the schema,
 
 The checks run in this order (`main.rs`, `Engine::register`): `prepare` (the
 caller, then the set and its declarations), then `unavailable` before a
-successful activation, then `apply` on the store.
+successful activation, then `unavailable` `The store is read-only.` on a
+read-only store, then `apply` on the store.
 
 ### `storage/v2` `Commit` and `Get`
 
@@ -442,12 +476,15 @@ Each checks the caller first: `doric` is `not_owner`
 - `PutBlob` (`main.rs`, `blobs.rs`): each chunk as it arrives,
   `limit_exceeded` `"blob"` once the bytes pass 33,554,432, or the stream's
   `Err` item; then `cancelled` if the call was cancelled; then `unavailable`
-  before activation; then the errors of the write.
+  before activation; then `unavailable` `The store is read-only.` on a
+  read-only store; then the errors of the write.
 - `GetBlob` (`main.rs`, `blobs.rs`): `unavailable` before activation; then, in
   one read transaction, a malformed or unknown hash is `head { found: false }`
   and no error; `internal` for a missing chunk or a header that does not decode.
-- `DeleteBlob` (`main.rs`, `blobs.rs`): `unavailable` before activation; a
-  malformed or unknown hash is a no-op.
+- `DeleteBlob` (`main.rs`, `blobs.rs`): `unavailable` before activation; on a
+  read-only store, every hash, malformed ones included, is refused with
+  `unavailable` `The store is read-only.`; otherwise a malformed or unknown
+  hash is a no-op.
 - `Health` (`main.rs`): `unavailable` before activation; a failed `statvfs` is
   no error but `status` `"unavailable"` with the reason `storage_unmeasurable`;
   `internal` (`The measure failed: <error>.`) when the measuring task fails.
@@ -458,11 +495,10 @@ Each checks the caller first: `doric` is `not_owner`
   falls behind by 1,024 responses (`BUFFER`) gets the responses it holds, then
   `unavailable` with the message `Watch fell behind.`
 
-### `storage/v2` `Import` and `Inspect`
+### `storage/v2` `Import`, `Inspect` and `Check`
 
 Only the caller `doric` reaches them; any other caller is `not_owner`, with
-`Only the platform calls storage/v2's Import, Inspect and Check.` (`Check` comes
-in S88).
+`Only the platform calls storage/v2's Import, Inspect and Check.`
 
 - `Import` (`admin/import.rs`, `admin/import/write.rs`): its first item is
   `ImportStart { owner, descriptorSet }`, registered as `Register` does without
@@ -489,13 +525,47 @@ in S88).
   entries. Every error of one item carries its key in `details`: `type` and
   `id`, `stream` and `sequence`, `stream` for a head or a mark, `hash` for a
   blob. It publishes no `Watch` change.
-- `Inspect` (`admin/inspect.rs`): the `document` and `entries` scopes, in one
-  read transaction; `tuples` and `raw` answer `invalid_input`
-  (`Inspect's tuples and raw scopes come with the inspection tool.`) until S88;
-  a scope of the namespace `doric` is `invalid_input`; `limit` is 1 to 1,000.
-  Each item holds the key, its prefix, its tuple, its version and the header in
-  `record_json`, then the value in chunks of at most 1 MiB; an entry the stream
-  does not hold, truncated or past its head, has no item and no error.
+- `Inspect` (`admin/inspect.rs`, `admin/inspect/keys.rs`): one scope in one
+  read transaction; `limit` is 1 to 1,000 (0 is `invalid_input`, more
+  `limit_exceeded` `rangeLimit`). `document` and `entries`: a scope of the
+  namespace `doric` is `invalid_input`; an entry the stream does not hold,
+  truncated or past its head, has no item and no error. `tuples`: `bundle` is a
+  bundle id or `doric` (else `invalid_input` with `details.bundle`); each
+  element is `null`, a boolean, a finite number or a string (else
+  `invalid_input` with `details.tuple`, the index of the first bad element).
+  `raw`: the keys of `[start, end)`. An `after` outside the range and a `raw`
+  range with `start >= end` answer no item, never an error. Each item holds
+  the key, its prefix, its tuple and its version: a document, entry or blob
+  header has its `record_json` without `chunk` and its value joined from its
+  chunks; a type declaration, stream head or truncation mark has its record in
+  `record_json`, `value_size` 0 and no chunk; any other key, every key under
+  `doric/` and a header that does not decode have an empty `record_json` and
+  the raw value. Values come in chunks of at most 1 MiB, so a 2 MiB schema is
+  one item and two chunks. A mark's tuple is `["stream.mark", stream, P]`
+  (`layout::mark_of`). A document's chunk keys are `("doc.chunk", …)`, read with
+  their own `tuples` request. A missing chunk record is `internal`; for
+  `tuples` and `raw`, it comes after that record's own item and the items
+  before it. There is no
+  keys-only flag.
+- `Check` (`admin/check.rs`, `admin/check/records.rs`): reads every key in one
+  read transaction and streams one
+  `CheckViolation { prefix, key, problem, message }` per broken invariant, in key order, then one `CheckCount` per
+  prefix. `problem` is one of `key_undecodable`, `wrong_prefix`,
+  `chunk_missing`, `value_undecodable`, `index_missing`, `index_orphan`,
+  `stream_behind`, `blob_mismatch` and `schema_missing` (the rules are in
+  `storage.proto`). Keys under `doric/` are counted, not checked. The scan ends
+  at `[0xFF]`: keys starting with `0xFF` are neither counted nor checked, and
+  no contract writes one. A header that does not decode gets
+  `value_undecodable` and no chunk or index problem (with `wrong_prefix` too
+  when it is misplaced); a stream head that does not decode is reported at the
+  head only. Check decodes each `("schema", hash)` record it reads, of up to
+  2 MiB, with a per-scan cache, never the engine's cache, so a damaged schema
+  gives `value_undecodable` at each document of its type and `schema_missing`
+  at its type record; a schema whose bytes do not hash to its key is no
+  violation.
+  `Check` has no request error; its errors are `unavailable` and `internal`.
+  It holds one snapshot for the whole scan, so beside a running host the
+  host's WAL grows until it ends.
 
 ## Limits
 
@@ -657,7 +727,8 @@ the binary `doric-sqlite` and the library `doric_sqlite`.
   heads removed (A84); every write reads them inside the writer's transaction,
   and `DORIC_SQLITE_CACHE` is no longer read.
 - S84: `sqlite` in the composition.
-- S87a (done, not yet committed): `storage/v2`'s `Import` and `Inspect`
+- S87a (done): `storage/v2`'s `Import` and `Inspect`
   (`document` and `entries`), for the migration's `copy`.
-- S88: read-only mode, with the inspection tool, `Check` and `Inspect`'s
-  `tuples` and `raw` scopes; the spec records the deferral.
+- S88a (done, not yet committed): the read-only mode
+  (`DORIC_SQLITE_READ_ONLY=1`), `Check` and `Inspect`'s `tuples` and `raw`
+  scopes. S88b: the inspection tool.
