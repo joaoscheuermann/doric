@@ -74,7 +74,7 @@ export const threads: readonly ThreadFixture[] = [
   },
   {
     id: 'thread-4',
-    title: 'Migrate storage backend to Prisma 7',
+    title: 'Migrate storage backend to SQLite',
     updated: 'Mon',
     status: 'failed',
     model: 'gpt-5',

@@ -1,18 +1,12 @@
 /**
- * Index keys over `storage/v2` (T4.3, T4.23, OQ10): Q7's moves between
- * keys, Q8's removal of a deleted document from every index, Q9's
- * `unique_conflict` with `{ type, index }`, Q10's rebuild by registration
- * of `withIndexes` variants, whose `unique_conflict` has
- * `{ type, index, ids }`, and T4.23's parity of the engine's index keys
- * with `encodeIndexKey(indexValues(toJson(…)))`. `indexes.ts` runs them
- * after Q6.
+ * Index keys over `storage/v2` (T4.3, OQ10): Q7's moves between keys, Q8's
+ * removal of a deleted document from every index, Q9's `unique_conflict`
+ * with `{ type, index }`, and Q10's rebuild by registration of
+ * `withIndexes` variants, whose `unique_conflict` has `{ type, index, ids }`.
+ * `indexes.ts` runs them after Q6.
  */
 import assert from 'node:assert/strict';
 
-import { create, type MessageInitShape, toJson } from '@bufbuild/protobuf';
-
-import { ThreadSchema } from '../../contracts/gen/doric/storage/conformance/v1/conformance_pb.js';
-import { encodeIndexKey, indexValues } from '../../keys.js';
 import {
   idsOf,
   note,
@@ -29,11 +23,12 @@ import {
 } from './fixtures.js';
 import { caseGroup, conformanceBundle, type V2Case } from './harness.js';
 import { indexKeys, isCode } from './support.js';
+import { encodeTuple } from './tuple.js';
 
 const queries = caseGroup('paginated queries');
 const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString('hex');
 
-/** The cases, in run order: Q7, Q8, Q9, Q10, T4.23. None is skipped. */
+/** The cases, in run order: Q7, Q8, Q9, Q10. None is skipped. */
 export const keyedCases: readonly V2Case[] = [
   queries(
     'Q7',
@@ -111,7 +106,7 @@ export const keyedCases: readonly V2Case[] = [
       conformanceBundle,
       note,
     );
-    const n2Tag = hex(encodeIndexKey(['shared', 'n2']));
+    const n2Tag = hex(encodeTuple(['shared', 'n2']));
 
     assert.deepEqual(
       entries
@@ -123,7 +118,7 @@ export const keyedCases: readonly V2Case[] = [
         .sort((left, right) => (left.index < right.index ? -1 : 1)),
       [
         { index: 'byTag', values: n2Tag, value: '' },
-        { index: 'byTitle', values: hex(encodeIndexKey(['two'])), value: 'n2' },
+        { index: 'byTitle', values: hex(encodeTuple(['two'])), value: 'n2' },
       ],
     );
 
@@ -252,70 +247,6 @@ export const keyedCases: readonly V2Case[] = [
         isCode('invalid_input'),
       );
       assert.deepEqual(await relabels(['y']), ['t3']);
-    },
-  ),
-  queries(
-    'T4.23',
-    "every index key of a Thread is encodeIndexKey of its values in toJson's form with defaults, then its id",
-    async (harness) => {
-      const storage = await harness.open();
-      const threads: [string, MessageInitShape<typeof ThreadSchema>][] = [
-        [
-          'full',
-          {
-            projectId: 'p1',
-            parentId: 'root',
-            createdAt: '2026-11-28T12:00:00.000Z',
-            owner: { id: 'u1' },
-            count: 2.5,
-            flag: true,
-            name: 'é 日本',
-          },
-        ],
-        ['unset', { projectId: 'p1' }],
-        ['defaults', { owner: {}, count: 0, flag: false, name: '' }],
-        ['negative', { projectId: 'p2', count: -1e21, flag: true }],
-      ];
-
-      await storage.commit({
-        put: threads.map(([id, init]) => threadPut(id, init)),
-      });
-
-      const expected = threads
-        .flatMap(([id, init]) => {
-          const json = toJson(ThreadSchema, create(ThreadSchema, init), {
-            alwaysEmitImplicit: true,
-          });
-
-          return threadIndexes.map(({ name, fields }) => ({
-            type: thread,
-            index: name,
-            values: hex(encodeIndexKey([...indexValues(json, fields), id])),
-            value: '',
-          }));
-        })
-        .sort((left, right) =>
-          `${left.index}/${left.values}` < `${right.index}/${right.values}`
-            ? -1
-            : 1,
-        );
-      const entries = (
-        await indexKeys(harness.engine.kv('doric'), conformanceBundle, thread)
-      )
-        .map((entry) => ({
-          type: entry.type,
-          index: entry.index,
-          values: hex(entry.values),
-          value: hex(entry.value),
-        }))
-        .sort((left, right) =>
-          `${left.index}/${left.values}` < `${right.index}/${right.values}`
-            ? -1
-            : 1,
-        );
-
-      assert.equal(entries.length, threads.length * threadIndexes.length);
-      assert.deepEqual(entries, expected);
     },
   ),
 ];

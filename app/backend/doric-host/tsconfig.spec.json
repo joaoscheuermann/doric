@@ -31,9 +31,6 @@
       "path": "../../../packages/llms/tsconfig.lib.json"
     },
     {
-      "path": "../../../bundles/foundation/postgres"
-    },
-    {
       "path": "../../../packages/storage/tsconfig.lib.json"
     },
     {

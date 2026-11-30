@@ -344,38 +344,41 @@ void test('quarantines providers whose cardinality diverges from the catalog', (
 });
 
 void test('lets a foundation facade replacement require the backends, nothing else', () => {
-  const postgres = candidate('postgres', {
-    provides: ['storage.backend/v1@1.0.0', 'secrets.backend/v1@1.0.0'],
+  const sqlite = candidate('sqlite', {
+    provides: ['storage/v2@2.0.0', 'storage.kv/v1@1.0.0'],
+  });
+  const legacy = candidate('legacy', {
+    provides: ['storage.backend/v1@1.0.0'],
   });
   const coreWithBackends = core({
     provides: [...basics, 'events/v1@1.0.0'],
-    requires: ['storage.backend/v1@^1.0.0'],
+    requires: ['storage/v2@^2.0.0'],
   });
   const allowed = resolve(
     [
       coreWithBackends,
-      postgres,
+      sqlite,
       candidate('myevents', {
         provides: ['events/v1@1.0.0'],
-        requires: ['storage.backend/v1@^1.0.0'],
+        requires: ['storage/v2@^2.0.0', 'storage.kv/v1@^1.0.0'],
       }),
     ],
     {
       providers: {
-        'storage.backend/v1': 'postgres',
-        'secrets.backend/v1': 'postgres',
+        'storage/v2': 'sqlite',
+        'storage.kv/v1': 'sqlite',
         'events/v1': 'myevents',
       },
     },
   );
 
-  assert.deepEqual(allowed.order, ['postgres', 'myevents', 'core']);
+  assert.deepEqual(allowed.order, ['sqlite', 'myevents', 'core']);
   assert.equal(allowed.recovery, undefined);
 
   const refused = resolve(
     [
       coreWithBackends,
-      postgres,
+      sqlite,
       candidate('myevents', {
         provides: ['events/v1@1.0.0'],
         requires: ['tools/v1@^1.0.0'],
@@ -383,7 +386,7 @@ void test('lets a foundation facade replacement require the backends, nothing el
     ],
     {
       providers: {
-        'storage.backend/v1': 'postgres',
+        'storage/v2': 'sqlite',
         'events/v1': 'myevents',
       },
     },
@@ -391,6 +394,28 @@ void test('lets a foundation facade replacement require the backends, nothing el
 
   assert.deepEqual(codes(refused, 'myevents'), ['foundation_requires']);
   assert.match(refused.recovery?.reason ?? '', /myevents/);
+
+  // S85b: `storage.backend/v1` is no backend any more.
+  const legacyBackend = resolve(
+    [
+      coreWithBackends,
+      sqlite,
+      legacy,
+      candidate('myevents', {
+        provides: ['events/v1@1.0.0'],
+        requires: ['storage.backend/v1@^1.0.0'],
+      }),
+    ],
+    {
+      providers: {
+        'storage/v2': 'sqlite',
+        'storage.backend/v1': 'legacy',
+        'events/v1': 'myevents',
+      },
+    },
+  );
+
+  assert.deepEqual(codes(legacyBackend, 'myevents'), ['foundation_requires']);
 });
 
 void test('lets a foundation facade replacement require storage.kv/v1, and refuses it to one that replaces no facade', () => {
@@ -483,9 +508,8 @@ void test('enters recovery when core is missing, disabled, quarantined or unsati
     /core core unavailable/,
   );
   assert.match(
-    resolve([core({ requires: ['storage.backend/v1@^1.0.0'] })]).recovery
-      ?.reason ?? '',
-    /storage\.backend\/v1/,
+    resolve([core({ requires: ['storage/v2@^2.0.0'] })]).recovery?.reason ?? '',
+    /storage\/v2/,
   );
 });
 

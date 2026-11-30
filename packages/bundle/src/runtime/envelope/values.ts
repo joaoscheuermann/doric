@@ -936,13 +936,6 @@ const basicPlans: Readonly<
     registerReferences: { refused: 'secrets/v1 registerReferences' },
     view: { refused: 'secrets/v1 view' },
   },
-  'storage/v1': {
-    defineType: {
-      input: kinds('definition'),
-      optimistic: true,
-      output: disposableOut,
-    },
-  },
   'events/v1': {
     register: {
       input: kinds('definition'),

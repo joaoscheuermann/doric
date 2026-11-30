@@ -34,8 +34,8 @@ pub struct Plan {
     pub equals: Vec<Element>,
     /// The range of the next field; `None` when the query gives no `range`,
     /// `Some` of an empty [`Range`] when it gives one with no bound (the
-    /// arity rule of [`page`] tells the two apart, as
-    /// `bundles/foundation/postgres/src/host/storage/query.ts:40-44` does).
+    /// arity rule of [`page`] tells the two apart, as 1.x's `postgres`
+    /// did).
     /// At most one of `gt`/`gte` and one of `lt`/`lte` is set.
     pub range: Option<Range>,
     /// Whether the page reads the index from its last key (`order: "desc"`).
@@ -180,9 +180,8 @@ fn element(value: &Value) -> Result<Element, ContractError> {
 ///
 /// In the transaction, in order: the type has a stored declaration; it
 /// declares the index `plan.index`; `plan.equals` is no longer than the
-/// index's fields and, with a range, shorter
-/// (`bundles/foundation/postgres/src/host/storage/query.ts:40-49`); the cursor
-/// lies in [`crate::keys::bounds`]`(equals, range)`, `lower <= cursor <
+/// index's fields and, with a range, shorter (as 1.x's `postgres` required);
+/// the cursor lies in [`crate::keys::bounds`]`(equals, range)`, `lower <= cursor <
 /// upper`. Then it reads the entries of `("idx", type, index)` whose tuple
 /// bytes after that prefix lie in the bounds, in key order (from the last
 /// with `plan.reverse`), strictly after the cursor in that order, and at

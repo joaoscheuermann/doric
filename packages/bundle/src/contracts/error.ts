@@ -18,7 +18,7 @@ export const contractErrorCodes = [
   // process envelope
   'generation_lost',
   'protocol_error',
-  // storage/v1 and storage.backend/v1
+  // storage/v2 and storage.kv/v1
   'revision_conflict',
   'sequence_conflict',
   'unique_conflict',
@@ -33,7 +33,7 @@ export const contractErrorCodes = [
   // events/v1
   'unknown_event',
   'invalid_scope',
-  // secrets/v1 and secrets.backend/v1
+  // secrets/v1
   'credential_missing',
   'credential_invalid',
   'credential_name_taken',

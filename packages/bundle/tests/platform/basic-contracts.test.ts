@@ -13,7 +13,11 @@ import {
   StorageService,
 } from '../../src/contracts/gen/doric/storage/v2/storage_pb.js';
 import { file_doric_tools_v1_tools } from '../../src/contracts/gen/doric/tools/v1/tools_pb.js';
-import { basicContracts } from '../../src/contracts/index.js';
+import {
+  basicContractSpec,
+  basicContracts,
+  isBasicContract,
+} from '../../src/contracts/index.js';
 import { descriptorSetBytes } from '../../src/platform/descriptor-set.js';
 import {
   basicHostContractFiles,
@@ -46,6 +50,18 @@ void test('the files declare exactly the basicContracts ids with a host environm
     const file = basicHostContractFiles[position];
     assert.ok(file, id);
     assert.equal(createCatalogIndex([file]).contract(id)?.file, file, id);
+  }
+});
+
+void test('S85b: the v1 storage family is gone, so 11 basic host files remain', () => {
+  const removed = ['storage/v1', 'storage.backend/v1', 'secrets.backend/v1'];
+
+  assert.equal(basicHostContractFiles.length, 11);
+
+  for (const id of removed) {
+    assert.equal(isBasicContract(id), false, id);
+    assert.equal(basicContractSpec(id), undefined, id);
+    assert.equal(withBasicContracts(stagedTools()).contract(id), undefined, id);
   }
 });
 

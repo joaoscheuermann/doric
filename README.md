@@ -116,10 +116,12 @@ desktop UI.
   Thread uses and the cost of the Thread and its descendants
   ([`cost-breakdown.tsx`](bundles/features/usage/src/client/components/cost-breakdown.tsx),
   [`usage`](bundles/features/usage/README.md), [Usage](docs/features/usage.md)).
-- **Keep your history.** PostgreSQL keeps every conversation, setting and
-  credential ([`postgres.ts`](bundles/foundation/postgres/src/host/postgres.ts)),
-  with secrets encrypted with AES-256-GCM under `DORIC_CREDENTIAL_KEY`
-  ([`envelope.ts`](bundles/foundation/postgres/src/host/secrets/envelope.ts),
+- **Keep your history.** The `sqlite` engine keeps every conversation, setting
+  and credential in one file under `DORIC_STORAGE_PATH`
+  ([`sqlite`](bundles/foundation/sqlite/README.md#the-file)); `core` keeps the
+  credentials as documents, with secrets encrypted with AES-256-GCM under
+  `DORIC_CREDENTIAL_KEY`
+  ([`records.ts`](bundles/foundation/core/src/host/secrets/records.ts),
   [Credentials](docs/features/credentials.md)); a Docker volume per Project
   keeps its workspace across host restarts
   ([`workspace.ts`](packages/docker-sandbox/src/lib/workspace.ts),
@@ -141,7 +143,7 @@ desktop UI.
 └──────────────────┘                      └──┬──────────┬─────────┬──┘
                                              │          │         │
                                      ┌───────▼──┐  ┌────▼─────┐ ┌─▼──────────┐
-                                     │PostgreSQL│  │ Project  │ │ Model      │
+                                     │ sqlite   │  │ Project  │ │ Model      │
                                      │ history, │  │ sandboxes│ │ provider   │
                                      │ settings │  │ (Docker  │ │ (your key) │
                                      │          │  │ or Fire- │ │            │
@@ -167,8 +169,7 @@ desktop UI.
 - The **composition**
   ([`composition.json`](app/backend/doric-host/composition.json)) names the
   core bundle (`core`), lists the enabled bundles, picks the bundle that
-  provides each storage contract (`postgres` for `storage.backend/v1` and
-  `secrets.backend/v1`), names the `resident` bundles (`host-config`,
+  provides `storage/v2` (`sqlite`), names the `resident` bundles (`host-config`,
   `transport`, `screen-relay`), lists what must be active before the host
   serves (`required`: the contracts `runtime/v2`, `executor/v1`, `sandbox/v1`,
   `models/v1` and `host-config/v1`, and the bundle `transport`), and offers
@@ -203,8 +204,8 @@ desktop UI.
   `DORIC_SANDBOX_PROVIDER` and `DORIC_LOG_FILE` (default `doric.log` in the
   current directory, the debug log; the console shows info and above), and
   its bundles read the rest:
-  `DORIC_DATABASE_URL` (required, no default), `DORIC_CREDENTIAL_KEY`,
-  `DORIC_STORAGE_PATH`, `DORIC_SANDBOX_IMAGE`,
+  `DORIC_CREDENTIAL_KEY`, `DORIC_STORAGE_PATH` (the `sqlite` engine's
+  directory, default the current directory), `DORIC_SANDBOX_IMAGE`,
   `DORIC_SANDBOX_SSH`, `DORIC_SANDBOX_DOCKER_SOCKET`, `DORIC_SANDBOX_CPUS`
   (default 4), `DORIC_SANDBOX_MEMORY_MIB` (default 2048) and `DOCKER_HOST`; a
   `DORIC_SANDBOX_CPUS` or `DORIC_SANDBOX_MEMORY_MIB` that is not a whole
@@ -212,10 +213,8 @@ desktop UI.
   ([`src/index.ts`](app/backend/doric-host/src/index.ts),
   [`boot.ts`](app/backend/doric-host/src/lib/bundles/boot.ts),
   [`sandbox.ts`](bundles/sandboxes/docker/src/host/sandbox.ts),
-  [`mapping.ts`](packages/docker-sandbox/src/lib/mapping.ts)). Compose also
-  reads `DORIC_POSTGRES_USER`, `DORIC_POSTGRES_PASSWORD`, `DORIC_POSTGRES_DB`
-  and `DORIC_POSTGRES_PORT` (default 5432)
-  ([`compose.yaml`](app/backend/doric-host/compose.yaml)). Each variable, its
+  [`mapping.ts`](packages/docker-sandbox/src/lib/mapping.ts),
+  [`compose.yaml`](app/backend/doric-host/compose.yaml)). Each variable, its
   default and its effect are listed in the host's
   [configuration](app/backend/doric-host/README.md#configuration). The desktop
   reads `DORIC_HOST_URL`, `DORIC_RENDERER_DEV_URL`, `DORIC_ELECTRON_NO_SANDBOX`,
@@ -224,13 +223,14 @@ desktop UI.
 - **Startup fails** with `Doric failed to start` and the failing `stage`, and
   the process exits with code 1
   ([`src/index.ts`](app/backend/doric-host/src/index.ts)). This happens when
-  `DORIC_DATABASE_URL` is missing, when the database is unreachable or has not
-  been migrated, when `DORIC_CREDENTIAL_KEY` is malformed, and when a
+  the store has not been prepared (`storage_not_migrated`: run
+  `storage-migrate.mjs init`), when `DORIC_CREDENTIAL_KEY` is malformed, and when a
   `required` contract or bundle is not active, which first logs
   `Bundle recovery mode` with the reason. A required provider lost after
   startup logs `Bundle recovery mode` and exits with code 1 as well
   ([`boot.ts`](app/backend/doric-host/src/lib/bundles/boot.ts),
-  [`envelope.ts`](bundles/foundation/postgres/src/host/secrets/envelope.ts)). The
+  [`storage-keys.ts`](packages/bundle/src/platform/storage-keys.ts),
+  [`envelope.ts`](bundles/foundation/core/src/host/secrets/envelope.ts)). The
   stages and the log line each one leaves are in
   [startup and failures](app/backend/doric-host/README.md#startup-and-failures).
 - How bundles are declared, built, distributed and activated is in the
@@ -277,7 +277,7 @@ and database ([`.env.example`](app/backend/doric-host/.env.example)). Git
 ignores the file. Keep the credential key: the host cannot decrypt a stored
 secret without it, and refuses to start when a stored credential holds a
 secret and the key is missing
-([`backend.ts`](bundles/foundation/postgres/src/host/secrets/backend.ts),
+([`records.ts`](bundles/foundation/core/src/host/secrets/records.ts),
 [Credentials](docs/features/credentials.md)).
 
 The same file sets `DORIC_SANDBOX_DOCKER_SOCKET=true`: every Project sandbox
@@ -361,10 +361,10 @@ npx nx serve doric-host
 Keep this terminal open, and load the variables again in every new shell that
 starts the host. `npx nx run doric-host:migrate` builds the host and runs
 `storage-migrate.mjs init`, which writes the store's identity once and exits 0
-on a store it already prepared; it refuses an empty store while
-`DORIC_POSTGRES_USER` or `DORIC_DATABASE_URL` is set, so the commands unset the
-values `.env` keeps for a 1.x database
-([`index.ts`](app/backend/doric-host/src/storage/migrate/index.ts)). The store
+on a store it already prepared
+([`index.ts`](app/backend/doric-host/src/storage/migrate/index.ts)); a 1.x
+database, whose values `.env` keeps and the `unset` line clears, is covered in
+"Upgrading from 1.x" (S89). The store
 is `$DORIC_STORAGE_PATH/doric.sqlite3`; the directory must exist
 ([`sqlite`](bundles/foundation/sqlite/README.md#the-file)). The Docker provider reads `DORIC_SANDBOX_IMAGE` (default
 `node:22-bookworm`), `DORIC_SANDBOX_SSH` and `DORIC_SANDBOX_DOCKER_SOCKET`,
@@ -408,18 +408,18 @@ exits, the other stops ([`package.json`](package.json),
 
 ### 4. Connect a model
 
-A new database already holds an `openrouter` provider, an empty `API_TOKEN`
-credential named `OPENROUTER_API_KEY` that it authenticates with, and the
-execution default `deepseek/deepseek-v4-flash-0731` at effort `low`, with 32
-turns per prompt ([`postgres` README](bundles/foundation/postgres/README.md#rows-the-migrations-leave)).
+A new store holds no provider, no credential and no default execution: the
+configuration starts provider-less, with 32 turns per prompt
+([`host-config`](bundles/foundation/host-config/README.md)).
 Open **Settings** from the account menu's **Settings** entry or the
 dashboard's **All settings**
 ([`index.ts`](bundles/desktop/settings/src/client/index.ts)); its sections are
 listed in [`sections.ts`](bundles/desktop/settings/src/client/domain/sections.ts),
 and bundles add their own:
 
-1. In **Credentials**, give `OPENROUTER_API_KEY` your OpenRouter key.
-2. In **Execution**, keep or change the provider, a model that supports tool
+1. In **Credentials**, add an `API_TOKEN` credential with your provider's key,
+   and add the provider that authenticates with it.
+2. In **Execution**, choose the provider, a model that supports tool
    calls, its reasoning effort and the turn limit of one prompt.
 3. Each change saves on its own after a short pause, and a toast reports the
    save the host accepted or refused; wait for it before you send a prompt
@@ -503,12 +503,12 @@ On macOS, stop the native host with Ctrl+C; its store stays in
   ([`runner.ts`](bundles/runtime/runtime/src/host/domain/runner.ts),
   [Stop, steering and the queue of inputs](docs/features/prompt-control.md)).
 - **Low storage pauses execution.** Before each prompt and every three seconds
-  of a run, the runtime asks the storage backend for its free space with
-  `storage/v1.health()`
+  of a run, the runtime asks the store for its free space with
+  `storage/v2.Health`
   ([`storage-pressure.ts`](bundles/runtime/runtime/src/host/domain/storage-pressure.ts));
-  the `postgres` backend measures the filesystem of `DORIC_STORAGE_PATH`, or of
-  the current directory when it is unset
-  ([`health.ts`](bundles/foundation/postgres/src/host/storage/health.ts)). At
+  `sqlite` measures the filesystem of `DORIC_STORAGE_PATH`, or of the current
+  directory when it is unset
+  ([`sqlite`](bundles/foundation/sqlite/README.md)). At
   10% free blocks or less, or when the path cannot be measured, the run stops
   and the Thread's queue pauses with `storage_low` until you free space and
   resume it
@@ -616,9 +616,7 @@ The targets are in [`doric-host/project.json`](app/backend/doric-host/project.js
 neither end-to-end suite.
 
 Every bundle has the targets `build`, `typecheck` and `test`, under the Nx name
-`bundle-<directory>` ([`bundles/desktop/chat/project.json`](bundles/desktop/chat/project.json));
-`bundle-postgres` also has `prisma-generate` and `migrate`
-([`postgres/project.json`](bundles/foundation/postgres/project.json)).
+`bundle-<directory>` ([`bundles/desktop/chat/project.json`](bundles/desktop/chat/project.json)).
 `bundle` and every bundle with `.proto` contracts under its `proto/doric/`
 (`bundle-transport` holds the eight public `doric/api/*/v1`) also have the
 cached target `generate-proto`, which `build` and `typecheck` depend on: it runs
@@ -655,7 +653,8 @@ A new bundle needs `npm install` under npm 11.13.0 and the updated
 ([Boundaries](docs/architecture/bundles/boundaries.md)).
 
 CI runs these checks, in this order, on Node.js 26 with npm 11.13.0, the Rust
-toolchain `rust-toolchain.toml` pins and a PostgreSQL service, after `npm ci`,
+toolchain `rust-toolchain.toml` pins and a PostgreSQL service for the 1.x
+migration's tests, after `npm ci`,
 whose `postinstall` runs `patch-package` to apply `patches/`
 ([`ci.yml`](.github/workflows/ci.yml)):
 
@@ -667,9 +666,8 @@ npx buf breaking --against ".git#ref=$BASE_SHA"
 npm run lint:test
 npm run format:check
 npm run lint
-DORIC_DATABASE_URL=postgresql://doric:doric@127.0.0.1:5432/doric npx prisma migrate deploy --config app/backend/doric-host/prisma.config.ts
 DORIC_TEST_DATABASE_URL=postgresql://doric:doric@127.0.0.1:5432/doric npx nx test doric-host
-DORIC_TEST_DATABASE_URL=postgresql://doric:doric@127.0.0.1:5432/doric npx nx run-many -t test --projects=tag:type:bundle
+npx nx run-many -t test --projects=tag:type:bundle
 npx nx run-many -t test -p bundle,desktop,doric-platform,doric-app,storage
 npx nx run storage:test-heavy   # 30-minute timeout
 npx nx test agent
@@ -703,26 +701,17 @@ only, `npx nx run bundle:bench-rk4` with `RK4_NO_FAIL=1`, which reports RK4's
 numbers without failing the job ([`ci.yml`](.github/workflows/ci.yml),
 [Bundle processes](docs/features/bundle-processes.md)).
 
-Tests that need PostgreSQL read `DORIC_TEST_DATABASE_URL` and skip without it.
-Its role must be allowed to create databases and schemas, because each case
-creates its own and drops it
-([`helpers/host.ts`](app/backend/doric-host/tests/helpers/host.ts),
-[`database.ts`](bundles/foundation/postgres/tests/support/database.ts),
-[`store/support.ts`](bundles/runtime/runtime/tests/store/support.ts)). CI uses
-`postgres:18.4-alpine3.24` with user, password and database `doric`
-([`ci.yml`](.github/workflows/ci.yml)). Locally, the PostgreSQL that Compose
-starts in [step 2](#2-start-the-host) serves: its role is the image's
-`POSTGRES_USER`, a superuser, so `DORIC_TEST_DATABASE_URL` is
-`postgresql://doric:<DORIC_POSTGRES_PASSWORD>@127.0.0.1:<DORIC_POSTGRES_PORT, default 5432>/doric`,
-with the values of `.env`
-([`compose.yaml`](app/backend/doric-host/compose.yaml)). Tests that start a
-Docker sandbox run only with `DORIC_TEST_SANDBOX=true` and a reachable Docker.
-`DORIC_TEST_COALESCE_SIZE=1` adds the size report of the
-[`postgres`](bundles/foundation/postgres/README.md#build-and-test) bundle, and
-`DORIC_TEST_ADAPTER_CAPTURE=true` runs the adapter capture of the
-[`runtime`](bundles/runtime/runtime/README.md#build-and-test) bundle, which
-fails with a module-not-found error. `doric-host-e2e:e2e` fails instead of
-skipping without both `DORIC_TEST_DATABASE_URL` and `DORIC_TEST_SANDBOX=true`
+Tests that store data run on `storage/testing`, a `sqlite` engine in a
+temporary directory, with no database variable; their targets depend on
+`sqlite:compile`, so they need the Rust toolchain
+([`storage`](packages/storage/README.md#storagetesting-the-test-engine)). Only
+the 1.x migration's tests need a PostgreSQL server: they read
+`DORIC_TEST_DATABASE_URL`, whose role may create schemas, and skip without it,
+since each is skipped when `connectionString === undefined`
+([`persistence-fixture.ts`](app/backend/doric-host/tests/helpers/persistence-fixture.ts)).
+Tests that start a Docker sandbox run only with `DORIC_TEST_SANDBOX=true` and a
+reachable Docker. `doric-host-e2e:e2e` fails instead of skipping without
+`DORIC_TEST_SANDBOX=true`
 ([`doric-host-e2e/project.json`](app/backend/doric-host-e2e/project.json),
 [host README](app/backend/doric-host/README.md#validation)). Rules for
 changing the code, and the checks to run before a change is complete, are in
@@ -801,7 +790,7 @@ Each README describes the bundle's manifest, contracts, behavior and tests.
 
 | Group      | Bundles                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Foundation | [`core`](bundles/foundation/core/README.md), [`host-config`](bundles/foundation/host-config/README.md), [`postgres`](bundles/foundation/postgres/README.md), [`sqlite`](bundles/foundation/sqlite/README.md), [`transport`](bundles/foundation/transport/README.md)                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Foundation | [`core`](bundles/foundation/core/README.md), [`host-config`](bundles/foundation/host-config/README.md), [`sqlite`](bundles/foundation/sqlite/README.md), [`transport`](bundles/foundation/transport/README.md)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Runtime    | [`runtime`](bundles/runtime/runtime/README.md), [`default`](bundles/runtime/default/README.md)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Providers  | [`openai`](bundles/providers/openai/README.md), [`openrouter`](bundles/providers/openrouter/README.md), [`claude`](bundles/providers/claude/README.md), [`codex`](bundles/providers/codex/README.md)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | Sandboxes  | [`docker`](bundles/sandboxes/docker/README.md), [`firecracker`](bundles/sandboxes/firecracker/README.md)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -810,27 +799,27 @@ Each README describes the bundle's manifest, contracts, behavior and tests.
 
 ### Packages
 
-| Package                                                         | What it is                                                                                                                                                 |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`bundle`](packages/bundle/README.md)                           | The bundle platform: manifest, contracts, loader, build and distribution                                                                                   |
-| [`bundle-rs`](packages/bundle-rs/README.md)                     | The Rust SDK of bundles (crate `doric-bundle`), server side only                                                                                           |
-| [`desktop`](packages/desktop/README.md)                         | The browser code every desktop window shares: UI, read helpers, the window protocol, the loader                                                            |
-| [`storage`](packages/storage/README.md)                         | The protocol of the storage backend contract; `Kv`, the client of `storage.kv/v1`; the backend and KV conformance kits; `storage/testing`, the test engine |
-| [`agent`](packages/agent/README.md)                             | An embeddable agent loop                                                                                                                                   |
-| [`llms`](packages/llms/README.md)                               | One provider contract for chat, streaming, tool calls and model listing                                                                                    |
-| [`messages`](packages/messages/README.md)                       | An in-memory conversation history ready to send to a provider                                                                                              |
-| [`tool`](packages/tool/README.md)                               | Typed, provider-neutral agent tools                                                                                                                        |
-| [`oauth`](packages/oauth/README.md)                             | The OAuth authorization-code flow with PKCE and the Claude Code and Codex profiles                                                                         |
-| [`sandbox`](packages/sandbox/README.md)                         | The provider-neutral sandbox contract                                                                                                                      |
-| [`docker-sandbox`](packages/docker-sandbox/README.md)           | The Docker sandbox provider                                                                                                                                |
-| [`firecracker-sandbox`](packages/firecracker-sandbox/README.md) | The Firecracker microVM sandbox provider                                                                                                                   |
-| [`sandpool`](packages/sandpool/README.md)                       | A process-local pool of sandbox sessions                                                                                                                   |
-| [`session`](packages/session/README.md)                         | A process-local store of values keyed by ID, with single-flight creation                                                                                   |
-| [`okf`](packages/okf/README.md)                                 | Generation of Open Knowledge Format bundles                                                                                                                |
-| [`victor`](packages/victor/README.md)                           | Ranked in-memory lexical, vector and hybrid search                                                                                                         |
-| [`state-machine`](packages/state-machine/README.md)             | Typed state machines built from a map of handlers                                                                                                          |
-| [`jsonl`](packages/jsonl/README.md)                             | Appending and reading JSON Lines files                                                                                                                     |
-| [`config`](packages/config/README.md)                           | A validator for agent configuration carried in message metadata                                                                                            |
+| Package                                                         | What it is                                                                                                                            |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| [`bundle`](packages/bundle/README.md)                           | The bundle platform: manifest, contracts, loader, build and distribution                                                              |
+| [`bundle-rs`](packages/bundle-rs/README.md)                     | The Rust SDK of bundles (crate `doric-bundle`), server side only                                                                      |
+| [`desktop`](packages/desktop/README.md)                         | The browser code every desktop window shares: UI, read helpers, the window protocol, the loader                                       |
+| [`storage`](packages/storage/README.md)                         | `openStorage`, the client of `storage/v2`, and `jsonStorage`; `Kv`, the client of `storage.kv/v1`; `storage/testing`, the test engine |
+| [`agent`](packages/agent/README.md)                             | An embeddable agent loop                                                                                                              |
+| [`llms`](packages/llms/README.md)                               | One provider contract for chat, streaming, tool calls and model listing                                                               |
+| [`messages`](packages/messages/README.md)                       | An in-memory conversation history ready to send to a provider                                                                         |
+| [`tool`](packages/tool/README.md)                               | Typed, provider-neutral agent tools                                                                                                   |
+| [`oauth`](packages/oauth/README.md)                             | The OAuth authorization-code flow with PKCE and the Claude Code and Codex profiles                                                    |
+| [`sandbox`](packages/sandbox/README.md)                         | The provider-neutral sandbox contract                                                                                                 |
+| [`docker-sandbox`](packages/docker-sandbox/README.md)           | The Docker sandbox provider                                                                                                           |
+| [`firecracker-sandbox`](packages/firecracker-sandbox/README.md) | The Firecracker microVM sandbox provider                                                                                              |
+| [`sandpool`](packages/sandpool/README.md)                       | A process-local pool of sandbox sessions                                                                                              |
+| [`session`](packages/session/README.md)                         | A process-local store of values keyed by ID, with single-flight creation                                                              |
+| [`okf`](packages/okf/README.md)                                 | Generation of Open Knowledge Format bundles                                                                                           |
+| [`victor`](packages/victor/README.md)                           | Ranked in-memory lexical, vector and hybrid search                                                                                    |
+| [`state-machine`](packages/state-machine/README.md)             | Typed state machines built from a map of handlers                                                                                     |
+| [`jsonl`](packages/jsonl/README.md)                             | Appending and reading JSON Lines files                                                                                                |
+| [`config`](packages/config/README.md)                           | A validator for agent configuration carried in message metadata                                                                       |
 
 ## License
 

@@ -122,10 +122,9 @@ bundles that provide them.
   `callApi`, `openStream` and `reasonOf` in
   [`tests/helpers/api.ts`](tests/helpers/api.ts) and `bundlePid` in
   [`tests/helpers/processes.ts`](tests/helpers/processes.ts).
-- Gate a test that needs PostgreSQL on `DORIC_TEST_DATABASE_URL`, as
-  [`tests/persistence.test.ts`](tests/persistence.test.ts) does. Gate a case
-  that starts a sandbox on `DORIC_TEST_SANDBOX === 'true'` as well, as
-  [`tests/secret-logs.test.ts`](tests/secret-logs.test.ts) does. Put a
+- Gate a case that starts a sandbox on `DORIC_TEST_SANDBOX === 'true'`, as
+  [`tests/secret-logs.test.ts`](tests/secret-logs.test.ts) does; every other
+  test runs on a `sqlite` test engine. Put a
   workflow across Projects, Threads, a real sandbox and a generation respawn,
   as [`integration.test.ts`](../doric-host-e2e/tests/integration.test.ts)
   has, in `app/backend/doric-host-e2e`.
@@ -154,17 +153,21 @@ Run each command from the repository root.
   `tests/`, or to [`composition.json`](composition.json), and run the tests
   only through this target, which builds the host and its staged bundles
   first, because the tests load them from `dist/`.
-- `DORIC_TEST_DATABASE_URL=<URL of a dedicated PostgreSQL server whose role may create databases and schemas; each case creates its own and drops it> npx nx run doric-host:test`:
-  run it after a change that reaches storage, because without the variable
-  the persistence cases skip.
-- `DORIC_TEST_DATABASE_URL=<url> DORIC_TEST_SANDBOX=true npx nx run doric-host:test`:
+- The 1.x migration's tests
+  ([`stage7-migration.test.ts`](tests/stage7-migration.test.ts),
+  [`provider-migration.test.ts`](tests/provider-migration.test.ts)) need a
+  PostgreSQL server in `DORIC_TEST_DATABASE_URL`, whose role may create
+  schemas, and are skipped when `connectionString === undefined`; they apply the 1.x
+  SQL of [`tests/fixtures/postgres-v1/migrations/`](tests/fixtures/postgres-v1/migrations/)
+  ([`persistence-fixture.ts`](tests/helpers/persistence-fixture.ts)).
+- `DORIC_TEST_SANDBOX=true npx nx run doric-host:test`:
   run it after a change that reaches a sandbox, because without
   `DORIC_TEST_SANDBOX=true` the sandbox cases skip.
-- `DORIC_TEST_DATABASE_URL=<url> DORIC_TEST_SANDBOX=true npx nx run doric-host-e2e:e2e`:
+- `DORIC_TEST_SANDBOX=true npx nx run doric-host-e2e:e2e`:
   run it after a change to a workflow across Projects, Threads, a real
   sandbox and a generation respawn, as
   [`integration.test.ts`](../doric-host-e2e/tests/integration.test.ts) has;
-  it fails without both variables.
+  it fails without the variable.
 - `npm run lint:test`: run it after a change to an import in `src/`, to
   [`composition.json`](composition.json), to
   [`project.json`](project.json) or to [`.Dockerfile`](.Dockerfile).

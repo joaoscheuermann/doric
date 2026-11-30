@@ -5,7 +5,6 @@ import {
   toBinary,
 } from '@bufbuild/protobuf';
 import { type ThreadEvent, threadWatchItemSchema } from 'runtime/contracts';
-import { encodeIndexKey } from 'storage';
 import { z } from 'zod';
 
 import {
@@ -196,6 +195,46 @@ const threadSnapshot = (): Case => {
 
 const utf8 = new TextEncoder();
 const prefix = utf8.encode('runtime/');
+
+/**
+ * `storage/v2`'s index-key tuple encoding for strings and finite numbers
+ * only, which is all case 2's layout keys hold: a local copy, since
+ * `storage` no longer exports `encodeIndexKey` (S85b, Q1). Its bytes are
+ * those of the engine's `keys.rs`. Non-finite numbers and lone surrogates
+ * are not checked: the benchmark's keys are fixed literals.
+ */
+const encodeTuple = (values: readonly (string | number)[]): Uint8Array => {
+  const out: number[] = [];
+  for (const value of values) {
+    if (typeof value === 'number') {
+      const bytes = new Uint8Array(8);
+      // -0 and 0 are the same JSON number, so they get the same key.
+      new DataView(bytes.buffer).setFloat64(0, value === 0 ? 0 : value);
+      if (((bytes[0] as number) & 0x80) !== 0) {
+        // Negative: flip every bit, so a larger magnitude sorts first.
+        for (let index = 0; index < 8; index += 1) {
+          bytes[index] = ~(bytes[index] as number) & 0xff;
+        }
+      } else {
+        // Positive: flip the sign bit, so every positive sorts after every negative.
+        bytes[0] = (bytes[0] as number) | 0x80;
+      }
+      out.push(0x04, ...bytes);
+    } else {
+      out.push(0x05);
+      for (const byte of utf8.encode(value)) {
+        // 0x00 is escaped so the terminator stays unambiguous and order holds.
+        if (byte === 0x00) {
+          out.push(0x00, 0xff);
+        } else {
+          out.push(byte);
+        }
+      }
+      out.push(0x00, 0x01);
+    }
+  }
+  return Uint8Array.from(out);
+};
 const concat = (...parts: Uint8Array[]) => {
   const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
   let offset = 0;
@@ -206,7 +245,7 @@ const concat = (...parts: Uint8Array[]) => {
   return out;
 };
 const key = (...tuple: (string | number)[]) =>
-  concat(prefix, encodeIndexKey(tuple));
+  concat(prefix, encodeTuple(tuple));
 const base64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
 
 /**

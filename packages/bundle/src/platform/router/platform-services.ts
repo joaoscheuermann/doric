@@ -32,7 +32,6 @@ import type {
 } from '@connectrpc/connect/protocol';
 import { createAsyncIterable } from '@connectrpc/connect/protocol';
 
-import type { StorageIdentity } from '../../contracts/basic/storage.js';
 import type { Call, CallScope } from '../../contracts/call.js';
 import { ContractError, toContractError } from '../../contracts/error.js';
 import { BundleService } from '../../contracts/gen/doric/platform/bundle/v1/bundle_pb.js';
@@ -62,7 +61,10 @@ import {
   StartupService,
 } from '../../contracts/gen/doric/platform/startup/v1/startup_pb.js';
 import { callContextKey, callOf } from '../../contracts/metadata.js';
-import type { DiagnosticBundle } from '../../contracts/platform.js';
+import type {
+  DiagnosticBundle,
+  StorageIdentity,
+} from '../../contracts/platform.js';
 import { toConnectError } from '../../contracts/status.js';
 import type { ResolvedEnvironment } from '../../runtime/catalog.js';
 import {
@@ -385,10 +387,9 @@ export interface CatalogServiceOptions {
    */
   readonly diagnostics: Pick<DiagnosticsStore, 'snapshot' | 'state'>;
   /**
-   * The host's storage identity once the platform has read it
-   * (`storage.backend/v1.Identity` under the caller `doric`); undefined
-   * before that, or when no bundle provides `storage.backend/v1`. Must not
-   * throw.
+   * The host's storage identity once the platform has read it through
+   * `platformKeys`; undefined before that, or when the platform has no
+   * `platformKeys`. Must not throw.
    */
   readonly storage: () => StorageIdentity | undefined;
   /**

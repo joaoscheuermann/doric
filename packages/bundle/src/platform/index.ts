@@ -15,10 +15,6 @@ import { type Client, ConnectError, createClient } from '@connectrpc/connect';
 import { createAsyncIterable } from '@connectrpc/connect/protocol';
 import { createTransport } from '@connectrpc/connect/protocol-grpc';
 
-import {
-  StorageBackendV1,
-  type StorageIdentity,
-} from '../contracts/basic/storage.js';
 import { ContractError } from '../contracts/error.js';
 import { HooksService } from '../contracts/gen/doric/hooks/v1/hooks_pb.js';
 import {
@@ -32,8 +28,10 @@ import { file_doric_platform_diagnostics_v1_diagnostics } from '../contracts/gen
 import { file_doric_platform_generation_v1_generation } from '../contracts/gen/doric/platform/generation/v1/generation_pb.js';
 import { file_doric_platform_log_v1_log } from '../contracts/gen/doric/platform/log/v1/log_pb.js';
 import { file_doric_platform_startup_v1_startup } from '../contracts/gen/doric/platform/startup/v1/startup_pb.js';
-import { BackendService } from '../contracts/gen/doric/storage/backend/v1/backend_pb.js';
-import type { QuarantineReason } from '../contracts/platform.js';
+import type {
+  QuarantineReason,
+  StorageIdentity,
+} from '../contracts/platform.js';
 import { fromConnectError } from '../contracts/status.js';
 import type { PlatformLog } from '../runtime/activation.js';
 import type { ResolvedEnvironment } from '../runtime/catalog.js';
@@ -192,8 +190,7 @@ export interface PlatformOptions {
   readonly writeLog?: LogServiceOptions['write'];
   /**
    * The sink of `doric.startup/v1` (`createStartupService`), which the router
-   * now always serves. Also told `stage('database_client')` just before the
-   * storage identity read. A sink that discards everything when undefined.
+   * now always serves. A sink that discards everything when undefined.
    */
   readonly startup?: StartupSink;
   /**
@@ -206,8 +203,8 @@ export interface PlatformOptions {
    */
   readonly hostPart?: (bundleId: string) => boolean;
   /**
-   * Runs once, after the boot settled and the storage identity was read (when
-   * there is a provider), and before the public listener binds: the host's
+   * Runs once, after the boot settled (and, with `platformKeys`, the platform
+   * keys were checked), and before the public listener binds: the host's
    * `Bundles loaded` and `onHostStartHook`. Not run when the boot ends with a
    * `structuralFault`. Its rejection makes `startPlatform` shut down what
    * started (no `beforeStop`) and reject with that same value. A required
@@ -234,15 +231,15 @@ export interface PlatformOptions {
    */
   readonly composition?: PlatformCompositionOptions;
   /**
-   * Boots over the platform's keys (`storage-keys.ts`) instead of
-   * `storage.backend/v1.Identity`: the supervisor's `afterBackends` runs
-   * `checkPlatformKeys` as `doric`, whose identity `doric.catalog/v1.Get`
-   * then answers, and its `beforeBackendsStop` deletes the heartbeat. No
-   * `Identity` read and no `stage('database_client')`. A `storage_not_migrated`
+   * Boots over the platform's keys (`storage-keys.ts`): the supervisor's
+   * `afterBackends` runs `checkPlatformKeys` as `doric`, whose identity
+   * `doric.catalog/v1.Get` then answers, and its `beforeBackendsStop` deletes
+   * the heartbeat. A `storage_not_migrated`
    * rejection of the boot sets {@link Platform.structuralFault} to its message
    * (no `beforeListen`, no public listener); any other rejection shuts down
    * the supervisor and the router, then rejects `startPlatform` with it.
-   * Undefined: today's identity read.
+   * Undefined: no identity is read, and `doric.catalog/v1.Get` answers no
+   * `storage`.
    */
   readonly platformKeys?: true;
 }
@@ -308,33 +305,28 @@ export interface Platform extends DoricCaller {
  * Binds the router, with the routes of `resolved` (`callRoutesOf`) and the
  * platform services `doric.generation/v1`, `doric.log/v1`,
  * `doric.catalog/v1`, `doric.diagnostics/v1` and `doric.bundle/v1`. Starts
- * the supervisor and boots `resolved` (the supervisor's `boot`). Once the
- * boot has settled, when `resolved` lists a provider of
- * `storage.backend/v1` that is active, reads the host's storage identity
- * once with its `Identity`, under the caller `doric` (as the kernel's
- * `storageIdentity` does); from then on `doric.catalog/v1.Get` answers it
- * in `storage`. Without such a provider nothing is read and `storage` stays
- * absent. Then, with {@link PlatformOptions.publicAddress}, starts the
- * gateway (`startGateway`) on `resolved` and `options.index`, relaying to
- * the router. Resolves once every scheduled bundle is `active` or
- * quarantined, the identity is read (when there is a provider), and the
- * public listener listens. Rejects, after shutting down what started
- * (nothing is left running): with the router's `RouterBindingError` when
- * the router address cannot be bound; with the `ContractError` of the
- * `Identity` call when it fails; with `PublicListenerBindingError` when the
- * public address cannot be bound. A required bundle quarantined during the
- * boot does not reject: the host reads the diagnostics, as today's boot
- * fails at the stage `bundle_load`. A publish never reads the identity
- * again.
+ * the supervisor and boots `resolved` (the supervisor's `boot`). The host's
+ * storage identity comes only from the platform's keys
+ * ({@link PlatformOptions.platformKeys}); from then on
+ * `doric.catalog/v1.Get` answers it in `storage`. Without `platformKeys`
+ * nothing is read and `storage` stays absent. Then, with
+ * {@link PlatformOptions.publicAddress}, starts the gateway
+ * (`startGateway`) on `resolved` and `options.index`, relaying to the
+ * router. Resolves once every scheduled bundle is `active` or quarantined
+ * and the public listener listens. Rejects, after shutting down what
+ * started (nothing is left running): with the router's
+ * `RouterBindingError` when the router address cannot be bound; with
+ * `PublicListenerBindingError` when the public address cannot be bound. A
+ * required bundle quarantined during the boot does not reject: the host
+ * reads the diagnostics, as today's boot fails at the stage `bundle_load`.
+ * A publish never reads the identity again.
  *
  * Also: the router serves `doric.startup/v1` in process
  * (`createStartupService(options.startup ?? silent)`), and its index falls
  * back to that contract's file too; the supervisor spawns only the bundles
  * `options.hostPart` accepts; after the boot settled, when a required
  * provider is missing it resolves with `structuralFault` set and nothing
- * below runs; otherwise, when a provider of `storage.backend/v1` is active,
- * it calls `startup.stage('database_client')` and then reads the identity;
- * then awaits `beforeListen(platform)`; then binds the public listener. It
+ * below runs; otherwise it awaits `beforeListen(platform)`; then binds the public listener. It
  * also rejects with `beforeListen`'s rejection, after shutting down what
  * started. A required bundle quarantined during the boot sets
  * `structuralFault` instead of rejecting.
@@ -548,26 +540,6 @@ export const startPlatform = async (
     (missing.length === 0
       ? undefined
       : `structural providers unavailable: ${missing.join(', ')}`);
-  const storageActive = resolved.contracts
-    .find((contract) => contract.id === StorageBackendV1.id)
-    ?.providers.some(({ bundleId }) => isActive(bundleId));
-
-  if (
-    structuralFault === undefined &&
-    storageActive === true &&
-    options.platformKeys === undefined
-  ) {
-    startup.stage('database_client');
-
-    try {
-      storage = await readStorageIdentity(router);
-    } catch (error) {
-      await supervisor.shutdown();
-      await router.close();
-      throw error;
-    }
-  }
-
   if (structuralFault === undefined && options.beforeListen !== undefined) {
     try {
       await options.beforeListen(doric);
@@ -785,35 +757,6 @@ const withPlatformContracts = (index: CatalogIndex): CatalogIndex => {
       index.registry,
     ),
   };
-};
-
-/**
- * The host's storage identity: `storage.backend/v1.Identity` served by
- * `router.serveGateway` with no client part, so under the caller `doric`.
- * Rejects with the call's `ContractError` when it fails.
- */
-const readStorageIdentity = async (
-  router: Pick<Router, 'serveGateway'>,
-): Promise<StorageIdentity> => {
-  const client = createClient(BackendService, doricTransport(router));
-
-  try {
-    const { storageIdentity } = await client.identity({});
-
-    if (storageIdentity === undefined) {
-      throw new ContractError(
-        'internal',
-        'storage.backend/v1.Identity answered no storage identity.',
-      );
-    }
-
-    return {
-      hostId: storageIdentity.hostId,
-      storageGeneration: storageIdentity.storageGeneration,
-    };
-  } catch (error) {
-    throw error instanceof ConnectError ? fromConnectError(error) : error;
-  }
 };
 
 /**

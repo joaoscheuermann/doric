@@ -739,8 +739,7 @@ which hold the `core.credential/v1` documents on `storage/v2` (S85a deleted
   credential key while a stored credential holds a secret) or
   `credential_unreadable` (a stored secret it cannot decrypt); the next call
   tries the load again. `records.ts` sets these codes' messages, with the
-  `v1:` envelope of [`src/host/secrets/envelope.ts`](src/host/secrets/envelope.ts),
-  a copy of `postgres`' until S85b.
+  `v1:` envelope of [`src/host/secrets/envelope.ts`](src/host/secrets/envelope.ts).
 - `delete` answers `referenced`, touching nothing, while a registered
   reference source names the id; otherwise it deletes through the records
   and, on `deleted`, drops the credential from the cache at once.
@@ -1231,13 +1230,13 @@ The core reads no setting of its own. Since S84 its credential records read
 `DORIC_CREDENTIAL_KEY` from the host process's environment
 ([`src/host/secrets/envelope.ts`](src/host/secrets/envelope.ts)).
 
-| Limit                              | Value                          | Where                                                                 |
-| ---------------------------------- | ------------------------------ | --------------------------------------------------------------------- |
-| Hook handler deadline              | 10 000 ms                      | [`src/shared/hooks.ts`](src/shared/hooks.ts)                          |
-| Provider `icons` deadline          | 1000 ms                        | [`src/host/models/icons.ts`](src/host/models/icons.ts)                |
-| Batch, document and event size     | the backend's `capabilities()` | [`batch.ts`](../../../packages/storage/src/batch.ts)                  |
-| Event sink keys and stream         | 1–16 keys, 256 characters      | [`events.ts`](../../../packages/bundle/src/contracts/basic/events.ts) |
-| Icon requests, models, names, SVGs | 64, 1000, 512, 16 384          | [`models.ts`](../../../packages/bundle/src/contracts/basic/models.ts) |
+| Limit                              | Value                     | Where                                                                 |
+| ---------------------------------- | ------------------------- | --------------------------------------------------------------------- |
+| Hook handler deadline              | 10 000 ms                 | [`src/shared/hooks.ts`](src/shared/hooks.ts)                          |
+| Provider `icons` deadline          | 1000 ms                   | [`src/host/models/icons.ts`](src/host/models/icons.ts)                |
+| Batch, document and event size     | `storage/v2`'s limits     | [sqlite README](../sqlite/README.md#limits)                           |
+| Event sink keys and stream         | 1–16 keys, 256 characters | [`events.ts`](../../../packages/bundle/src/contracts/basic/events.ts) |
+| Icon requests, models, names, SVGs | 64, 1000, 512, 16 384     | [`models.ts`](../../../packages/bundle/src/contracts/basic/models.ts) |
 
 The main process part's `createActivate` takes a hook deadline (0 or less:
 none) and a clock for settings write times; the host part's

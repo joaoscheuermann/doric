@@ -1,5 +1,4 @@
 import type { StreamListener } from '../contracts/basic/common.js';
-import type { StorageIdentity } from '../contracts/basic/storage.js';
 import type { Call } from '../contracts/call.js';
 import type { Disposable } from '../contracts/context.js';
 import { defineMethod, definePlatformService } from '../contracts/define.js';
@@ -21,6 +20,7 @@ import {
   type LogRecord,
   type PeerSignal,
   platformContracts,
+  type StorageIdentity,
   type WorkHold,
 } from '../contracts/platform.js';
 import type { ResolvedEnvironment } from './catalog.js';

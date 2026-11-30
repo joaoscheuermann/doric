@@ -1,12 +1,5 @@
 import type { JsonStorage } from 'storage';
 
-import {
-  attachmentType,
-  historyType,
-  migrationType,
-  projectType,
-  threadType,
-} from '../../contracts/storage.js';
 import { type AttachmentStore, createAttachmentStore } from './attachments.js';
 import { createDocumentSet } from './documents.js';
 import { createProjectStore } from './projects.js';
@@ -14,20 +7,10 @@ import { createThreadStore, type ThreadStoreOptions } from './threads.js';
 import type { ProjectStore, ThreadStore } from './types.js';
 
 /*
- * The runtime's durable boundary on `storage/v1` (design 57 §3). The host
- * part defines `runtimeStorageTypes` on activation and builds the two
- * stores over one document set, so a write through either store is seen by
- * the other's cache.
+ * The runtime's durable boundary on `storage/v2` (design 57 §3). The host
+ * part builds the two stores over one document set, so a write through
+ * either store is seen by the other's cache.
  */
-
-/** Every storage type the runtime owns, for `storage/v1.defineType`. */
-export const runtimeStorageTypes = [
-  projectType,
-  threadType,
-  historyType,
-  migrationType,
-  attachmentType,
-] as const;
 
 export interface RuntimeStores {
   readonly projects: ProjectStore;

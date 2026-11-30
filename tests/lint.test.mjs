@@ -15,8 +15,8 @@ import { root } from './support/workspace.mjs';
 const biome = join(root, 'node_modules', '.bin', 'biome');
 
 const run = ({ source, directory, extension, command = 'lint', args = [] }) => {
-  // Some fixture directories are generated (e.g. the Prisma client output) and
-  // do not exist in a fresh checkout, so the test creates what it needs.
+  // Some fixture directories are generated and do not exist in a fresh
+  // checkout, so the test creates what it needs.
   mkdirSync(join(root, directory), { recursive: true });
   const fixture = mkdtempSync(join(root, directory, 'biome-fixture-'));
   const file = join(fixture, `example.${extension}`);

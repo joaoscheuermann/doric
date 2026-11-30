@@ -9,10 +9,9 @@ import { menusMethods } from './menus.js';
 import { modelsMethods, modelsProviderMethods } from './models.js';
 import { navigationMethods } from './navigation.js';
 import { regionsMethods } from './regions.js';
-import { secretsBackendMethods, secretsMethods } from './secrets.js';
+import { secretsMethods } from './secrets.js';
 import { settingsMethods } from './settings.js';
 import { skillsMethods } from './skills.js';
-import { storageBackendMethods, storageMethods } from './storage.js';
 import { toolsMethods } from './tools.js';
 import { uiMethods } from './ui.js';
 import { windowsMethods } from './windows.js';
@@ -52,9 +51,6 @@ export const basicContracts = Object.freeze({
   'skills/v1': spec('one', ['host'], skillsMethods),
   'settings/v1': spec('one', ['host', 'desktopMain'], settingsMethods),
   'secrets/v1': spec('one', ['host'], secretsMethods),
-  'secrets.backend/v1': spec('one', ['host'], secretsBackendMethods),
-  'storage/v1': spec('one', ['host'], storageMethods),
-  'storage.backend/v1': spec('one', ['host'], storageBackendMethods),
   // Served over gRPC only (`KvService`), so the envelope has no methods for it.
   'storage.kv/v1': spec('one', ['host'], {}),
   // Served over gRPC only (`StorageService`), so the envelope has no methods for it.
@@ -93,7 +89,6 @@ export * from './regions.js';
 export * from './secrets.js';
 export * from './settings.js';
 export * from './skills.js';
-export * from './storage.js';
 export * from './tools.js';
 export * from './ui.js';
 export * from './windows.js';

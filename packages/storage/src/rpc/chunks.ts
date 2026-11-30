@@ -56,8 +56,7 @@ export const joinChunks = (chunks: readonly Uint8Array[]): Uint8Array => {
  * A value's JSON text (`JSON.stringify(value)`) in UTF-8, split as
  * {@link chunkBytes} splits it, so always at least one chunk. A value
  * `JSON.stringify` answers `undefined` for (`undefined`, a function, a
- * symbol) is encoded as `null`, as the backends store it and as
- * `jsonBytes` counts it (`packages/storage/src/batch.ts`).
+ * symbol) is encoded as `null`, as the backends store it.
  *
  * Throws `ContractError` `invalid_input` when `JSON.stringify` throws (a
  * `BigInt`, a cycle), with the thrown error's message; nothing is sent then.

@@ -355,17 +355,14 @@ describe('beforeBackendsStop', () => {
     const env = await setupSupervisor(
       t,
       {
-        backend: {
-          mode: 'serve-storage-identity',
-          provides: ['storage.backend/v1@1.0.0'],
-        },
+        backend: { mode: 'alive', provides: ['base.api/v1@1.0.0'] },
         alpha,
-        beta: { mode: 'alive', requires: ['storage.backend/v1@^1.0.0'] },
+        beta: { mode: 'alive', requires: ['base.api/v1@^1.0.0'] },
       },
       {},
       {
-        coreRequires: ['storage.backend/v1@^1.0.0'],
-        providers: { 'storage.backend/v1': 'backend' },
+        coreRequires: ['base.api/v1@^1.0.0'],
+        providers: { 'base.api/v1': 'backend' },
         afterBackends: async () => {
           calls += 1;
         },

@@ -347,9 +347,11 @@ written (`settings/v1.Entry` answers `settings_missing`) is answered with
 `defaultConfig` at revision 0 and `updatedAt` `1970-01-01T00:00:00.000Z`,
 without a write; the first `replace` writes the space, at revision 1
 ([`store.ts`](src/host/config/store.ts)). Any other refusal of the read passes
-through. The Doric host's migrations still seed a configuration with one
-`openrouter` provider and a default execution on it
-([postgres README](../postgres/README.md#rows-the-migrations-leave)).
+through. The store seeds nothing: the space is written on the first
+`replace` after the first start, in `core`'s settings documents of
+`storage/v2` ([storage README](../../../packages/storage/README.md)). 1.x's
+PostgreSQL migrations seeded one `openrouter` provider and a default
+execution on it.
 
 ## Credential references
 
@@ -477,8 +479,8 @@ npx nx run bundle-host-config:build
 
 Activation, the reference source and the start step of the process are
 tested in the bundle's router suites and in `app/backend/doric-host/tests/`
-(`npx nx run doric-host:test`), whose tests skip unless
-`DORIC_TEST_DATABASE_URL` names a test database;
+(`npx nx run doric-host:test`), which run on a `sqlite` test engine with no
+database variable;
 [`host-build.test.ts`](tests/host-build.test.ts) checks that neither
 `dist/host/index.js` nor `dist/kernel.js` exists.
 

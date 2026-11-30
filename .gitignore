@@ -43,7 +43,6 @@ npm-debug.log
 yarn-error.log
 testem.log
 /typings
-/bundles/foundation/postgres/src/generated/prisma/
 
 # System Files
 .DS_Store

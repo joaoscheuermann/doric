@@ -2,32 +2,24 @@ import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-import { createTestServices } from 'bundle';
-import { type StorageBackend, StorageBackendV1 } from 'bundle/contracts';
-import { createPostgres, type Database } from 'postgres/testing';
-import {
-  historyType,
-  migrationType,
-  projectType,
-  threadType,
-} from 'runtime/contracts';
-
 import {
   migrationDirectory,
+  type PersistenceFixture,
   persistenceFixture,
 } from './helpers/persistence-fixture.js';
 
-// Stage 7 (design 57 §10): `prisma migrate deploy` moves the legacy Project,
-// Thread, history and event rows into the runtime's storage/v1 documents and
-// streams without loss, once. The legacy rows are inserted with SQL, and
-// every expectation below is written from that seed.
+// Stage 7 (design 57 §10) of the 1.x migration chain moves the legacy
+// Project, Thread, history and event rows into the runtime's documents and
+// streams of 1.x's generic storage tables without loss, once. The legacy rows
+// are inserted with SQL, every expectation below is written from that seed,
+// and the result is read back from the tables with SQL.
 
 const connectionString = process.env.DORIC_TEST_DATABASE_URL;
 const stage7 = '20261010000000_runtime_documents';
 
 const migrationsBefore = async (name: string): Promise<string> => {
   const entries = (await readdir(migrationDirectory))
-    .filter((entry) => entry !== 'migration_lock.toml' && entry < name)
+    .filter((entry) => entry < name)
     .sort();
   const sql = await Promise.all(
     entries.map((entry) =>
@@ -49,61 +41,75 @@ const legacyFixture = async () => {
   });
 };
 
-const backendOver = (database: Database) => {
-  const postgres = createPostgres({
-    environment: {},
-    database: () => database,
-  });
-  const services = createTestServices({
-    bundle: { id: 'stage7-test' },
-    provide: [postgres.storage],
-  });
-  return {
-    storage: services.services.use(StorageBackendV1),
-    dispose: () => services.dispose(),
-  };
-};
+type Client = PersistenceFixture['client'];
 
-/** What the runtime's first boot does: declare its four types. */
-const declareRuntimeTypes = async (storage: StorageBackend) => {
-  for (const type of [projectType, threadType, historyType, migrationType]) {
-    await storage.declareType({
-      type: type.type,
-      indexes: type.indexes.map((index) => ({
-        name: index.name,
-        fields: [...index.fields],
-        ...(index.unique === undefined ? {} : { unique: index.unique }),
-      })),
-    });
-  }
-};
+const rowsOf = async <Row>(
+  client: Client,
+  text: string,
+  values: readonly unknown[] = [],
+): Promise<Row[]> => (await client.query(text, [...values])).rows as Row[];
 
-/** Every id of a query, page by page, as a list would walk it. */
-const walk = async (
-  storage: StorageBackend,
-  query: { type: string; index: string; equals: (string | boolean)[] },
-  limit: number,
-): Promise<string[][]> => {
-  const pages: string[][] = [];
-  let cursor: string | undefined;
-  do {
-    const page = await storage.query({
-      ...query,
-      order: 'desc',
-      limit,
-      ...(cursor === undefined ? {} : { cursor }),
-    });
-    if (page.items.length > 0) pages.push(page.items.map(({ id }) => id));
-    cursor = page.cursor;
-  } while (cursor !== undefined);
-  return pages;
-};
-
-const count = async (database: Database, table: string): Promise<number> => {
-  const [row] = await database.$queryRawUnsafe<{ count: bigint }[]>(
+const count = async (client: Client, table: string): Promise<number> => {
+  const [row] = await rowsOf<{ count: string }>(
+    client,
     `SELECT count(*) AS count FROM "${table}"`,
   );
   return Number(row?.count);
+};
+
+/** The last commit's position, 0 before the first. */
+const lastPosition = async (client: Client): Promise<number> => {
+  const [row] = await rowsOf<{ position: string }>(
+    client,
+    'SELECT COALESCE(max("position"), 0) AS position FROM "storage_commit"',
+  );
+  return Number(row?.position);
+};
+
+/** A document as `storage_document` holds it, or `undefined`. */
+const documentOf = async (
+  client: Client,
+  key: { readonly type: string; readonly id: string },
+) => {
+  const [row] = await rowsOf<{
+    type: string;
+    id: string;
+    revision: number;
+    value: unknown;
+  }>(
+    client,
+    `SELECT "type", "id", "revision", "value" FROM "storage_document"
+     WHERE "type" = $1 AND "id" = $2`,
+    [key.type, key.id],
+  );
+  return row;
+};
+
+/** A stream's counter and entries, in sequence order. */
+const streamOf = async (client: Client, stream: string) => {
+  const [counter] = await rowsOf<{ last_sequence: number }>(
+    client,
+    'SELECT "last_sequence" FROM "storage_stream" WHERE "stream" = $1',
+    [stream],
+  );
+  const entries = await rowsOf<{
+    sequence: number;
+    value: unknown;
+    created_at: Date;
+  }>(
+    client,
+    `SELECT "sequence", "value", "created_at" FROM "storage_stream_entry"
+     WHERE "stream" = $1 ORDER BY "sequence"`,
+    [stream],
+  );
+  return {
+    lastSequence: counter?.last_sequence,
+    entries: entries.map(({ sequence, value, created_at }) => ({
+      sequence,
+      value,
+      createdAt: created_at.toISOString(),
+    })),
+  };
 };
 
 // The seed: four Projects (one without a color, one cancelled, one failed,
@@ -505,140 +511,75 @@ void test('the stage-7 migration moves Projects, Threads, histories and events w
 }, async () => {
   const resources = await legacyFixture();
   try {
-    const { database } = resources;
+    const { client } = resources;
     await resources.migrate(seedSql);
-    const [{ position: before } = { position: 0n }] = await database.$queryRaw<
-      { position: bigint }[]
-    >`
-        SELECT COALESCE(max("position"), 0) AS position FROM "storage_commit"`;
+    const before = await lastPosition(client);
 
     await resources.migrate(await stage7Sql());
 
     // The switch: the legacy tables are empty and no index was computed in SQL.
     for (const table of ['project', 'thread', 'thread_event']) {
-      assert.equal(await count(database, table), 0, table);
+      assert.equal(await count(client, table), 0, table);
     }
     assert.equal(
-      await count(database, 'storage_index_entry'),
+      await count(client, 'storage_index_entry'),
       0,
       'index entries are left to the first declareType',
     );
     assert.deepEqual(
-      await database.$queryRaw<{ type: string; id: string }[]>`
-        SELECT "type", "id" FROM "storage_document"
-        WHERE "type" LIKE 'runtime.%' ORDER BY "type", "id"`,
+      await rowsOf<{ type: string; id: string }>(
+        client,
+        `SELECT "type", "id" FROM "storage_document"
+         WHERE "type" LIKE 'runtime.%' ORDER BY "type", "id"`,
+      ),
       [...expectedDocuments.map(({ type, id }) => ({ type, id })), marker].sort(
         (left, right) =>
           `${left.type} ${left.id}` < `${right.type} ${right.id}` ? -1 : 1,
       ),
     );
 
-    const { storage, dispose } = backendOver(database);
-    try {
-      const stored = await storage.get(marker);
-      assert.ok(stored);
-      const { completedAt, ...rest } = stored.value as {
-        completedAt: unknown;
-      };
-      assert.match(
-        String(completedAt),
-        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u,
-      );
-      assert.deepEqual(rest, {
-        source: 'prisma-legacy',
-        counts: { projects: 4, threads: 4, events: 5, histories: 8 },
-      });
-      const feed = await storage.feed({ after: Number(before), limit: 10 });
-      assert.deepEqual(
-        feed.commits.map(({ documents }) => documents),
-        [[marker]],
-      );
+    const stored = await documentOf(client, marker);
+    assert.ok(stored);
+    assert.equal(stored.revision, 1);
+    const { completedAt, ...rest } = stored.value as {
+      completedAt: unknown;
+    };
+    assert.match(
+      String(completedAt),
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u,
+    );
+    assert.deepEqual(rest, {
+      source: 'prisma-legacy',
+      counts: { projects: 4, threads: 4, events: 5, histories: 8 },
+    });
 
-      await declareRuntimeTypes(storage);
+    // The one commit after the seed names only the marker.
+    assert.deepEqual(
+      (
+        await rowsOf<{ documents: unknown }>(
+          client,
+          `SELECT "documents" FROM "storage_commit"
+           WHERE "position" > $1 ORDER BY "position"`,
+          [before],
+        )
+      ).map(({ documents }) => documents),
+      [[marker]],
+    );
 
-      // Paged reads answer in the legacy order, page boundaries included:
-      // newest first, and the id breaks a tie of creation times.
+    for (const expected of expectedDocuments) {
       assert.deepEqual(
-        await walk(
-          storage,
-          { type: 'runtime.project/v1', index: 'byCreated', equals: [] },
-          2,
-        ),
-        [
-          [queuedProject, brokenProject],
-          [goneProject, openProject],
-        ],
+        await documentOf(client, expected),
+        expected,
+        `${expected.type} ${expected.id}`,
       );
-      assert.deepEqual(
-        await walk(
-          storage,
-          { type: 'runtime.project/v1', index: 'byOpen', equals: [true] },
-          2,
-        ),
-        [[queuedProject, openProject]],
-      );
-      for (const [projectId, pages] of [
-        [openProject, [[sibling, child], [root]]],
-        [goneProject, [[alone]]],
-        [brokenProject, []],
-        [queuedProject, []],
-      ] as const) {
-        assert.deepEqual(
-          await walk(
-            storage,
-            {
-              type: 'runtime.thread/v1',
-              index: 'byProject',
-              equals: [projectId],
-            },
-            2,
-          ),
-          pages,
-          projectId,
-        );
-      }
-      assert.deepEqual(
-        await walk(
-          storage,
-          {
-            type: 'runtime.thread/v1',
-            index: 'byParent',
-            equals: [openProject, root],
-          },
-          2,
-        ),
-        [[sibling, child]],
-      );
-      assert.deepEqual(
-        await walk(
-          storage,
-          { type: 'runtime.thread/v1', index: 'byOpen', equals: [true] },
-          2,
-        ),
-        [[child, root]],
-      );
+    }
 
-      for (const expected of expectedDocuments) {
-        assert.deepEqual(
-          await storage.get({ type: expected.type, id: expected.id }),
-          expected,
-          `${expected.type} ${expected.id}`,
-        );
-      }
-
-      for (const [thread, expected] of expectedStreams) {
-        assert.deepEqual(
-          await storage.read({
-            stream: `runtime.thread.events/${thread}`,
-            afterSequence: 0,
-            limit: 1000,
-          }),
-          { ...expected, truncations: [] },
-          thread,
-        );
-      }
-    } finally {
-      await dispose();
+    for (const [thread, expected] of expectedStreams) {
+      assert.deepEqual(
+        await streamOf(client, `runtime.thread.events/${thread}`),
+        expected,
+        thread,
+      );
     }
   } finally {
     await resources.close();
@@ -650,16 +591,18 @@ void test('applying the stage-7 migration again changes nothing', {
 }, async () => {
   const resources = await legacyFixture();
   try {
-    const { database } = resources;
+    const { client } = resources;
     await resources.migrate(seedSql);
     await resources.migrate(await stage7Sql());
-    const snapshot = async () =>
-      database.$queryRaw<{ type: string; id: string; value: string }[]>`
-          SELECT "type", "id", "value"::text AS "value" FROM "storage_document"
-          ORDER BY "type", "id"`;
+    const snapshot = () =>
+      rowsOf<{ type: string; id: string; value: string }>(
+        client,
+        `SELECT "type", "id", "value"::text AS "value" FROM "storage_document"
+         ORDER BY "type", "id"`,
+      );
     const documents = await snapshot();
-    const commits = await count(database, 'storage_commit');
-    const entries = await count(database, 'storage_stream_entry');
+    const commits = await count(client, 'storage_commit');
+    const entries = await count(client, 'storage_stream_entry');
 
     // A legacy row written after the switch is not imported again.
     await resources.migrate(`
@@ -673,9 +616,9 @@ void test('applying the stage-7 migration again changes nothing', {
     await resources.migrate(await stage7Sql());
 
     assert.deepEqual(await snapshot(), documents);
-    assert.equal(await count(database, 'storage_commit'), commits);
-    assert.equal(await count(database, 'storage_stream_entry'), entries);
-    assert.equal(await count(database, 'project'), 1);
+    assert.equal(await count(client, 'storage_commit'), commits);
+    assert.equal(await count(client, 'storage_stream_entry'), entries);
+    assert.equal(await count(client, 'project'), 1);
   } finally {
     await resources.close();
   }
@@ -686,12 +629,15 @@ void test('the migration of an empty workspace only records the marker', {
 }, async () => {
   const resources = await legacyFixture();
   try {
-    const { database } = resources;
     await resources.migrate(await stage7Sql());
-    const rows = await database.$queryRaw<{ type: string; id: string }[]>`
-        SELECT "type", "id" FROM "storage_document"
-        WHERE "type" LIKE 'runtime.%'`;
-    assert.deepEqual(rows, [marker]);
+    assert.deepEqual(
+      await rowsOf<{ type: string; id: string }>(
+        resources.client,
+        `SELECT "type", "id" FROM "storage_document"
+         WHERE "type" LIKE 'runtime.%'`,
+      ),
+      [marker],
+    );
   } finally {
     await resources.close();
   }

@@ -10,8 +10,8 @@ import { runtimeOwnerSchema } from './runtime.js';
 import { spawnInstructionsMaxLength } from './threads.js';
 
 /*
- * The runtime's documents and streams on storage/v1 (design 57 §3.1, §3.2 as
- * revised). Exported so `postgres` and the stage-7 migration check against
+ * The runtime's documents and streams on storage/v2 (design 57 §3.1, §3.2 as
+ * revised). Exported so the store and the stage-7 migration check against
  * the same schemas. `createdKey` is `createdAt + '|' + id`: one sortable
  * field that expresses today's (createdAt, id) order and id cursor.
  */

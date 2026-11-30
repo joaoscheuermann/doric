@@ -1,9 +1,9 @@
 import type { Page, ThreadState } from '../../contracts/model.js';
 
 /*
- * The store's shared rules, ported from agents/doric/src/lib/workspace/storage.ts
- * without Prisma: the states a write may not leave, the newest-first page,
- * the page limit and the text sanitizing PostgreSQL needs.
+ * The store's shared rules, ported from agents/doric/src/lib/workspace/storage.ts:
+ * the states a write may not leave, the newest-first page, the page limit and
+ * the text sanitizing 1.x's PostgreSQL needed.
  */
 
 /** The states nothing reopens. */

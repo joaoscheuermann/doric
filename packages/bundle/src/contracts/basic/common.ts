@@ -9,7 +9,6 @@ import {
   type HooksContract,
   isHooksContract,
   type SettingsDefinition,
-  type StorageTypeDefinition,
 } from '../define.js';
 import type { ContractError } from '../error.js';
 import type { MethodExposure } from '../expose.js';
@@ -70,11 +69,6 @@ export const eventDefinitionSchema = z.custom<EventDefinition>(
 export const settingsDefinitionSchema = z.custom<SettingsDefinition>(
   (value) => definitionKindOf(value) === 'settings',
   { message: 'Expected settings created with defineSettings.' },
-);
-
-export const storageTypeDefinitionSchema = z.custom<StorageTypeDefinition>(
-  (value) => definitionKindOf(value) === 'storage-type',
-  { message: 'Expected a storage type created with defineStorageType.' },
 );
 
 export const commandDefinitionSchema = z.custom<CommandDefinition>(

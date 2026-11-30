@@ -2,16 +2,9 @@
  * The entry `storage`: the `storage/v2` client a bundle opens in its
  * activation (`openStorage`, `Storage` and its types); its JSON edge, the
  * `JsonStorage` stores use (`jsonStorage`, `jsonCodec` and the JSON types);
- * `storage.kv/v1`'s `Kv`; and the protocol helpers `postgres`'
- * `storage.backend/v1` still uses: index key encoding, query cursors, stream
- * IDs, conflict and limit errors, and batch accounting.
+ * `storage.kv/v1`'s `Kv`; and stream IDs (`parseStreamId`, `StreamId`,
+ * `streamIdPattern`).
  */
-export {
-  batchSize,
-  checkBatchLimits,
-  defaultStorageCapabilities,
-  jsonBytes,
-} from './batch.js';
 export { openStorage } from './client/index.js';
 export {
   type JsonCodec,
@@ -44,22 +37,5 @@ export type {
   StreamRead,
   TruncationMark,
 } from './client/types.js';
-export { type CursorPosition, decodeCursor, encodeCursor } from './cursor.js';
-export {
-  limitExceeded,
-  revisionConflict,
-  sequenceConflict,
-  uniqueConflict,
-} from './errors.js';
-export {
-  compareBytes,
-  compareIds,
-  decodeIndexKey,
-  encodeIndexKey,
-  type IndexScalar,
-  indexValues,
-  keyBounds,
-  toJsonPointer,
-} from './keys.js';
 export { type Kv, kvClient, kvLimits } from './kv.js';
 export { parseStreamId, type StreamId, streamIdPattern } from './streams.js';

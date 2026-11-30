@@ -24,7 +24,7 @@ import type { SpawnAgent } from '../../contracts/threads.js';
  * The durable boundaries of the runtime domain (design 57 §3, §4.1), frozen by
  * 57-WP-0 so the store (57-WP-R1) and the domain (57-WP-R2) build against one
  * shape. They are agents/doric's ProjectStore and ThreadStore without the
- * Prisma `messages` and `checkpoints` columns: the executor's history is the
+ * 1.x `messages` and `checkpoints` columns: the executor's history is the
  * opaque `runtime.history/v1` state read and written through `HistoryReader`
  * and `HistoryPatch`.
  */

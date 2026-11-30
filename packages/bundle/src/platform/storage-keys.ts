@@ -19,10 +19,6 @@ import {
 import { ConnectError } from '@connectrpc/connect';
 import { createAsyncIterable } from '@connectrpc/connect/protocol';
 
-import {
-  type StorageIdentity,
-  storageIdentitySchema,
-} from '../contracts/basic/storage.js';
 import { ContractError } from '../contracts/error.js';
 import {
   HostHeartbeatSchema,
@@ -34,10 +30,13 @@ import {
   KvService,
   PutSchema,
 } from '../contracts/gen/doric/storage/kv/v1/kv_pb.js';
+import {
+  type StorageIdentity,
+  storageIdentitySchema,
+} from '../contracts/platform.js';
 import { fromConnectError } from '../contracts/status.js';
 import type { DoricCaller } from './index.js';
 
-export type { StorageIdentity } from '../contracts/basic/storage.js';
 export {
   type HostHeartbeat,
   HostHeartbeatSchema,
@@ -51,6 +50,7 @@ export {
   SourceFingerprintSchema,
   StorageIdentitySchema,
 } from '../contracts/gen/doric/platform/storage_keys/v1/storage_keys_pb.js';
+export type { StorageIdentity } from '../contracts/platform.js';
 
 const hex = (value: string): Uint8Array =>
   Uint8Array.from(value.match(/../g) ?? [], (byte) =>

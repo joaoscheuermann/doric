@@ -20,18 +20,6 @@
       "import": "./dist/contracts/gen/*",
       "default": "./dist/contracts/gen/*"
     },
-    "./conformance": {
-      "@org/source": "./src/conformance/index.ts",
-      "types": "./dist/conformance/index.d.ts",
-      "import": "./dist/conformance/index.js",
-      "default": "./dist/conformance/index.js"
-    },
-    "./rpc": {
-      "@org/source": "./src/rpc/index.ts",
-      "types": "./dist/rpc/index.d.ts",
-      "import": "./dist/rpc/index.js",
-      "default": "./dist/rpc/index.js"
-    },
     "./rpc/chunks": {
       "@org/source": "./src/rpc/chunks.ts",
       "types": "./dist/rpc/chunks.d.ts",

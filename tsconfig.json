@@ -79,9 +79,6 @@
       "path": "./bundles/features/terminal"
     },
     {
-      "path": "./bundles/foundation/postgres"
-    },
-    {
       "path": "./packages/storage"
     },
     {

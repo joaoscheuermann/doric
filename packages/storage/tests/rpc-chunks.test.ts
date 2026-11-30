@@ -1,4 +1,4 @@
-// The chunked JSON codec of `storage/rpc` (spec
+// The chunked JSON codec of `storage/rpc/chunks` (spec
 // `docs/designs/grpc-processes.md`, section 17, "Storage until phase 4";
 // section 3, "Size", rule 3): values cross as JSON text in UTF-8, in chunks
 // of at most 1 MiB.
@@ -15,7 +15,7 @@ import {
   encodeJson,
   joinChunks,
   maxChunkBytes,
-} from '../src/rpc/index.js';
+} from '../src/rpc/chunks.js';
 
 const MiB = 1_048_576;
 const utf8 = new TextEncoder();
@@ -93,7 +93,10 @@ void test('a 4-byte character split across a chunk boundary decodes whole', () =
   const text = utf8.encode(JSON.stringify(value));
 
   assert.equal(
-    decodeJson([text.subarray(0, MiB - 1), text.subarray(MiB - 1)], 'invalid_output'),
+    decodeJson(
+      [text.subarray(0, MiB - 1), text.subarray(MiB - 1)],
+      'invalid_output',
+    ),
     value,
   );
 });
@@ -105,7 +108,10 @@ for (const failure of failures) {
       () => decodeJson([new Uint8Array([0x22, 0xff, 0x22])], failure),
       isCode(failure),
     );
-    assert.throws(() => decodeJson([utf8.encode('{')], failure), isCode(failure));
+    assert.throws(
+      () => decodeJson([utf8.encode('{')], failure),
+      isCode(failure),
+    );
   });
 }
 

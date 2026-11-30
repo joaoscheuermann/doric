@@ -1,7 +1,6 @@
-// A copy of `postgres`'s `src/host/secrets/envelope.ts`, byte for byte below
-// this comment, until S85b moves the one envelope to a shared place: the
-// AES-256-GCM `v1:` envelope of credential secrets under
-// `DORIC_CREDENTIAL_KEY`. Change both or neither.
+// The AES-256-GCM `v1:` envelope of credential secrets under
+// `DORIC_CREDENTIAL_KEY`: the envelope 1.x wrote, byte for byte; no copy is
+// left elsewhere.
 
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 

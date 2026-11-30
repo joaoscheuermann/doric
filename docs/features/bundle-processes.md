@@ -2,7 +2,7 @@
 
 - Status: `accepted` (phases 0–3 built; phase 3 closed by the owner's decision
   A75 with T8, AC3.6 and the host and desktop end-to-end tests on `postgres`
-  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S85a built (S85a not yet
+  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S85b built (S85b not yet
   committed), the host booting on `sqlite` since S84, see "Phase 4"; phases
   5–8 to come)
 
@@ -596,8 +596,7 @@ Phase 1 adds:
   `notifications.observations/v1`, `papercraft.cache/v1`,
   `doric.window.hooks/v1`, `doric.network/v1` and `doric.elements/v1`.
   `storage/v1`, `storage.backend/v1`, `secrets.backend/v1` and
-  `core.event-hooks/v1` take the temporary shape of the spec's "Storage until
-  phase 4". The platform's in `packages/bundle/proto/doric/`,
+  `core.event-hooks/v1` are deleted with their protos (S85a and S85b). The platform's in `packages/bundle/proto/doric/`,
   each bundle's in its `proto/doric/`, including
   `bundles/features/files/proto/doric/files/v1/files.proto` (`FilesService`)
   and the eight public `api.<resource>/v1` in
@@ -1123,8 +1122,8 @@ before the platform starts. The `required` contracts and bundles, a missing
 runtime among them, are checked only once the bundle processes started: a
 missing one is the platform's `structuralFault`, and the host does the same
 after `platform.shutdown()`, failing at the stage last set. Only when nothing
-is missing does the platform enter `database_client` and read the storage
-identity, before `beforeListen`. A bundle process's lines reach the host log through
+is missing does the platform read the storage identity through
+`storage.kv/v1` (with `platformKeys`), before `beforeListen`. A bundle process's lines reach the host log through
 `log/v1` (component `bundles`) and are not ordered against the host's own
 lines. `project.json` stages with `stage --dev <dir> --all bundles`,
 `composition.json` has no `resident` list, and `compose.yaml` gives
@@ -2309,6 +2308,34 @@ Also: `runtime`'s `tests/domain/storage-health.test.ts` is deleted (it tested
 covers the threshold), and `benchmarks/proto-codec/src/messages.ts` carries a
 local copy of `commitBatchSchema`. The four failures of `bundle-threads`'
 `delegated-turn.test.ts` exist before S85a. Open: spec Q43.
+
+Slice S85b (spec version 6.82; S85a committed in `1e4d34b4`, S85b not yet
+committed) deletes the `postgres` bundle, Prisma (`prisma.config.ts`, the
+`npx prisma generate` of the `.Dockerfile`, CI's step "Apply Doric test
+migrations") and the v1 storage family: `storage/v1`, `storage.backend/v1`
+and `secrets.backend/v1` with their `.proto` files,
+`packages/bundle/src/contracts/basic/storage.ts`, and from `packages/storage`
+`batch.ts`, `cursor.ts`, `errors.ts`, `keys.ts`, the v1 adapters of
+`storage/rpc` (the export `./rpc`; `./rpc/chunks` stays) and the v1
+conformance kit (the export `./conformance`), with `keys.test.ts` and
+`index-parity.test.ts`. The platform reads the storage identity only through
+`platformKeys`: `readStorageIdentity` and the stage `database_client` are
+gone, and without `platformKeys` catalog `Get` answers no `storage`. The 22
+1.x migrations move, byte for byte, to
+`app/backend/doric-host/tests/fixtures/postgres-v1/migrations/` (Prisma's
+`migration_lock.toml` is deleted), where the 1.x tests apply them on plain
+`pg`; CI keeps PostgreSQL only for "Run Doric tests", and `package-lock.json`
+loses Prisma's tree and stale entries. Decisions (coordinator, deviations from
+the spec): `IndexScalar` moves to `storage`'s `client/types.ts` and the tuple
+code to the internal `conformance/v2/tuple.ts`, since the v2 kit used
+`keys.ts`; `keyed.ts`' TypeScript parity case of T4.23 goes with
+`index-parity.test.ts`, and `proto-codec` gets a local tuple encoder;
+`stage7-migration.test.ts` reads the 1.x tables with SQL and loses its paged
+reads, which tested `postgres`' own index computation; S86–S89 seed their 1.x
+source data with the same helper; `runtime`'s adapter-capture live recorder,
+which loaded files that no longer exist, is deleted with its live case, the
+replay cases kept; `defineStorageType` stays (its users read `xType.type`),
+while `runtimeStorageTypes` is deleted.
 
 ## Evolution
 
@@ -3702,8 +3729,8 @@ sandbox pool` then `Sandbox pool configured` with the `logSandboxPool`
   the sink's `EventSinkService`; `migrate` and Compose run `init`; T8 is to be
   run by the owner on `sqlite`; RK22 on `sqlite` recorded, report-only.
 - 2026-11-30: phase 4, slice S85a, of
-  [the spec](../designs/grpc-processes.md) (version 6.81, A87), not yet
-  committed; S84 committed in `4a8802ec`. S85a removes every use of the v1
+  [the spec](../designs/grpc-processes.md) (version 6.81, A87), committed in
+  `1e4d34b4`; S84 committed in `4a8802ec`. S85a removes every use of the v1
   storage family outside `postgres`: `core`'s storage facade, registry and
   validator and `createSecrets` are deleted (`core`'s credentials use
   `CredentialRecords`), `storage/memory` is deleted, `storage/rpc` loses
@@ -3717,3 +3744,14 @@ sandbox pool` then `Sandbox pool configured` with the `logSandboxPool`
   backend adapters and the v1 kit go with `memory`, covered by `postgres`'
   suites. Open: spec Q43 (`ready` committed before the turn's
   `queue.updated`).
+- 2026-11-30: phase 4, slice S85b, of
+  [the spec](../designs/grpc-processes.md) (version 6.82), not yet committed;
+  S85a committed in `1e4d34b4`. S85b deletes the `postgres` bundle, Prisma and
+  the v1 storage family (`storage/v1`, `storage.backend/v1`,
+  `secrets.backend/v1`, `storage`'s `keys`, `batch`, `cursor` and `errors`
+  helpers, the v1 adapters of `storage/rpc` and the v1 conformance kit); the
+  identity comes only through `platformKeys`; the 1.x migrations become
+  fixtures of the host's 1.x tests, which run on plain `pg`. Deviations: the
+  v2 kit's own `tuple.ts` and `IndexScalar` in `client/types.ts` (`keys.ts` had
+  other importers), `stage7`'s paged reads and `keyed.ts`' T4.23 parity case
+  removed, the adapter-capture recorder deleted, `defineStorageType` kept.

@@ -56,7 +56,6 @@
         "sqlite:compile",
         {
           "projects": [
-            "bundle-postgres",
             "bundle-files",
             "bundle-web",
             "bundle-git",

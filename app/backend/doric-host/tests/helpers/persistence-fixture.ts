@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 
-import { PrismaPg } from '@prisma/adapter-pg';
 import pg from 'pg';
-import { PrismaClient } from 'postgres/testing';
 
-/** The migrations belong to the `postgres` bundle, which owns the schema. */
+/**
+ * 1.x's Prisma migration chain, kept byte-identical as test data after the
+ * `postgres` bundle was deleted (S85b, Q3): one `<name>/migration.sql` per
+ * directory, applied in name order. It is a path relative to the repository
+ * root, which is where the host's tests run.
+ */
 export const migrationDirectory =
-  'bundles/foundation/postgres/prisma/migrations';
+  'app/backend/doric-host/tests/fixtures/postgres-v1/migrations';
 
 /** Runs every release even when a dependent resource fails to close. */
 export function cleanupStack() {
@@ -29,115 +32,96 @@ export function cleanupStack() {
   };
 }
 
-interface Connection {
-  connect(): Promise<unknown>;
-  query(sql: string): Promise<unknown>;
-  end(): Promise<unknown>;
+/** What {@link persistenceFixture} accepts besides the connection string. */
+export interface PersistenceFixtureOptions {
+  /**
+   * The SQL to apply after the schema is created. It is run as one
+   * multi-statement query. The default is every `<name>/migration.sql` under
+   * {@link migrationDirectory}, joined in name order: 1.x's full chain.
+   */
+  readonly migration?: () => Promise<string>;
 }
-const defaults = {
-  connect: (connectionString: string): Connection =>
-    new pg.Client({ connectionString, connectionTimeoutMillis: 5000 }),
-  migration: async () => {
-    const migrations = (await readdir(migrationDirectory))
-      .filter((entry) => entry !== 'migration_lock.toml')
-      .sort();
-    return (
-      await Promise.all(
-        migrations.map((entry) =>
-          readFile(`${migrationDirectory}/${entry}/migration.sql`, 'utf8'),
-        ),
-      )
-    ).join('\n');
-  },
+
+/** A fresh 1.x schema, from {@link persistenceFixture}. */
+export interface PersistenceFixture {
+  /**
+   * A connected `pg.Client` whose `search_path` is {@link schema}, for the
+   * test's own reads and seeds. It is a connection of its own, separate from
+   * the one {@link migrate} uses, so a migration left in an aborted
+   * transaction does not affect it.
+   */
+  readonly client: pg.Client;
+  /** The fixture's schema, `persistence_<32 hex>`, created fresh for this fixture. */
+  readonly schema: string;
+  /** `connectionString` with `options=-c search_path=<schema>`, which selects the schema. */
+  readonly url: string;
+  /**
+   * Runs `sql` on the fixture's migration connection (the one that applied
+   * `migration`). It resolves with `pg`'s result and rejects with
+   * PostgreSQL's error. A failed transaction stays open until the caller sends
+   * `ROLLBACK`.
+   */
+  migrate(sql: string): Promise<unknown>;
+  /**
+   * Ends both connections and drops the schema `CASCADE`. Every release runs
+   * even if an earlier one fails; if any fail, it rejects with an
+   * `AggregateError` ("Fixture cleanup failed").
+   */
+  close(): Promise<void>;
+}
+
+const connect = (connectionString: string): pg.Client =>
+  new pg.Client({ connectionString, connectionTimeoutMillis: 5000 });
+
+/** 1.x's full chain: every `<name>/migration.sql`, joined in name order. */
+const allMigrations = async (): Promise<string> => {
+  const migrations = (await readdir(migrationDirectory)).sort();
+  return (
+    await Promise.all(
+      migrations.map((entry) =>
+        readFile(`${migrationDirectory}/${entry}/migration.sql`, 'utf8'),
+      ),
+    )
+  ).join('\n');
 };
 
 /**
- * {@link persistenceFixture}'s resources in a fresh database of their own
- * instead of a schema: the platform's `postgres` process reads the `public`
- * schema of `DORIC_DATABASE_URL`, so a fixture it serves needs a database.
- * Same `migration` option and the same answer, `url` naming the database.
+ * Creates a fresh schema in the database of `connectionString` (the test's
+ * `DORIC_TEST_DATABASE_URL`) and applies `options.migration` to it. It owns
+ * only that schema and its two connections.
+ *
+ * If setup fails, whatever was created is released first. The promise then
+ * rejects with the setup error, or with an `AggregateError` ("Fixture setup
+ * and cleanup failed") of the setup error and the cleanup error when cleanup
+ * fails too. Connecting times out after 5 s.
  */
-export async function databaseFixture(
-  connectionString: string,
-  overrides: Pick<Partial<typeof defaults>, 'migration'> = {},
-) {
-  const migration = overrides.migration ?? defaults.migration;
-  const cleanup = cleanupStack();
-  try {
-    const name = `persistence_${randomUUID().replaceAll('-', '')}`;
-    const admin = defaults.connect(connectionString);
-    cleanup.defer(() => admin.end());
-    await admin.connect();
-    await admin.query(`CREATE DATABASE "${name}"`);
-    cleanup.defer(() => admin.query(`DROP DATABASE "${name}" WITH (FORCE)`));
-    const url = new URL(connectionString);
-    url.pathname = `/${name}`;
-    const sql = defaults.connect(url.toString());
-    cleanup.defer(() => sql.end());
-    await sql.connect();
-    await sql.query(await migration());
-    const client = () => {
-      const database = new PrismaClient({
-        adapter: new PrismaPg({ connectionString: url.toString() }),
-      });
-      cleanup.defer(() => database.$disconnect());
-      return database;
-    };
-    return {
-      database: client(),
-      second: client(),
-      url: url.toString(),
-      migrate: (statements: string) => sql.query(statements),
-      close: () => cleanup.close(),
-    };
-  } catch (error) {
-    try {
-      await cleanup.close();
-    } catch (cleanupError) {
-      throw new AggregateError(
-        [error, cleanupError],
-        'Fixture setup and cleanup failed',
-        { cause: cleanupError },
-      );
-    }
-    throw error;
-  }
-}
-
-/** Owns only its fresh schema and connections, including partial setup failures. */
 export async function persistenceFixture(
   connectionString: string,
-  overrides: Partial<typeof defaults> = {},
-) {
-  const boundary = { ...defaults, ...overrides };
+  options: PersistenceFixtureOptions = {},
+): Promise<PersistenceFixture> {
+  const migration = options.migration ?? allMigrations;
   const cleanup = cleanupStack();
   try {
     const schema = `persistence_${randomUUID().replaceAll('-', '')}`;
-    const admin = boundary.connect(connectionString);
+    const admin = connect(connectionString);
     cleanup.defer(() => admin.end());
     await admin.connect();
     await admin.query(`CREATE SCHEMA "${schema}"`);
     cleanup.defer(() => admin.query(`DROP SCHEMA "${schema}" CASCADE`));
     const url = new URL(connectionString);
     url.searchParams.set('options', `-c search_path=${schema}`);
-    const sql = boundary.connect(url.toString());
+    const sql = connect(url.toString());
     cleanup.defer(() => sql.end());
     await sql.connect();
-    await sql.query(await boundary.migration());
-    const client = () => {
-      const database = new PrismaClient({
-        adapter: new PrismaPg({ connectionString: url.toString() }, { schema }),
-      });
-      cleanup.defer(() => database.$disconnect());
-      return database;
-    };
+    await sql.query(await migration());
+    const client = connect(url.toString());
+    cleanup.defer(() => client.end());
+    await client.connect();
     return {
-      database: client(),
-      second: client(),
-      /** The fixture schema and a connection string that selects it. */
+      client,
       schema,
       url: url.toString(),
-      migrate: (migration: string) => sql.query(migration),
+      migrate: (statements: string) => sql.query(statements),
       close: () => cleanup.close(),
     };
   } catch (error) {

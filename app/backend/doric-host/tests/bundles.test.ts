@@ -347,8 +347,8 @@ void test('the shipped composition names no postgres and gives storage/v2 to sql
   assert.ok(!JSON.stringify(shipped).includes('postgres'));
   assert.deepEqual(shipped.providers, { 'storage/v2': 'sqlite' });
 
-  // The enabled bundles' manifests name none of phase 3's storage contracts
-  // (Q7: the `postgres` bundle itself goes with S85b).
+  // The enabled bundles' manifests name none of phase 3's storage contracts,
+  // which S85b deleted with the `postgres` bundle.
   const removed = [
     'storage/v1',
     'storage.backend/v1',

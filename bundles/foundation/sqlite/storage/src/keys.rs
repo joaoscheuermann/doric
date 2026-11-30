@@ -1,6 +1,7 @@
 //! The tuple encoding of the layout's keys (spec, "The layout"), a port of
-//! `encodeIndexKey` and `decodeIndexKey` (`packages/storage/src/keys.ts:88-104`),
-//! so a query keeps today's order.
+//! 1.x's index-key encoding, so a query keeps 1.x's order. The `storage/v2`
+//! conformance kit's `encodeTuple` (`packages/storage/src/conformance/v2/tuple.ts`)
+//! must agree with it byte for byte.
 
 use doric_bundle::ContractError;
 
@@ -13,7 +14,7 @@ pub enum Element {
     String(String),
 }
 
-/// The bytes of `tuple`, `encodeIndexKey`'s encoding (`packages/storage/src/keys.ts:96`):
+/// The bytes of `tuple`, 1.x's index-key encoding (the kit's `encodeTuple`):
 /// null 0x01, false 0x02, true 0x03, number 0x04 + the 8 big-endian bytes of
 /// the IEEE-754 double (-0 as 0) with every bit flipped when negative and only
 /// the sign bit flipped otherwise, string 0x05 + UTF-8 with 0x00 escaped as
@@ -53,7 +54,7 @@ const SIGN: u64 = 1 << 63;
 
 fn encode_number(number: f64, out: &mut Vec<u8>) -> Result<(), ContractError> {
     if !number.is_finite() {
-        // As JavaScript writes the number in `keys.ts`'s message.
+        // As JavaScript writes the number in 1.x's message.
         let written = if number.is_nan() {
             "NaN"
         } else if number > 0.0 {
@@ -167,7 +168,7 @@ pub struct Range {
     pub lte: Option<Element>,
 }
 
-/// `keyBounds` (`packages/storage/src/keys.ts:285-319`): the bytes
+/// 1.x's index-key bounds: the bytes
 /// `[lower, upper)` of the value tuples a query selects, compared with an
 /// index entry's tuple after its `("idx", type, name)` prefix. With `p` =
 /// [`encode`]`(equals)`: `lower` is `p ‖ encode([gt]) ‖ 0xFF` with `gt`,

@@ -29,8 +29,8 @@ import {
 } from 'bundle/contracts/gen/doric/storage/kv/v1/kv_pb.js';
 
 import type { Storage, StoragePage, StorageQuery } from '../../client/types.js';
-import { decodeIndexKey, encodeIndexKey } from '../../keys.js';
 import { type Kv, kvLimits } from '../../kv.js';
+import { decodeTuple, encodeTuple } from './tuple.js';
 
 /**
  * An `assert.rejects` matcher: answers `true` for a `ContractError` of
@@ -176,7 +176,7 @@ interface IndexEntry {
   readonly index: string;
   /**
    * The tuple's bytes after `("idx", type, index)`: the index values, and
-   * the document id for a non-unique index, as `encodeIndexKey` encodes
+   * the document id for a non-unique index, as `encodeTuple` encodes
    * them.
    */
   readonly values: Uint8Array;
@@ -198,7 +198,7 @@ export const indexKeys = async (
   const bundle = encoder.encode(`${bundleId}/`);
   const start = concat(
     bundle,
-    encodeIndexKey(type === undefined ? ['idx'] : ['idx', type]),
+    encodeTuple(type === undefined ? ['idx'] : ['idx', type]),
   );
   const entries = await rangeAll(
     kv,
@@ -209,7 +209,7 @@ export const indexKeys = async (
 
   return entries.map(({ key, value }) => {
     const tuple = key.subarray(bundle.length);
-    const [, entryType, index] = decodeIndexKey(tuple);
+    const [, entryType, index] = decodeTuple(tuple);
 
     if (typeof entryType !== 'string' || typeof index !== 'string') {
       throw new ContractError(
@@ -222,7 +222,7 @@ export const indexKeys = async (
       key,
       type: entryType,
       index,
-      values: tuple.slice(encodeIndexKey(['idx', entryType, index]).length),
+      values: tuple.slice(encodeTuple(['idx', entryType, index]).length),
       value,
     };
   });

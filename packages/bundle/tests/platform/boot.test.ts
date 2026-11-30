@@ -1,9 +1,8 @@
 // The platform's boot pieces (spec `docs/designs/grpc-processes.md`, Flows →
 // "Boot", section 7 "Host shutdown"; slice S61a): `doric.startup/v1` served
 // in process over `PlatformOptions.startup`, the `doric` caller and
-// `runHostHook`, `beforeListen` and `beforeStop`, `hostPart`,
-// `structuralFault`, and the `database_client` stage before the storage
-// identity read. Each test boots a platform of fixture processes
+// `runHostHook`, `beforeListen` and `beforeStop`, `hostPart` and
+// `structuralFault`. Each test boots a platform of fixture processes
 // (`tests/support/scripted-host.ts`, at most four alive at once, A67) over a
 // real router; `core` runs the `serve-hooks` fixture where a test runs a
 // hook. Every platform is shut down in `after`.
@@ -15,7 +14,6 @@ import test, { describe } from 'node:test';
 import { ContractError } from '../../src/contracts/error.js';
 import { file_doric_hooks_v1_hooks } from '../../src/contracts/gen/doric/hooks/v1/hooks_pb.js';
 import { file_doric_settings_v1_settings } from '../../src/contracts/gen/doric/settings/v1/settings_pb.js';
-import { file_doric_storage_backend_v1_backend } from '../../src/contracts/gen/doric/storage/backend/v1/backend_pb.js';
 import { file_doric_tools_v1_tools } from '../../src/contracts/gen/doric/tools/v1/tools_pb.js';
 import { createCatalogIndex } from '../../src/platform/catalog-index.js';
 import { runHostHook, type StartupSink } from '../../src/platform/index.js';
@@ -30,13 +28,12 @@ import {
   within,
 } from '../support/scripted-host.js';
 
-/** The fixtures' contracts, `hooks/v1` and `storage.backend/v1`. */
+/** The fixtures' contracts and `hooks/v1`. */
 const bootIndex = () =>
   createCatalogIndex([
     file_doric_tools_v1_tools,
     file_doric_settings_v1_settings,
     file_doric_hooks_v1_hooks,
-    file_doric_storage_backend_v1_backend,
   ]);
 
 /** `core` as the `serve-hooks` provider of `hooks/v1`. */
@@ -47,11 +44,6 @@ const hooksCore: Readonly<Record<string, Script>> = {
 const startStep: FixtureBundle = {
   mode: 'start-step',
   requires: ['hooks/v1@^1.0.0'],
-};
-
-const storageProvider: FixtureBundle = {
-  mode: 'serve-storage-identity',
-  provides: ['storage.backend/v1@1.0.0'],
 };
 
 /** What a {@link StartupSink} was told, in order. */
@@ -229,16 +221,14 @@ describe('doric.startup/v1 and runHostHook through beforeListen', () => {
 // beforeListen
 
 describe('beforeListen', () => {
-  test('runs after every scheduled bundle is active and the identity was read, before the public port accepts a connection', async (t) => {
+  test('runs after every scheduled bundle is active, before the public port accepts a connection', async (t) => {
     const port = await freePort();
     const seen: {
       states: Record<string, string | undefined>;
-      identityReads: number;
       accepting: boolean;
     }[] = [];
     let host: BootingPlatform | undefined;
     const bundles = {
-      storage: storageProvider,
       app: { mode: 'alive' } as const,
     };
 
@@ -250,12 +240,8 @@ describe('beforeListen', () => {
 
         seen.push({
           states: Object.fromEntries(
-            ['core', 'storage', 'app'].map((id) => [
-              id,
-              diagnostics?.state(id),
-            ]),
+            ['core', 'app'].map((id) => [id, diagnostics?.state(id)]),
           ),
-          identityReads: host?.log.countOf('storage', 'identity:doric') ?? -1,
           accepting: await accepts(port),
         });
       },
@@ -265,8 +251,7 @@ describe('beforeListen', () => {
 
     assert.deepEqual(seen, [
       {
-        states: { core: 'active', storage: 'active', app: 'active' },
-        identityReads: 1,
+        states: { core: 'active', app: 'active' },
         accepting: false,
       },
     ]);
@@ -394,12 +379,11 @@ describe('hostPart', () => {
 // structuralFault
 
 describe('structuralFault', () => {
-  test('a required bundle and the provider of a required contract quarantined at the boot: the fault names them, no identity read, no beforeListen, no public port, and startPlatform resolves', async (t) => {
+  test('a required bundle and the provider of a required contract quarantined at the boot: the fault names them, no beforeListen, no public port, and startPlatform resolves', async (t) => {
     let listened = false;
     const env = bootPlatform(
       t,
       {
-        storage: storageProvider,
         settings: { mode: 'activate-fails', provides: ['settings/v1@1.0.0'] },
         broken: { mode: 'activate-fails' },
       },
@@ -420,40 +404,8 @@ describe('structuralFault', () => {
       platform.structuralFault,
       'structural providers unavailable: settings/v1, broken',
     );
-    assert.equal(env.log.countOf('storage', 'identity:doric'), 0);
     assert.equal(listened, false);
     assert.equal(platform.publicPort, undefined);
     assert.deepEqual(env.exits, []);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// database_client
-
-describe('the database_client stage', () => {
-  test('is told to the sink before the identity read; a failing Identity rejects startPlatform after it, with the call code', async (t) => {
-    let host: BootingPlatform | undefined;
-    const readsAtStage: number[] = [];
-    const { sink, records } = recordingSink((name) => {
-      if (name === 'database_client') {
-        readsAtStage.push(host?.log.countOf('storage', 'identity:doric') ?? -1);
-      }
-    });
-
-    host = bootPlatform(
-      t,
-      {
-        storage: { ...storageProvider, mode: 'identity-fails' },
-        app: { mode: 'alive' },
-      },
-      { index: bootIndex(), startup: sink },
-    );
-
-    const outcome = await rejectionOf(host.booting, 'startPlatform to settle');
-
-    assertContractError(outcome, 'limit_exceeded');
-    assert.deepEqual(records, [{ stage: 'database_client' }]);
-    assert.deepEqual(readsAtStage, [0]);
-    assert.equal(host.log.countOf('storage', 'identity:doric'), 1);
   });
 });

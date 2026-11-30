@@ -9,10 +9,6 @@ import {
 } from './basic/common.js';
 import type { Keybinding, MenuItem } from './basic/menus.js';
 import { keybindingSchema, menuItemSchema } from './basic/menus.js';
-import {
-  type StorageIdentity,
-  storageIdentitySchema,
-} from './basic/storage.js';
 import type { ElementConstructor } from './basic/ui.js';
 import type { OpenWindowRequest } from './basic/windows.js';
 import { openWindowRequestSchema } from './basic/windows.js';
@@ -26,6 +22,24 @@ import type { Disposable } from './context.js';
 import { defineHook, definePlatformHooks, ref } from './define.js';
 import type { Environment } from './ids.js';
 import type { JsonObject } from './types.js';
+
+/**
+ * The host's storage identity: which host a store belongs to and the
+ * generation of that store. It accepts exactly `{ hostId, storageGeneration }`:
+ * `hostId` is a UUID string and `storageGeneration` is a positive integer.
+ * Any other key, or a missing one, is refused (`.strict()`). The platform
+ * reads it only through `platformKeys` (`doric/("meta","identity")`, Q8). It
+ * reaches bundles as `storage` in the distribution and catalog answers, and is
+ * absent when the platform has no `platformKeys`.
+ */
+export const storageIdentitySchema = z
+  .object({
+    hostId: z.uuid(),
+    storageGeneration: z.number().int().positive(),
+  })
+  .strict();
+
+export type StorageIdentity = z.output<typeof storageIdentitySchema>;
 
 // Platform hooks ------------------------------------------------------------
 

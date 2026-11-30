@@ -7,8 +7,8 @@
 // started in this process with `startBundle` and raw gRPC clients carrying an
 // instance's token; no fixture process is spawned. The second part boots a
 // platform of fixture processes (`tests/support/scripted-host.ts`, at most
-// four alive at once, A67) whose fixtures call the services and serve
-// `storage.backend/v1`'s `Identity`; every platform is shut down in `after`.
+// four alive at once, A67) whose fixtures call the services; every platform
+// is shut down in `after`.
 
 import assert from 'node:assert/strict';
 import test, { describe, type TestContext } from 'node:test';
@@ -64,7 +64,6 @@ import {
   StartupService,
 } from '../../src/contracts/gen/doric/platform/startup/v1/startup_pb.js';
 import { file_doric_settings_v1_settings } from '../../src/contracts/gen/doric/settings/v1/settings_pb.js';
-import { file_doric_storage_backend_v1_backend } from '../../src/contracts/gen/doric/storage/backend/v1/backend_pb.js';
 import { file_doric_tools_v1_tools } from '../../src/contracts/gen/doric/tools/v1/tools_pb.js';
 import { fromConnectError } from '../../src/contracts/status.js';
 import {
@@ -95,10 +94,8 @@ import {
 import { startBundle } from '../../src/sdk/host/index.js';
 import { resolveCallHost, resolveReplayHost } from '../support/call-routes.js';
 import {
-  bootPlatform,
   type FixtureBundle,
   fixtureIndex,
-  isAlive,
   resolveHost,
   setupPlatform,
   sleep,
@@ -832,7 +829,10 @@ describe('doric.catalog/v1 Descriptors', () => {
     assert.ok(bytes.length > maxChunkBytes, `the set is ${bytes.length} bytes`);
     assert.ok(chunks.length >= 2, `${chunks.length} chunk(s)`);
     assertChunkSizes(chunks);
-    assert.deepEqual(sortedNames(files), sortedProtoNames(index.registry.files));
+    assert.deepEqual(
+      sortedNames(files),
+      sortedProtoNames(index.registry.files),
+    );
     assertImportsFirst(files);
     assert.equal(
       files.find(({ name }) => name === bulky.proto.name)?.messageType[0]?.field
@@ -1094,19 +1094,6 @@ describe('doric.startup/v1', () => {
 // Through startPlatform (fixture processes)
 
 const describer: FixtureBundle = { mode: 'describe-platform' };
-const storageProvider: FixtureBundle = {
-  mode: 'serve-storage-identity',
-  provides: ['storage.backend/v1@1.0.0'],
-};
-/** `fixtureHostId` of `tests/fixtures/scripted/main.ts`, generation 3. */
-const fixtureStorage = 'storage:6f1c2a4e-8b3d-4c5e-9f7a-1b2c3d4e5f60:3';
-
-const storageIndex = () =>
-  createCatalogIndex([
-    file_doric_tools_v1_tools,
-    file_doric_settings_v1_settings,
-    file_doric_storage_backend_v1_backend,
-  ]);
 
 /** The `describe-platform` lines of `bundleId`, once it logged `described`. */
 const describedBy = async (
@@ -1143,7 +1130,7 @@ describe('the platform services of startPlatform', () => {
     );
   });
 
-  test('without a storage.backend/v1 provider, catalog Get answers no storage', async (t) => {
+  test('without platformKeys, catalog Get answers no storage', async (t) => {
     const env = await setupPlatform(t, { app: describer });
     const lines = await describedBy(env.log, 'app');
 
@@ -1153,37 +1140,7 @@ describe('the platform services of startPlatform', () => {
     );
   });
 
-  test('reads the storage identity once under the caller doric, and catalog Get answers it from then on', async (t) => {
-    const bundles = {
-      storage: storageProvider,
-      app: { mode: 'alive' } as const,
-    };
-    const env = await setupPlatform(t, bundles, { index: storageIndex() });
-
-    assert.deepEqual(
-      env.log
-        .eventsOf('storage')
-        .filter((event) => event.startsWith('identity:')),
-      ['identity:doric'],
-    );
-
-    // A new generation of `app`, started after the boot, describes the
-    // platform; the publish does not read the identity again.
-    env.scripts.app = describer;
-    env.digests.set('app', 'v2');
-
-    await within(env.platform.publish(resolveHost(bundles)), 'the publish');
-
-    const lines = await describedBy(env.log, 'app');
-
-    assert.deepEqual(
-      lines.filter((line) => line.startsWith('storage')),
-      [fixtureStorage],
-    );
-    assert.equal(env.log.countOf('storage', 'identity:doric'), 1);
-  });
-
-  test("a bundle process reads doric.catalog/v1 Descriptors: the staged and platform files, imports first, in chunks of at most 1 MiB, equal bytes at each call", async (t) => {
+  test('a bundle process reads doric.catalog/v1 Descriptors: the staged and platform files, imports first, in chunks of at most 1 MiB, equal bytes at each call', async (t) => {
     const env = await setupPlatform(t, {
       app: { mode: 'read-descriptors' },
     });
@@ -1255,35 +1212,5 @@ describe('the platform services of startPlatform', () => {
         );
       }
     }
-  });
-
-  test('a failing Identity makes startPlatform reject with its error, leaving nothing running', async (t) => {
-    const env = bootPlatform(
-      t,
-      {
-        storage: { ...storageProvider, mode: 'identity-fails' },
-        app: { mode: 'alive' },
-      },
-      { index: storageIndex() },
-    );
-    const outcome = await within(
-      env.booting.then(
-        () => undefined,
-        (error: unknown) => error,
-      ),
-      'startPlatform to settle',
-    );
-
-    assert.ok(
-      outcome instanceof ContractError,
-      `expected a ContractError: ${String(outcome)}`,
-    );
-    assert.equal(outcome.code, 'limit_exceeded');
-    assert.match(outcome.message, /fixture identity failed/);
-    assert.equal(env.log.countOf('storage', 'identity:doric'), 1);
-    await until(
-      () => env.log.pids().every((pid) => !isAlive(pid)),
-      'every fixture process to end',
-    );
   });
 });

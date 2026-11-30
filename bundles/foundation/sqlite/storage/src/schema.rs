@@ -1,7 +1,7 @@
 //! A bundle's registered descriptors (A81): the pool of a descriptor set and
 //! the storage types it declares ([`pool`], [`declarations`]), and the index
 //! values of a stored value, decoded with them, in protobuf's JSON form, read
-//! as `indexValues` reads them (`packages/storage/src/keys.ts:246`).
+//! as 1.x's `postgres` read them.
 
 mod declarations;
 
@@ -131,8 +131,8 @@ pub fn json_form(
         })
 }
 
-/// One element per field of `fields` (dotted JSON names), as `indexValues` takes them
-/// (`keys.ts:246`): each `.`-separated segment steps into an object's own key or,
+/// One element per field of `fields` (dotted JSON names), as 1.x's `postgres`
+/// took them: each `.`-separated segment steps into an object's own key or,
 /// when it is `0` or a decimal without a leading zero, into an array's element; a
 /// missing path or `null` is `Null`; a string, number or boolean is itself.
 ///
@@ -165,7 +165,7 @@ pub fn index_values(
         .collect()
 }
 
-/// The value at `field`'s path, as `resolvePointer` finds it (`keys.ts:218`).
+/// The value at `field`'s path, as 1.x's `resolvePointer` found it.
 fn resolve<'a>(json: &'a Json, field: &str) -> Option<&'a Json> {
     field
         .split('.')

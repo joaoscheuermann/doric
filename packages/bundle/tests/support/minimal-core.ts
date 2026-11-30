@@ -29,7 +29,7 @@ export interface MinimalCoreOptions {
   readonly id?: string;
   readonly version?: string;
   readonly provides?: readonly MinimalContract[];
-  /** Manifest `requires` entries, such as `storage.backend/v1@^1.0.0`. */
+  /** Manifest `requires` entries, such as `storage/v2@^2.0.0`. */
   readonly requires?: readonly string[];
   readonly failActivate?: boolean;
   /** Per-handler deadline; the default mirrors a production-like 10 s. */

@@ -149,8 +149,6 @@ export interface Script {
     | 'watch-demo'
     | 'describe-platform'
     | 'read-descriptors'
-    | 'serve-storage-identity'
-    | 'identity-fails'
     | 'serve-hooks'
     | 'start-step'
     | 'start-step-fails'

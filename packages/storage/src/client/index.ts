@@ -28,11 +28,11 @@ import {
 } from 'bundle/contracts/gen/doric/storage/v2/storage_pb.js';
 import type { HostContext } from 'bundle/host';
 
-import type { IndexScalar } from '../keys.js';
 import { clientFailure, connectOptionsOf } from './call.js';
 import type {
   CommitBatch,
   DocumentKey,
+  IndexScalar,
   Storage,
   StorageHealth,
   StoragePage,

@@ -49,7 +49,7 @@ import {
   service,
 } from '../../src/contracts/gen/doric/platform/v1/options_pb.js';
 import { file_doric_regions_v1_regions } from '../../src/contracts/gen/doric/regions/v1/regions_pb.js';
-import { file_doric_storage_v1_storage } from '../../src/contracts/gen/doric/storage/v1/storage_pb.js';
+import { file_doric_storage_v2_storage } from '../../src/contracts/gen/doric/storage/v2/storage_pb.js';
 import { file_doric_tools_v1_tools } from '../../src/contracts/gen/doric/tools/v1/tools_pb.js';
 import { createCatalogIndex } from '../../src/platform/catalog-index.js';
 
@@ -225,20 +225,20 @@ describe('the catalog index over the generated files', () => {
 
   test('methods are classified by their streaming shape', () => {
     const index = createCatalogIndex([
-      file_doric_storage_v1_storage,
+      file_doric_storage_v2_storage,
       file_doric_models_v1_models,
     ]);
 
     assert.equal(
-      index.method('/doric.storage.v1.StorageService/Health')?.kind,
+      index.method('/doric.storage.v2.StorageService/Health')?.kind,
       'unary',
     );
     assert.equal(
-      index.method('/doric.storage.v1.StorageService/Get')?.kind,
+      index.method('/doric.storage.v2.StorageService/Get')?.kind,
       'server_stream',
     );
     assert.equal(
-      index.method('/doric.storage.v1.StorageService/Commit')?.kind,
+      index.method('/doric.storage.v2.StorageService/Commit')?.kind,
       'client_stream',
     );
     assert.equal(
@@ -250,7 +250,7 @@ describe('the catalog index over the generated files', () => {
   test('a resumable stream reads resumable; a stream without the option does not', () => {
     const index = createCatalogIndex([
       file_doric_regions_v1_regions,
-      file_doric_storage_v1_storage,
+      file_doric_storage_v2_storage,
     ]);
     const watch = index.method('/doric.regions.v1.RegionsService/Watch');
 
@@ -258,7 +258,7 @@ describe('the catalog index over the generated files', () => {
     assert.equal(watch.resumable, true);
     assert.equal(watch.contract.environment, 'CLIENT');
     assert.equal(
-      index.method('/doric.storage.v1.StorageService/Get')?.resumable,
+      index.method('/doric.storage.v2.StorageService/Get')?.resumable,
       false,
     );
   });
@@ -306,7 +306,7 @@ describe('the catalog index over the generated files', () => {
     const index = createCatalogIndex([
       file_doric_tools_v1_tools,
       file_doric_models_v1_models,
-      file_doric_storage_v1_storage,
+      file_doric_storage_v2_storage,
     ]);
     const paths = [
       '/doric.tools.v1.ToolsService/Catalog',

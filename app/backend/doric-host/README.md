@@ -3,7 +3,7 @@
 The Doric host is the self-hosted backend that runs your agents. It gives each
 **Project** its own sandbox (files, Git, terminal, web), runs every **Thread**
 of that Project as an independent conversation, persists every prompt, event
-and provider history in PostgreSQL, and exposes REST and Socket.IO so the
+and provider history in the `sqlite` engine's file, and exposes REST and Socket.IO so the
 desktop app, scripts and other clients can drive it. Read this if you deploy
 the host, integrate with its API, or change the kernel.
 
@@ -186,15 +186,16 @@ dist/storage-migrate.mjs init` writes a fresh identity and layout marker into
   the store at `DORIC_STORAGE_PATH`, starting only the staged `sqlite` bundle
   (`DORIC_BUNDLES_PATH`, or `bundles/` beside the script). It exits 0 when the
   marker is already there or once it wrote it, and 2, writing nothing, when the
-  store holds keys without a marker or `DORIC_POSTGRES_USER` or
-  `DORIC_DATABASE_URL` is set; it never clears a store. A host started on a
+  store holds keys without a marker or a 1.x database is configured (see
+  "Upgrading from 1.x", S89); it never clears a store. A host started on a
   store without the marker logs `Bundle recovery mode` with the reason
   `Storage is not migrated: run storage-migrate.mjs` and exits 1.
 - `migrate` runs `node app/backend/doric-host/dist/storage-migrate.mjs init`
   after `build`, and is never cached. Since S84 the host boots on the `sqlite`
-  store; `prisma migrate deploy` with [`prisma.config.ts`](prisma.config.ts)
-  only prepares the 1.x PostgreSQL database the migration's tests read (CI
-  runs it directly).
+  store; the 1.x migration's
+  tests apply the 1.x SQL of
+  [`tests/fixtures/postgres-v1/migrations/`](tests/fixtures/postgres-v1/migrations/)
+  themselves.
 - `serve` and `run` build, then run
   `node app/backend/doric-host/dist/src/index.js`.
 - `test` compiles the host and its tests into `dist-tests/` and runs them with
@@ -260,9 +261,9 @@ The host process reads the listener and log variables
 `DORIC_SANDBOX_PROVIDER`, the variable the shipped composition names in
 `alternatives.sandbox.env`
 ([`src/lib/bundles/boot.ts`](src/lib/bundles/boot.ts)). Every host part of
-every bundle, `postgres` and `core` among them, runs in its own process,
+every bundle, `sqlite` and `core` among them, runs in its own process,
 which inherits the host's environment and reads its own variables there
-(`DORIC_DATABASE_URL`, `DORIC_CREDENTIAL_KEY`, `DORIC_STORAGE_PATH`, the
+(`DORIC_CREDENTIAL_KEY`, `DORIC_STORAGE_PATH`, the
 `DORIC_SANDBOX_*` variables)
 ([`platform/index.ts`](../../../packages/bundle/src/platform/index.ts)).
 
@@ -273,16 +274,11 @@ which inherits the host's environment and reads its own variables there
   `3000`). `0` binds a random free port, and `Doric listening` logs the port
   the platform bound (`platform.publicPort`). A value whose leading digits are not a port 0–65535 fails
   startup at `network_binding` ([`src/index.ts`](src/index.ts)).
-- `DORIC_DATABASE_URL` (no default): PostgreSQL connection URL. Required: an
-  empty or missing URL fails startup at `database_client`, and an unreachable
-  database fails at its first query, at `credential_activation`
-  ([`postgres/src/prisma.ts`](../../../bundles/foundation/postgres/src/prisma.ts),
-  [`postgres/src/host/start.ts`](../../../bundles/foundation/postgres/src/host/start.ts)).
 - `DORIC_CREDENTIAL_KEY` (no default): the key that encrypts stored credential
   secrets, 32 bytes in standard base64, so exactly 44 characters ending in
   `=`; surrounding whitespace is trimmed, and an empty or whitespace-only
   value counts as missing
-  ([`postgres/src/host/secrets/envelope.ts`](../../../bundles/foundation/postgres/src/host/secrets/envelope.ts)).
+  ([`core/src/host/secrets/envelope.ts`](../../../bundles/foundation/core/src/host/secrets/envelope.ts)).
   A set but malformed key fails every credential read and write with
   `DORIC_CREDENTIAL_KEY must be 32 base64-encoded bytes.`, so startup always
   fails at `credential_activation`. A missing key fails startup there only
@@ -291,14 +287,16 @@ which inherits the host's environment and reads its own variables there
   and it fails every attempt to store a secret
   (`credential_storage_unavailable`,
   `DORIC_CREDENTIAL_KEY is required to store a credential secret.`)
-  ([`postgres/src/host/secrets/backend.ts`](../../../bundles/foundation/postgres/src/host/secrets/backend.ts)).
+  ([`core/src/host/secrets/records.ts`](../../../bundles/foundation/core/src/host/secrets/records.ts)).
   A startup failure logs only its stage, never these messages
   ([`src/index.ts`](src/index.ts)); [Credentials](#credentials-1) describes
   the store and each key state.
-- `DORIC_STORAGE_PATH` (default: the current directory): filesystem the
+- `DORIC_STORAGE_PATH` (default: the current directory): the `sqlite`
+  engine's directory, which must exist and holds `doric.sqlite3`
+  ([Database](#database)), and the filesystem the
   [storage protection](#storage-protection) measures
-  ([`postgres/src/host/storage/health.ts`](../../../bundles/foundation/postgres/src/host/storage/health.ts)).
-  Compose sets `/var/lib/doric/postgresql`.
+  ([`sqlite`](../../../bundles/foundation/sqlite/README.md#the-file)). Compose sets
+  `/var/lib/doric/data`.
 - `DORIC_SANDBOX_PROVIDER` (default `docker`): `docker` or `firecracker`. A
   value that exactly matches one of the alternative's `options` selects it;
   any other value, an empty one included, selects its `default`, `docker`
@@ -464,13 +462,13 @@ latency harness. It is report-only and not run in CI. It copies `dist/bundles`
 to a temporary directory, stages the fixture bundle `rk22-bench`
 (`tests/fixtures/bundles/rk22-bench/`, descriptors built with `npx buf build`),
 writes a copy of `composition.json` with `rk22-bench` added to `enabled`, and
-boots the host platform on a fresh PostgreSQL database through
-`DORIC_DATABASE_URL`. For each operation (`append`, `event`, `put`, `query`)
+boots the host platform on an empty store in a temporary directory
+(`DORIC_STORAGE_PATH`). For each operation (`append`, `event`, `put`, `query`)
 it runs 100 warm-up calls and 1,000 measured calls with 1 KiB payloads through
 the public listener, and prints JSON lines, an environment line first, with
 the p50 and p99. It exits 1 only on an error, refuses `concurrency` and
-`durationMs` until S90, checks that no bundle process is left and drops the
-database. The baseline is in
+`durationMs` until S90, checks that no bundle process is left and removes the
+store. The baseline is in
 [bundle-processes.md](../../../docs/features/bundle-processes.md), "Phase 4:
 latency baseline (RK22)".
 
@@ -483,14 +481,13 @@ composition at `DORIC_COMPOSITION` (both under
 [`composition.json`](composition.json):
 
 - names `core` as the core and enables these 32 bundles, in this order:
-  `transport`, `postgres`, `core`, `host-config`, `files`, `web`, `git`,
+  `transport`, `sqlite`, `core`, `host-config`, `files`, `web`, `git`,
   `threads`, `terminal`, `usage`, `resources`, `screen`, `screen-relay`,
   `runtime`, `default`, `openai`, `openrouter`, `codex`, `claude`,
   `claude-login`, `docker`, `notifications`, `layout`, `account`,
   `workspace`, `settings`, `chat`, `history`, `comments`, `openui`,
   `papercraft` and `mcp`;
-- chooses `postgres` as the provider of `storage.backend/v1` and
-  `secrets.backend/v1`;
+- chooses `sqlite` as the provider of `storage/v2`;
 - requires the contracts `runtime/v2`, `executor/v1`, `sandbox/v1`,
   `models/v1` and `host-config/v1` and the bundle `transport`: the host does
   not serve without an active provider of each
@@ -520,7 +517,7 @@ The kernel runs four kinds of bundle in its own process
 - the bundles the composition lists under `resident`.
 
 In the shipped composition that makes five kernel bundles, in their activation
-order: `postgres` (the foundation), `core`, `host-config`, `screen-relay` and
+order: `sqlite` (the foundation), `core`, `host-config`, `screen-relay` and
 `transport`. The other 27 run in a generation process the kernel forks,
 which inherits the host's environment
 ([`src/lib/bundles/boot.ts`](src/lib/bundles/boot.ts)). How generations are
@@ -552,15 +549,12 @@ In `bundles/foundation/`:
   `doric.api.*` services that the gateway exposes on the public listener; its
   REST routes, Socket.IO namespaces and `doric.network/v1` registration were
   deleted in slice S69.
-- [`postgres`](../../../bundles/foundation/postgres/README.md) provides
-  `storage.backend/v1` and `secrets.backend/v1`, owns the Prisma schema and
-  migrations under
-  [`bundles/foundation/postgres/prisma/`](../../../bundles/foundation/postgres/prisma),
-  and creates the process's one PostgreSQL client on first use
-  ([`postgres/src/host/database.ts`](../../../bundles/foundation/postgres/src/host/database.ts)).
+- [`sqlite`](../../../bundles/foundation/sqlite/README.md) provides `storage/v2`, through which
+  every bundle stores its documents, streams and blobs, and `storage.kv/v1`,
+  which only the platform calls, over one SQLite file ([Database](#database)).
 - [`core`](../../../bundles/foundation/core/README.md) provides the basic
   services, among them `hooks/v1`, `log/v1`, `tools/v1`, `skills/v1`,
-  `settings/v1`, `secrets/v1`, `storage/v1`, `events/v1` and `models/v1`
+  `settings/v1`, `secrets/v1`, `events/v1` and `models/v1`
   ([`core/manifest.json`](../../../bundles/foundation/core/manifest.json)); the
   host SDK registers each bundle's own `src/skills/*/SKILL.md` with
   `skills/v1` from that bundle's process, after its `activate`, in lexical
@@ -712,10 +706,14 @@ In order:
    among them, since `runtime/v2` is required) sets `structuralFault`, and
    the host logs `Bundle recovery mode` with `reason` (component `startup`),
    shuts the platform down and throws `BundleRecoveryError`, so startup fails
-   at the stage last set. Only when nothing is missing and a
-   `storage.backend/v1` provider is active does the platform enter
-   `database_client` and read the storage identity
-   ([`platform/index.ts`](../../../packages/bundle/src/platform/index.ts)).
+   at the stage last set. Before any other bundle activates, the platform
+   checks the platform's keys in `sqlite` (`afterBackends`): a store without
+   the layout marker sets `structuralFault` to `Storage is not migrated: run
+storage-migrate.mjs` (`storage_not_migrated`), which the host logs as
+   `Bundle recovery mode`; otherwise it reads the storage identity and writes
+   the host's heartbeat
+   ([`platform/index.ts`](../../../packages/bundle/src/platform/index.ts),
+   [`storage-keys.ts`](../../../packages/bundle/src/platform/storage-keys.ts)).
 4. Before the public listener binds (the platform's `beforeListen` step),
    the host logs `Bundles loaded` with `bundleCount` (the catalog's active
    entries), `skillCount` (`skills/v1.List`) and `toolCount`
@@ -725,18 +723,11 @@ In order:
    foundation and the core. A step that names a stage runs in it; one that
    names none runs in the stage the previous step left. With the shipped
    composition:
-   - `database_client`: the `core` bundle's start step connects
-     `storage.backend/v1`, and the `postgres` bundle creates its client there,
-     so an empty or missing `DORIC_DATABASE_URL` fails here. It logs
-     `Initializing PostgreSQL client` and then `PostgreSQL client initialized`.
-     It also refuses a database in which the tables `project`, `thread` and
-     `thread_event` all exist and one of them holds a row; a check query that
-     fails is ignored
-     ([`postgres/src/host/start.ts`](../../../bundles/foundation/postgres/src/host/start.ts),
-     [`postgres/src/host/database.ts`](../../../bundles/foundation/postgres/src/host/database.ts)).
+   - the `core` bundle's start step first opens `storage/v2` (its
+     `Register`), so a refused `Register` fails the start;
    - `credential_activation`: `core` logs `Activating stored credentials` and
-     reads the stored credentials once through `secrets/v1`, so an unreachable
-     database or an unusable `DORIC_CREDENTIAL_KEY` fails here
+     reads the stored credentials once through `secrets/v1`, so an unusable
+     `DORIC_CREDENTIAL_KEY` fails here
      ([`core/src/host/services.ts`](../../../bundles/foundation/core/src/host/services.ts)).
    - `configuration_activation`: `host-config` logs
      `Activating Doric configuration`, reads the stored configuration,
@@ -788,8 +779,7 @@ without a log line after the platform shut down what started
 ([`src/lib/bundles/boot.ts`](src/lib/bundles/boot.ts)), and a
 `network_binding` failure, such as a port in use, is not logged either. The
 last line before `Doric failed to start` shows how far startup got, for
-instance `Initializing PostgreSQL client` with no
-`PostgreSQL client initialized`. Only a recovery-mode failure logs its reason,
+instance `Activating stored credentials`. Only a recovery-mode failure logs its reason,
 in a `Bundle recovery mode` line.
 
 - A bundle that fails validation or activation is **quarantined**, logged as
@@ -1482,7 +1472,7 @@ credential does not match its kind.`).
   column, a sealed empty `secret`, which needs `DORIC_CREDENTIAL_KEY` like
   any secret — and counts as present for the kind's field rule, so `''` on a
   field the kind does not take answers `422 invalid_credential`
-  ([`secrets/backend.ts`](../../../bundles/foundation/postgres/src/host/secrets/backend.ts)).
+  ([`secrets/records.ts`](../../../bundles/foundation/core/src/host/secrets/records.ts)).
   A client sees it as cleared: the description omits an empty `username` or
   `email` and answers `hasSecret: false` for an empty secret
   ([`secrets/cache.ts`](../../../bundles/foundation/core/src/host/secrets/cache.ts)).
@@ -1498,7 +1488,7 @@ credential requires username, email and carries no other field.`, instead
   [`basic/secrets.ts`](../../../packages/bundle/src/contracts/basic/secrets.ts)).
 - A `name` already used by a credential of the same kind answers
   `409 credential_name_taken`
-  ([`secrets/backend.ts`](../../../bundles/foundation/postgres/src/host/secrets/backend.ts)).
+  ([`secrets/records.ts`](../../../bundles/foundation/core/src/host/secrets/records.ts)).
 - **DELETE** of a credential a provider or the configuration names answers
   `409 credential_referenced`; the reference check runs before the store is
   touched.
@@ -2260,7 +2250,7 @@ Its stages:
   `post-install` step itself and the root's `postinstall` itself,
   `npx patch-package --error-on-fail`, which applies `patches/` (the
   `@connectrpc/connect` 2.3.0 leak fix of
-  [Bundle processes](../../../docs/features/bundle-processes.md)); generates the Prisma client; compiles
+  [Bundle processes](../../../docs/features/bundle-processes.md)); compiles
   `packages/storage` and the host with `tsc --build`; writes the platform
   schemas; and runs
   `NX_DAEMON=false npx nx run doric-host:build-bundles --skip-nx-cache`, the
@@ -2447,122 +2437,49 @@ Each kind is defined in its bundle's `src/host/kind.ts`
 advertised is still accepted by `POST /providers/models` and `PUT /config`
 ([Configuration and providers](#configuration-and-providers)).
 
-`prisma migrate deploy` refuses a database whose `provider_configuration`
-table holds a row of kind `lmstudio` or `lmstudio-openai`: the migration
-`20261008000000_consolidate_providers` raises `Replace LM Studio providers
-with OpenAI Responses or OpenRouter in the previous Doric version before
-applying this migration.` and no later migration is applied
-([`migration.sql`](../../../bundles/foundation/postgres/prisma/migrations/20261008000000_consolidate_providers/migration.sql)).
-
 ## Persistence and security
 
 ### Database
 
-Since S84 the host boots on the `sqlite` bundle's store at
-`DORIC_STORAGE_PATH` (`composition.json` maps `storage/v2` to `sqlite`), and
+Since S84 the host boots on the `sqlite` bundle's store
+(`composition.json` maps `storage/v2` to `sqlite`), and since S85b no other
+store exists: slice S85b deleted the `postgres` bundle.
+
+**The file.** The store is `$DORIC_STORAGE_PATH/doric.sqlite3`, beside its
+`-wal` and `-shm` files, in a directory that must exist; it holds the tables
+`kv` and `kv_position`, every record a key and a value
+([`sqlite`](../../../bundles/foundation/sqlite/README.md#the-file)). Each bundle's records are under
+the prefix `<bundleId>/`, written through `storage/v2` and decoded by the
+engine with the descriptors the bundle registers; the platform's own keys are
+under `doric/`, which only the caller `doric` reaches through `storage.kv/v1`
+([`storage-keys.ts`](../../../packages/bundle/src/platform/storage-keys.ts)).
 `npx nx run doric-host:migrate` and the Compose `migrate` service run
-`storage-migrate.mjs init` ([Natively](#natively)). The rest of this section
-describes the 1.x PostgreSQL database, which the shipped composition no longer
-enables.
+`storage-migrate.mjs init`, which writes the layout marker and the identity
+once ([Natively](#natively)); startup never writes them, and a store without
+the marker stops the host with `storage_not_migrated`.
 
-In 1.x, PostgreSQL held everything durable. The `postgres` bundle reaches it: it
-provides `storage.backend/v1`, on which the core builds `storage/v1`, and
-`secrets.backend/v1`, on which the core builds `secrets/v1`, and the shipped
-[`composition.json`](composition.json) chooses it for both
-([`postgres/src/host/postgres.ts`](../../../bundles/foundation/postgres/src/host/postgres.ts)).
-The [postgres bundle README](../../../bundles/foundation/postgres/README.md)
-gives every method, lock and limit of those two backends.
+**Records.** The host's bundles store these records:
 
-**Schema and migrations.** The Prisma schema and the migrations live in the
-bundle
-([`schema.prisma`](../../../bundles/foundation/postgres/prisma/schema.prisma),
-[`migrations/`](../../../bundles/foundation/postgres/prisma/migrations)), one
-`migration.sql` per directory, applied in name order.
-[`prisma.config.ts`](prisma.config.ts) points the Prisma CLI at both, with the
-datasource `DORIC_DATABASE_URL`, or
-`postgresql://doric:doric@127.0.0.1:5432/doric` when it is unset.
-`npx nx run doric-host:migrate` runs `prisma migrate deploy` with that config
-([`project.json`](project.json)), and the Compose `migrate` service runs the
-same command before either host service starts
-([`compose.yaml`](compose.yaml)). Startup never applies a migration. Prisma
-records each applied migration in its own `_prisma_migrations` table and
-applies only the ones not recorded there.
+| Record                                 | Document id or stream                                   | Indexes                           | Defined in                                                                                             |
+| -------------------------------------- | ------------------------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `core.settings/v1` document            | the settings id, such as `host-config.configuration/v1` | none                              | [`core/src/contracts/storage.ts`](../../../bundles/foundation/core/src/contracts/storage.ts)           |
+| `core.settings-generation/v1` document | `global`                                                | none                              | [`core/src/contracts/storage.ts`](../../../bundles/foundation/core/src/contracts/storage.ts)           |
+| `core.credential/v1` document          | the credential id                                       | `name`, `byName`                  | [`credential.proto`](../../../bundles/foundation/core/proto/doric/core/credential/v1/credential.proto) |
+| `runtime.project/v1` document          | the Project id                                          | `byCreated`, `byOpen`             | [`runtime/src/contracts/storage.ts`](../../../bundles/runtime/runtime/src/contracts/storage.ts)        |
+| `runtime.thread/v1` document           | the Thread id                                           | `byProject`, `byParent`, `byOpen` | [`runtime/src/contracts/storage.ts`](../../../bundles/runtime/runtime/src/contracts/storage.ts)        |
+| `runtime.history/v1` document          | `<threadId>:<part>`, one provider-history part          | `byThread`                        | [`runtime/src/contracts/storage.ts`](../../../bundles/runtime/runtime/src/contracts/storage.ts)        |
+| `runtime.attachment/v1` document       | `<threadId>:<attachmentId>`; the bytes are a blob       | `byProject`, `byThread`, `byBlob` | [`runtime/src/contracts/storage.ts`](../../../bundles/runtime/runtime/src/contracts/storage.ts)        |
+| `runtime.migration/v1` document        | `legacy-prisma`                                         | none                              | [`runtime/src/contracts/storage.ts`](../../../bundles/runtime/runtime/src/contracts/storage.ts)        |
+| `mcp.server/v1` document               | the server id                                           | `byProject`                       | [`mcp/src/host/store.ts`](../../../bundles/features/mcp/src/host/store.ts)                             |
+| Thread event stream                    | `runtime.thread.events/<threadId>`                      | none                              | [`runtime/src/host/store/events.ts`](../../../bundles/runtime/runtime/src/host/store/events.ts)        |
 
-The migrations leave these tables
-([`migrations/`](../../../bundles/foundation/postgres/prisma/migrations)):
-
-| Table                  | Columns                                                                                                                                                | Keys and constraints                                                                                                                                                                    |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `credential`           | `id uuid`, `kind text`, `name text`, `username text?`, `email text?`, `secret text?`, `created_at timestamptz(3)`, `updated_at timestamptz(3)`         | primary key `id`; unique `(kind, name)`                                                                                                                                                 |
-| `storage_meta`         | `key text`, `value jsonb`                                                                                                                              | primary key `key`                                                                                                                                                                       |
-| `storage_type`         | `type text C`, `indexes jsonb`, `declared_at timestamptz(3)`                                                                                           | primary key `type`                                                                                                                                                                      |
-| `storage_document`     | `type text C`, `id text C`, `revision integer`, `value jsonb`, `updated_at timestamptz(3)`                                                             | primary key `(type, id)`; check `revision > 0`                                                                                                                                          |
-| `storage_index_entry`  | `type text C`, `index_name text C`, `key bytea`, `document_id text C`, `unique_key boolean`                                                            | primary key `(type, index_name, key, document_id)`; unique `(type, index_name, key) WHERE unique_key`; index `(type, document_id)`; `(type, document_id)` references `storage_document` |
-| `storage_stream`       | `stream text C`, `last_sequence integer` (default `0`)                                                                                                 | primary key `stream`                                                                                                                                                                    |
-| `storage_stream_entry` | `stream text C`, `sequence integer`, `value jsonb`, `created_at timestamptz(3)`                                                                        | primary key `(stream, sequence)`; `stream` references `storage_stream`                                                                                                                  |
-| `storage_commit`       | `position bigint`, `documents jsonb`, `streams jsonb`, `truncated jsonb` (default `[]`), `dropped jsonb` (default `[]`), `committed_at timestamptz(3)` | primary key `position`                                                                                                                                                                  |
-| `storage_truncation`   | `stream text C`, `position bigint`, `after_sequence integer`, `at_sequence integer`                                                                    | primary key `(stream, position)`; `stream` references `storage_stream`; `position` references `storage_commit`                                                                          |
-| `storage_blob`         | `hash text` (`sha256:<hex>`), `bytes bytea`, `size integer`, `created_at timestamptz(3)`                                                               | primary key `hash`                                                                                                                                                                      |
-
-`text C` is `text COLLATE "C"`, so keys compare bytewise; `?` marks a nullable
-column, and every other column is `NOT NULL`. Every `timestamptz(3)` column
-defaults to the current time except `credential.updated_at`, which the client
-sets at each write; `credential.id` has no default, so the writer gives the
-UUID. Every foreign key is `ON UPDATE CASCADE` and `ON DELETE CASCADE`, except
-`storage_truncation.position`, which is `ON DELETE RESTRICT`. No other table
-(besides Prisma's `_prisma_migrations`), function, trigger or enum type
-remains.
-
-**Who reads and writes them.** The storage backend reads and writes the
-`storage_*` tables with raw SQL
-([`storage/`](../../../bundles/foundation/postgres/src/host/storage/)), and the
-secrets backend reads and writes `credential` through the generated Prisma
-client
-([`secrets/table.ts`](../../../bundles/foundation/postgres/src/host/secrets/table.ts)).
-No other code touches the database, apart from the startup check below. The
-host stores these records through `storage/v1`:
-
-| Record                                 | Document id or stream                                   | Indexes                           | Defined in                                                                                      |
-| -------------------------------------- | ------------------------------------------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `core.settings/v1` document            | the settings id, such as `host-config.configuration/v1` | none                              | [`core/src/contracts/storage.ts`](../../../bundles/foundation/core/src/contracts/storage.ts)    |
-| `core.settings-generation/v1` document | `global`                                                | none                              | [`core/src/contracts/storage.ts`](../../../bundles/foundation/core/src/contracts/storage.ts)    |
-| `runtime.project/v1` document          | the Project id                                          | `byCreated`, `byOpen`             | [`runtime/src/contracts/storage.ts`](../../../bundles/runtime/runtime/src/contracts/storage.ts) |
-| `runtime.thread/v1` document           | the Thread id                                           | `byProject`, `byParent`, `byOpen` | [`runtime/src/contracts/storage.ts`](../../../bundles/runtime/runtime/src/contracts/storage.ts) |
-| `runtime.history/v1` document          | `<threadId>:<part>`, one provider-history part          | `byThread`                        | [`runtime/src/contracts/storage.ts`](../../../bundles/runtime/runtime/src/contracts/storage.ts) |
-| `runtime.attachment/v1` document       | `<threadId>:<attachmentId>`; the bytes are a blob       | `byProject`, `byThread`, `byBlob` | [`runtime/src/contracts/storage.ts`](../../../bundles/runtime/runtime/src/contracts/storage.ts) |
-| `runtime.migration/v1` document        | `legacy-prisma`                                         | none                              | [`runtime/src/contracts/storage.ts`](../../../bundles/runtime/runtime/src/contracts/storage.ts) |
-| `mcp.server/v1` document               | the server id                                           | `byProject`                       | [`mcp/src/host/store.ts`](../../../bundles/features/mcp/src/host/store.ts)                      |
-| Thread event stream                    | `runtime.thread.events/<threadId>`                      | none                              | [`runtime/src/host/store/events.ts`](../../../bundles/runtime/runtime/src/host/store/events.ts) |
-
-`storage_meta` holds two reserved records:
-
-- `identity` is `{ hostId, storageGeneration }`. The first `identity` call
-  writes it with a random UUID as `hostId` and `storageGeneration` 1, and
-  every later call reads it unchanged
-  ([`identity.ts`](../../../bundles/foundation/postgres/src/host/storage/identity.ts)).
-  A desktop keeps its local history snapshots under
-  `<hostId>/<storageGeneration>/`, so after either value changes it stops
-  using the old snapshots and replays from the host
-  ([`history/src/desktop/index.ts`](../../../bundles/desktop/history/src/desktop/index.ts),
-  [local history](../../../docs/features/local-history.md)).
-- `coalesced-thread-deltas` holds the counts of the delta-coalescing
-  migration, which keeps one entry per run of consecutive delta events in
-  each Thread event stream and adds 1 to `storageGeneration` of `identity`
-  when it changes an entry. When the record exists, that migration does
-  nothing
-  ([`20261021000000_coalesce_thread_deltas`](../../../bundles/foundation/postgres/prisma/migrations/20261021000000_coalesce_thread_deltas/migration.sql)).
-
-**A new database.** `migrate` over an empty database leaves the
-`OPENROUTER_API_KEY` credential (kind `API_TOKEN`, id
-`00000000-0000-4000-8000-000000000002`, empty secret), the seeded
-configuration document, which names that credential as the token of the
-`openrouter` provider (it is not `host-config`'s `defaultConfig`, which names
-no provider and no credential), the settings generation `global`, the
-`runtime.migration/v1` document `legacy-prisma` with zero counts, two
-`storage_commit` rows, so the host's first commit takes position 3, and the
-`coalesced-thread-deltas` record. The
-[postgres bundle README](../../../bundles/foundation/postgres/README.md#rows-the-migrations-leave)
-gives their values.
+The identity, `doric/("meta","identity")`, is `{ hostId, storageGeneration }`:
+`init` writes it with a random UUID as `hostId`, and every start reads it
+unchanged. A desktop keeps its local history snapshots under
+`<hostId>/<storageGeneration>/`, so after either value changes it stops using
+the old snapshots and replays from the host
+([`history/src/desktop/index.ts`](../../../bundles/desktop/history/src/desktop/index.ts),
+[local history](../../../docs/features/local-history.md)).
 
 **Retention.** Nothing expires with time; a record stays until the code below
 removes it.
@@ -2577,7 +2494,7 @@ removes it.
 - A rewind truncates the Thread's stream above the rewound sequence. The
   stream's counter never decreases, so a sequence is never reused, and the
   truncation leaves a mark under its commit position
-  ([`commit.ts`](../../../bundles/foundation/postgres/src/host/storage/commit.ts)).
+  ([`commit.rs`](../../../bundles/foundation/sqlite/storage/src/commit.rs)).
 - After the commit that deletes an attachment record, its blob is deleted
   when no `runtime.attachment/v1` record names it any more; a blob whose
   delete fails stays, and nothing reads it
@@ -2585,143 +2502,22 @@ removes it.
 - Deleting an MCP server, or its Project, deletes its `mcp.server/v1`
   document and its `MCP_TOKEN` credentials
   ([`mcp/src/host/operations.ts`](../../../bundles/features/mcp/src/host/operations.ts)).
-- `storage_commit` (the commit feed) and `storage_type` are never pruned;
-  every other credential stays until `DELETE /credentials/:id`.
+- Every other credential stays until `DELETE /credentials/:id`.
 
-**The startup check.** The `database_client` start step connects and then
-looks for the tables `project`, `thread` and `thread_event`: when all three
-exist and one of them holds a row, startup fails at `database_client`. The
-reason (`Legacy Project and Thread data has not been migrated; run prisma migrate deploy.`)
-is not logged: the log shows `Initializing PostgreSQL client` with no
-`PostgreSQL client initialized`, then `Doric failed to start` with
-`stage: database_client`
-([`database.ts`](../../../bundles/foundation/postgres/src/host/database.ts),
-[`start.ts`](../../../bundles/foundation/postgres/src/host/start.ts),
-[`src/index.ts`](src/index.ts)). Such a database needs
-`npx nx run doric-host:migrate`, whose
-`20261010000000_runtime_documents` migration moves those rows into the storage
-tables; when that migration has already run, the drop migration raises
-instead ([Legacy rows at the drop migration](#legacy-rows-at-the-drop-migration)).
-When the database cannot answer the check, startup goes on, and the first
-query that needs the database fails instead.
+**Backup and restore.** Take a backup with the host stopped
+(`docker compose stop`): copy `doric.sqlite3`, and its `-wal` and `-shm` files
+when they exist, from the volume `doric-data`. After a clean stop the `-wal`
+file is empty, so `doric.sqlite3` holds every commit. To restore, put the files
+back with the host stopped; `init` finds the marker. There is no online backup
+and no command to compact the file: the engine never runs `VACUUM`, so the
+pages a delete frees are reused by later writes and the file never shrinks
+([`docs/designs/grpc-processes.md`](../../../docs/designs/grpc-processes.md),
+"Checkpoints, space and backups").
 
-**When `migrate` stops.** A migration that finds data it cannot carry raises
-an exception and rolls its own transaction back; Prisma records the migration
-as failed and applies nothing after it. The exceptions are:
-
-- `Replace LM Studio providers with OpenAI Responses or OpenRouter in the previous Doric version before applying this migration.`
-  ([`20261008000000_consolidate_providers`](../../../bundles/foundation/postgres/prisma/migrations/20261008000000_consolidate_providers/migration.sql));
-- `A stored provider kind is not supported; replace it in the previous Doric version before applying this migration.`,
-  `Stored Doric model role is missing: EXECUTION` and
-  `The Doric configuration conversion could not be verified.`
-  ([`20261009000000_generic_storage`](../../../bundles/foundation/postgres/prisma/migrations/20261009000000_generic_storage/migration.sql));
-- `The Project and Thread migration could not be verified: …`
-  ([`20261010000000_runtime_documents`](../../../bundles/foundation/postgres/prisma/migrations/20261010000000_runtime_documents/migration.sql));
-- `The Thread delta coalescing could not be verified: …`
-  ([`20261021000000_coalesce_thread_deltas`](../../../bundles/foundation/postgres/prisma/migrations/20261021000000_coalesce_thread_deltas/migration.sql));
-- `Legacy table "<name>" holds <n> rows; …`, while `project`, `thread` or
-  `thread_event` holds a row; see
-  [Legacy rows at the drop migration](#legacy-rows-at-the-drop-migration)
-  ([`20261117000000_drop_legacy_runtime_tables`](../../../bundles/foundation/postgres/prisma/migrations/20261117000000_drop_legacy_runtime_tables/migration.sql)).
-
-No migration can be reversed. Before `migrate` applies pending migrations to
-a database whose data matters, quit the Doric desktop app on every machine
-that connects to the host, stop the host, and back the database up with
-`pg_dump`; `20261021000000_coalesce_thread_deltas` and
-`20261117000000_drop_legacy_runtime_tables` require the host stopped and the
-desktop closed. With Compose, running `up` with a new image applies pending
-migrations through its `migrate` service, so take the backup first. While a
-migration is recorded as failed, `migrate` refuses to run; after correcting
-the data,
-`npx prisma migrate resolve --rolled-back <migration> --config app/backend/doric-host/prisma.config.ts`
-clears the record and `npx nx run doric-host:migrate` applies it again
-([Legacy rows at the drop migration](#legacy-rows-at-the-drop-migration)
-gives the steps for the drop migration).
-
-**Recreating an incompatible database.** A database is incompatible when
-`migrate` stops on it and its data cannot be corrected. A database the
-startup check refuses needs `npx nx run doric-host:migrate` first, not
-recreation. Neither the host nor `migrate` ever resets or deletes a database;
-an existing incompatible development database is recreated explicitly by its
-operator, which deletes all its data. With the host stopped, either:
-
-- from the repository root, reset it in place with the Prisma CLI, which
-  deletes everything in the database of `DORIC_DATABASE_URL` and applies
-  every migration (it asks for confirmation; `--force` skips it):
-
-  ```sh
-  export DORIC_DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/DB
-  npx prisma migrate reset --config app/backend/doric-host/prisma.config.ts
-  ```
-
-- or, with Compose, delete the PostgreSQL volume and start again, so
-  `postgres` creates an empty database and `migrate` applies every migration
-  ([`compose.yaml`](compose.yaml)). From `app/backend/doric-host`, with
-  `<project>` `doric-sandbox` (the `name` of `compose.yaml`, the default) or
-  `doric` (the project of `npm run doric:docker:build`,
-  [With Docker Compose](#with-docker-compose)):
-
-  ```sh
-  docker compose -p <project> --profile docker down
-  docker volume rm <project>_postgres-data
-  docker compose -p <project> --profile docker up -d
-  ```
-
-  `npm run doric:docker:build` passes `--env-file app/backend/doric-host/.env`
-  from the repository root; run from `app/backend/doric-host`, Compose reads
-  `.env` on its own.
-
-### Legacy rows at the drop migration
-
-`20261117000000_drop_legacy_runtime_tables` drops the tables `project`,
-`thread` and `thread_event`, the function `guard_thread_tree()` and the enum
-types `ProjectState` and `ThreadState`. In one transaction it locks the three
-tables and counts their rows; when one holds a row it raises
-
-```text
-Legacy table "<name>" holds <n> rows; they were written after the stage-7 migration. See the host README, "Legacy rows at the drop migration".
-```
-
-and drops nothing. A table that does not exist is skipped
-([`migration.sql`](../../../bundles/foundation/postgres/prisma/migrations/20261117000000_drop_legacy_runtime_tables/migration.sql)).
-The examples use the Compose container `doric-sandbox-postgres-1` and the role
-and database `doric`; use `<project>-postgres-1`, your `DORIC_POSTGRES_USER`
-and your `DORIC_POSTGRES_DB`.
-
-1. Quit the Doric desktop app on every machine that connects to this host.
-2. Stop the host (`Ctrl+C` on `nx serve doric-host`, or, from
-   `app/backend/doric-host`, `docker compose -p <project> stop docker` /
-   `firecracker`). Keep PostgreSQL running.
-3. Back up the database:
-
-   ```sh
-   docker exec doric-sandbox-postgres-1 pg_dump -U doric -d doric -Fc > doric-before-drop.dump
-   ```
-
-4. Apply the migrations: `npx nx run doric-host:migrate` with
-   `DORIC_DATABASE_URL` pointing at the database, or, from
-   `app/backend/doric-host`,
-   `docker compose -p <project> run --rm --build migrate`.
-5. When it raises, either restore the backup
-   (`docker exec -i doric-sandbox-postgres-1 pg_restore -U doric -d doric --clean --if-exists --single-transaction < doric-before-drop.dump`),
-   or export the rows and delete them, in this order:
-
-   ```sh
-   docker exec doric-sandbox-postgres-1 pg_dump -U doric -d doric --data-only \
-     -t thread_event -t thread -t project > doric-legacy-rows.sql
-   docker exec doric-sandbox-postgres-1 psql -U doric -d doric -c \
-     'DELETE FROM thread_event; DELETE FROM thread; DELETE FROM project;'
-   ```
-
-   Then mark the failed migration as rolled back and apply it again, from the
-   repository root:
-
-   ```sh
-   npx prisma migrate resolve --rolled-back 20261117000000_drop_legacy_runtime_tables --config app/backend/doric-host/prisma.config.ts
-   npx nx run doric-host:migrate
-   ```
-
-6. Start the host, then the desktop.
+**1.x.** 1.x kept everything in PostgreSQL. Its 22 migrations are kept,
+byte for byte, as fixtures of the one-time migration's tests
+([`tests/fixtures/postgres-v1/migrations/`](tests/fixtures/postgres-v1/migrations/)),
+which apply them to a test database and read the 1.x rows with SQL.
 
 ### Network exposure
 
@@ -2744,7 +2540,9 @@ credentials by id and never holds a secret
 ### Credentials
 
 The host keeps every secret it holds in one credential store, one
-`credential` row per named credential. A credential's kind fixes its fields
+`core.credential/v1` document per named credential, which `core` keeps in
+`storage/v2`
+([`secrets/records.ts`](../../../bundles/foundation/core/src/host/secrets/records.ts)). A credential's kind fixes its fields
 ([`basic/secrets.ts`](../../../packages/bundle/src/contracts/basic/secrets.ts),
 [`git/src/host/credentials.ts`](../../../bundles/features/git/src/host/credentials.ts)):
 
@@ -2767,16 +2565,16 @@ the product uses them.
 **Encryption.** A non-empty secret is stored as the envelope
 `v1:<nonce>:<tag>:<ciphertext>`: AES-256-GCM under `DORIC_CREDENTIAL_KEY`,
 with a random 12-byte nonce, the 16-byte authentication tag and the UTF-8
-ciphertext, each in base64. An empty secret is stored as `''`, unencrypted
-([`envelope.ts`](../../../bundles/foundation/postgres/src/host/secrets/envelope.ts)).
-Secrets cross `secrets.backend/v1` in plaintext and are sealed only inside the
-postgres bundle; no route answers a secret.
+ciphertext, each in base64, in the document's `sealedSecret`. An empty secret
+is stored as `''`, unencrypted
+([`envelope.ts`](../../../bundles/foundation/core/src/host/secrets/envelope.ts)).
+Secrets are sealed only inside `core`; no route answers a secret.
 
 `DORIC_CREDENTIAL_KEY` has no default. Generate it with
 `openssl rand -base64 32` and keep it: a stored secret opens only under the
-key that sealed it. The postgres bundle reads the key at the first credential
-read or write and keeps the cipher it builds
-([`secrets/backend.ts`](../../../bundles/foundation/postgres/src/host/secrets/backend.ts)).
+key that sealed it. `core` reads the key at the first credential read or
+write and keeps the cipher it builds
+([`secrets/records.ts`](../../../bundles/foundation/core/src/host/secrets/records.ts)).
 At startup, the `credential_activation` step lists every stored credential
 once ([`core/src/host/services.ts`](../../../bundles/foundation/core/src/host/services.ts)),
 so a failure below that a read hits fails startup there. As with every start
@@ -2786,7 +2584,7 @@ then `Doric failed to start` with `stage: credential_activation`
 
 - **Malformed**: a valid key is exactly 44 standard-base64 characters ending
   in `=`, surrounding whitespace ignored
-  ([`envelope.ts`](../../../bundles/foundation/postgres/src/host/secrets/envelope.ts)).
+  ([`envelope.ts`](../../../bundles/foundation/core/src/host/secrets/envelope.ts)).
   Any other value fails every credential read and write with
   `DORIC_CREDENTIAL_KEY must be 32 base64-encoded bytes.`, so startup fails
   at `credential_activation` ([Configuration](#configuration)). Deleting a
@@ -2850,13 +2648,13 @@ naming the Project and nothing else.
 
 ## Storage protection
 
-The runtime checks the filesystem that holds the database before it dispatches
+The runtime checks the filesystem that holds the store before it dispatches
 each prompt and every three seconds while a run executes
 ([`storage-pressure.ts`](../../../bundles/runtime/runtime/src/host/domain/storage-pressure.ts),
 [`runner.ts`](../../../bundles/runtime/runtime/src/host/domain/runner.ts)). The
-measurement is `statfs` of `DORIC_STORAGE_PATH`, the current directory when
-unset, and makes no database round trip
-([`health.ts`](../../../bundles/foundation/postgres/src/host/storage/health.ts)).
+measurement is `storage/v2.Health` of `sqlite`, `statvfs` of
+`DORIC_STORAGE_PATH`, the current directory when unset
+([`health.rs`](../../../bundles/foundation/sqlite/storage/src/health.rs)).
 
 - At **10% free blocks or less**, or when the path cannot be measured,
   execution pauses: the run is aborted, and the Thread becomes `ready` with
@@ -2897,16 +2695,16 @@ Run each command from the repository root. The host's targets are in
 [`project.json`](project.json), plus `typecheck` from the `@nx/js/typescript`
 plugin of [`nx.json`](../../../nx.json).
 
-| Command                                          | What it does and checks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npx nx run doric-host:build`                    | Builds every project the host depends on, runs `build-bundles`, then compiles `src/` with `tsc` into `dist/`; a type error fails it.                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `npx nx run doric-host:typecheck`                | Runs `tsc --build tsconfig.json --emitDeclarationOnly` after `build` and every dependency's `typecheck`; checks `src/` only.                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `npx nx run doric-host:build-bundles`            | Builds every Nx project tagged `type:bundle` and stages every bundle into `dist/bundles` with `stage --dev`; never cached.                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `npx nx run doric-host:test`                     | Builds the host, compiles `src/` and `tests/` into `dist-tests/` (`tsconfig.spec.json`), and runs `dist-tests/tests/*.test.js` with `node --test`; never cached.                                                                                                                                                                                                                                                                                                                                                                                     |
-| `npx nx run doric-host:migrate`                  | Applies the pending migrations to `DORIC_DATABASE_URL` ([Database](#database)); it checks nothing else.                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `npx nx run doric-host-e2e:e2e`                  | Runs the host workflow over `doric.api.*` on a disposable database and Docker sandbox; needs `DORIC_TEST_DATABASE_URL` and `DORIC_TEST_SANDBOX=true`, and creates a sandbox container and volume per case that creates a Project (the flow, AC3.5 and T6, a repository created through a terminal reaching `Watch` as `cwdRepo` after `GetGit`). The sandbox cases need `nft` and `CAP_NET_ADMIN` in the Docker host's network namespace and fail with `sandbox_acquisition_failed` otherwise; a failed Project stops the case with its `errorCode`. |
-| `npx nx run agent:test`                          | The reusable agent loop the host depends on.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `node --test scripts/tests/spawn-agent.test.mjs` | The [command-line client](#command-line-client).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Command                                          | What it does and checks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npx nx run doric-host:build`                    | Builds every project the host depends on, runs `build-bundles`, then compiles `src/` with `tsc` into `dist/`; a type error fails it.                                                                                                                                                                                                                                                                                                                                                                                |
+| `npx nx run doric-host:typecheck`                | Runs `tsc --build tsconfig.json --emitDeclarationOnly` after `build` and every dependency's `typecheck`; checks `src/` only.                                                                                                                                                                                                                                                                                                                                                                                        |
+| `npx nx run doric-host:build-bundles`            | Builds every Nx project tagged `type:bundle` and stages every bundle into `dist/bundles` with `stage --dev`; never cached.                                                                                                                                                                                                                                                                                                                                                                                          |
+| `npx nx run doric-host:test`                     | Builds the host, compiles `src/` and `tests/` into `dist-tests/` (`tsconfig.spec.json`), and runs `dist-tests/tests/*.test.js` with `node --test`; never cached.                                                                                                                                                                                                                                                                                                                                                    |
+| `npx nx run doric-host:migrate`                  | Runs `storage-migrate.mjs init` on the store at `DORIC_STORAGE_PATH` ([Database](#database)); it checks nothing else.                                                                                                                                                                                                                                                                                                                                                                                               |
+| `npx nx run doric-host-e2e:e2e`                  | Runs the host workflow over `doric.api.*` on a disposable store and Docker sandbox; needs `DORIC_TEST_SANDBOX=true`, and creates a sandbox container and volume per case that creates a Project (the flow, AC3.5 and T6, a repository created through a terminal reaching `Watch` as `cwdRepo` after `GetGit`). The sandbox cases need `nft` and `CAP_NET_ADMIN` in the Docker host's network namespace and fail with `sandbox_acquisition_failed` otherwise; a failed Project stops the case with its `errorCode`. |
+| `npx nx run agent:test`                          | The reusable agent loop the host depends on.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `node --test scripts/tests/spawn-agent.test.mjs` | The [command-line client](#command-line-client).                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 `tests/` is type-checked only by `doric-host:test`. It covers
 ([`tests/`](tests)): the boot and stop of the
@@ -2915,30 +2713,27 @@ composition and its order over the staged bundle processes, what a desktop
 window may call (against
 `bridge-exposure.snapshot.json`), the
 sandbox provider choice, the Socket.IO buffer size, the
-credential adapter and its reference races, the migrations over seeded
-databases, persistence, and that no log line carries a resolved secret.
+credential adapter and its reference races, the 1.x migrations over seeded
+PostgreSQL schemas, and that no log line carries a resolved secret.
 
-The database cases need `DORIC_TEST_DATABASE_URL`, a connection to a dedicated
-PostgreSQL server whose role may create databases and schemas: each case
-creates its own and drops it afterwards
-([`helpers/host.ts`](tests/helpers/host.ts),
-[`helpers/persistence-fixture.ts`](tests/helpers/persistence-fixture.ts)).
-The cases that boot the platform (`config-settings-migration`,
-`credential-adapter`, `persistence` and `reference-race`) go through
-[`helpers/platform.ts`](tests/helpers/platform.ts) (`bundles` imports only
-its `credentialKey`), which boots it as the host
-does (`startHostPlatform`, over the staged `postgres`, `core`, `host-config`
-and the `openai`, `openrouter`, `codex` and `claude` model providers), checks
-that no kernel runner is left and that the public listener answers, and reads
-and writes credentials and configuration over `secrets/v1` and `settings/v1`
-with `host-config/testing`. The platform's `postgres` reads the `public`
-schema, so each of these fixtures gets a fresh database of its own
-(`databaseFixture`); `credential-adapter`'s memory cases need the database
-too. `reference-race` calls `host-config/v1` and `secrets/v1` as `doric` and
-holds a replacement in flight with
-[`helpers/held-catalog.ts`](tests/helpers/held-catalog.ts), a local server
-that holds `openrouter`'s `GET /v1/models`.
-Without it, those cases skip. `DORIC_TEST_SANDBOX=true` also runs the cases
-that start a sandbox. `doric-host-e2e:e2e` requires both variables and fails
-before running any test without them
+The cases that boot the platform (`bundles`, `credential-adapter`,
+`papercraft-library` and `reference-race`) go through [`helpers/platform.ts`](tests/helpers/platform.ts),
+which boots it as the host does (`startHostPlatform`, over the staged `sqlite`,
+`core`, `host-config` and the model providers) on an initialised store in a
+temporary directory (`DORIC_STORAGE_PATH`, [`helpers/host.ts`](tests/helpers/host.ts)),
+checks that the public listener answers, and reads and writes credentials and
+configuration over `secrets/v1` and `settings/v1` with `host-config/testing`.
+`reference-race` calls `host-config/v1` and `secrets/v1` as `doric` and holds a
+replacement in flight with
+[`helpers/held-catalog.ts`](tests/helpers/held-catalog.ts), a local server that
+holds `openrouter`'s `GET /v1/models`. Only the 1.x migration's tests,
+[`stage7-migration.test.ts`](tests/stage7-migration.test.ts) and
+[`provider-migration.test.ts`](tests/provider-migration.test.ts), need
+`DORIC_TEST_DATABASE_URL`, a PostgreSQL server whose role may create schemas,
+and skip without it: [`helpers/persistence-fixture.ts`](tests/helpers/persistence-fixture.ts)
+creates a schema per case, applies the 1.x SQL of
+[`tests/fixtures/postgres-v1/migrations/`](tests/fixtures/postgres-v1/migrations/)
+in name order and answers a `pg` client. `DORIC_TEST_SANDBOX=true` also runs the
+cases that start a sandbox. `doric-host-e2e:e2e` requires it and fails before
+running any test without it
 ([`doric-host-e2e/project.json`](../doric-host-e2e/project.json)).

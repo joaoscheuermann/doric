@@ -8,7 +8,7 @@ import {
   runtimeThreadsMethods,
   runtimeWorkspaceMethods,
 } from '../src/contracts/index.js';
-import { readTranscript, recordTranscript } from './support/capture-adapter.js';
+import { readTranscript } from './support/capture-adapter.js';
 
 /*
  * The golden transcripts of the stage-1 host-adapter (57-WP-0) are the
@@ -95,21 +95,4 @@ void test('every recorded answer satisfies the extended contract schemas', async
       step.label,
     );
   }
-});
-
-const live =
-  process.env.DORIC_TEST_DATABASE_URL !== undefined &&
-  process.env.DORIC_TEST_ADAPTER_CAPTURE === 'true';
-
-void test('a fresh recording from the kernel adapter equals the fixture', {
-  skip: live
-    ? false
-    : 'Requires DORIC_TEST_DATABASE_URL, DORIC_TEST_ADAPTER_CAPTURE=true and the app/backend/doric-host test build',
-  timeout: 60_000,
-}, async () => {
-  const recorded = await recordTranscript(
-    process.env.DORIC_TEST_DATABASE_URL as string,
-  );
-
-  assert.deepEqual(recorded, await readTranscript());
 });

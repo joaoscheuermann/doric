@@ -33,9 +33,6 @@
       "path": "../../../bundles/runtime/runtime"
     },
     {
-      "path": "../../../bundles/foundation/postgres"
-    },
-    {
       "path": "../../../packages/oauth/tsconfig.lib.json"
     },
     {

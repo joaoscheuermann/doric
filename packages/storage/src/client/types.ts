@@ -17,7 +17,13 @@
 import type { Message } from '@bufbuild/protobuf';
 import type { CallArg } from 'bundle/contracts';
 
-import type { IndexScalar } from '../keys.js';
+/**
+ * One indexed value: what an index field may hold after extraction, and what
+ * `StorageQuery.equals` and its range bounds hold. JSON's scalars and nothing
+ * else: a number is finite, and a string is well-formed Unicode. The client
+ * refuses anything else as `invalid_input` before it makes a call.
+ */
+export type IndexScalar = string | number | boolean | null;
 
 /** A document's address: its storage type and its id within the type. */
 export interface DocumentKey {

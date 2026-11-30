@@ -30,16 +30,12 @@ import {
 import { createConnectTransport } from '@connectrpc/connect-node';
 
 import { CatalogService } from '../../src/contracts/gen/doric/platform/catalog/v1/catalog_pb.js';
-import { file_doric_settings_v1_settings } from '../../src/contracts/gen/doric/settings/v1/settings_pb.js';
-import { file_doric_storage_backend_v1_backend } from '../../src/contracts/gen/doric/storage/backend/v1/backend_pb.js';
 import {
   type CommitRequest,
   KvService,
 } from '../../src/contracts/gen/doric/storage/kv/v1/kv_pb.js';
 import { StorageService } from '../../src/contracts/gen/doric/storage/v2/storage_pb.js';
-import { file_doric_tools_v1_tools } from '../../src/contracts/gen/doric/tools/v1/tools_pb.js';
 import {
-  createCatalogIndex,
   type DoricCaller,
   HostHeartbeatSchema,
   hostHeartbeatKey,
@@ -65,7 +61,6 @@ import {
 import {
   commandsOf,
   fixtureLog,
-  setupPlatform,
   sleep,
   testTimings,
   until,
@@ -545,36 +540,5 @@ describe('startHeartbeat', () => {
       ),
       'delete commits the delete of the heartbeat key',
     );
-  });
-});
-
-// ---------------------------------------------------------------------------
-// K9: without platformKeys
-
-describe('startPlatform without platformKeys', () => {
-  test('K9: with a storage.backend/v1 provider the identity is read with Identity, as today', async (t) => {
-    const env = await setupPlatform(
-      t,
-      {
-        storage: {
-          mode: 'serve-storage-identity',
-          provides: ['storage.backend/v1@1.0.0'],
-        },
-      },
-      {
-        index: createCatalogIndex([
-          file_doric_tools_v1_tools,
-          file_doric_settings_v1_settings,
-          file_doric_storage_backend_v1_backend,
-        ]),
-      },
-    );
-
-    assert.equal(env.platform.structuralFault, undefined);
-    assert.equal(env.log.countOf('storage', 'identity:doric'), 1);
-    assert.deepEqual(await catalogStorage(env.platform), {
-      hostId: '6f1c2a4e-8b3d-4c5e-9f7a-1b2c3d4e5f60',
-      storageGeneration: 3,
-    });
   });
 });

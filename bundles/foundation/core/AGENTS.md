@@ -43,7 +43,7 @@ or route: the core serves whichever bundle calls it.
   `services.whenAvailable`, never by importing it.
 - List under `requires` of [`manifest.json`](manifest.json) only a contract
   that the composition's `providers` gives to a foundation bundle, such as
-  `storage.backend/v1` and `secrets.backend/v1`. An entry that no enabled
+  `storage/v2`. An entry that no enabled
   bundle provides in any environment puts the environment into recovery mode;
   so does an entry whose active provider in that environment is not a
   foundation bundle or has a version outside the range; an entry provided only

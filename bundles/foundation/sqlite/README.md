@@ -96,11 +96,10 @@ the one it opened.
   `storage.kv/v1 serves only the platform.` and no details, before any limit,
   store or I/O, then calls `SqliteEngine`.
 - [`storage/src/keys.rs`](storage/src/keys.rs): `Element`, `encode`, `decode`
-  and `key`, the index-key encoding, a byte-for-byte port of `encodeIndexKey`
-  and `decodeIndexKey` in
-  [`packages/storage/src/keys.ts`](../../../packages/storage/src/keys.ts).
-  The Rust engine owns this encoding. `Range` and `bounds`, the index range of a
-  query, port `keyBounds` (`keys.ts:285-319`).
+  and `key`, the index-key encoding, first a byte-for-byte port of `encodeIndexKey`
+  and `decodeIndexKey` of `packages/storage/src/keys.ts`, which slice S85b
+  deleted. The Rust engine owns this encoding. `Range` and `bounds`, the index
+  range of a query, port its `keyBounds`.
 - [`storage/src/schema.rs`](storage/src/schema.rs): `json_form`, a value in
   protobuf-es's `toJson` form with `alwaysEmitImplicit` (prost-reflect with
   `skip_default_fields(false)`), and `index_values`, the index fields read as
@@ -559,9 +558,8 @@ which is outside every buf module and is compiled by `protox`. The one golden
 test, `the_golden_file_holds_what_the_engine_produces` in
 `storage/src/schema/tests.rs`, fails when the file differs; regenerate it with
 `DORIC_WRITE_GOLDEN=1 cargo test -p doric-storage --lib` and review the diff.
-[`index-parity.test.ts`](../../../packages/storage/tests/index-parity.test.ts)
-(T4.23), in `storage:test`, recomputes every key with `keys.ts` and
-protobuf-es.
+`packages/storage/tests/index-parity.test.ts` (T4.23), which recomputed every
+key with `keys.ts` and protobuf-es, was deleted with `keys.ts` in slice S85b.
 `storage:test-heavy`, which also depends on `sqlite:compile`, runs the kit's
 heavy cases: the 200,001-item `commitItems` case runs only there.
 Report-only, not tests: `storage:bench-rk27` runs RK27's write-stall

@@ -127,11 +127,10 @@ const usesPackage = (specifier, name) =>
  *
  * `default.skill-sources/v1` (declared by `default`) joined it in phase 8,
  * and `files.decorations/v1` (declared by `files`) in phase 9.
- * `models.provider/v1`, `storage.backend/v1` and `secrets.backend/v1`
- * (declared by `core`, which consumes them; their `.proto` files live in
- * `packages/bundle`) joined it in slice S62c of grpc-processes, when `core`
- * listed `models.provider/v1` and every host part listed `log/v1` and
- * `secrets/v1` (docs/designs/grpc-processes.md, "Phase 3's slices").
+ * `models.provider/v1` (declared by `core`, which consumes it; its `.proto`
+ * file lives in `packages/bundle`) joined it in slice S62c of grpc-processes,
+ * when `core` listed `models.provider/v1` and every host part listed `log/v1`
+ * and `secrets/v1` (docs/designs/grpc-processes.md, "Phase 3's slices").
  * @type {Readonly<Record<string, string>>}
  */
 export const declaredContracts = Object.freeze({
@@ -140,8 +139,6 @@ export const declaredContracts = Object.freeze({
   'default.skill-sources/v1': 'default',
   'files.decorations/v1': 'files',
   'models.provider/v1': 'core',
-  'storage.backend/v1': 'core',
-  'secrets.backend/v1': 'core',
 });
 
 /**
@@ -149,14 +146,7 @@ export const declaredContracts = Object.freeze({
  * section 1, `dependencies`, rule (5)).
  * @type {ReadonlyArray<Readonly<{ bundle: string, package: string, reason: string }>>}
  */
-export const dependencyExceptions = Object.freeze([
-  Object.freeze({
-    bundle: 'postgres',
-    package: '@prisma/client',
-    reason:
-      'Only the generated Prisma client imports it, and that client is not tracked (bundles/foundation/postgres/src/generated/.gitignore:2).',
-  }),
-]);
+export const dependencyExceptions = Object.freeze([]);
 
 /**
  * Whether `finding` comes from rule (1) of `imports`: an import of a

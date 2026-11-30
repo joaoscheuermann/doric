@@ -3,12 +3,12 @@ import type { Dirent } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { join, posix, relative, sep } from 'node:path';
 
-import type { StorageIdentity } from '../contracts/basic/storage.js';
 import type {
   DistributionBundle,
   DistributionCatalog,
   DistributionFile,
   DistributionParts,
+  StorageIdentity,
 } from '../contracts/platform.js';
 import type { JsonObject } from '../contracts/types.js';
 import type { ResolvedEnvironment } from '../runtime/catalog.js';

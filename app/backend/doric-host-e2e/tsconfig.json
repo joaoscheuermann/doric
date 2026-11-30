@@ -8,9 +8,6 @@
   "include": ["tests/**/*.ts", "../doric-host/tests/helpers/**/*.ts"],
   "references": [
     {
-      "path": "../../../bundles/foundation/postgres"
-    },
-    {
       "path": "../../../bundles/foundation/host-config"
     },
     {

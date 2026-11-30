@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-import type { Database } from 'postgres/testing';
+import type pg from 'pg';
 
 import { legacyLoad } from './helpers/legacy-config-load.js';
 import {
@@ -22,16 +22,22 @@ interface ProviderRow {
   readonly models: unknown;
 }
 
-// The configuration tables left the generated client with the move to a
-// settings space, so this migration, which predates it, is read with raw SQL.
-const providerRows = (database: Database) =>
-  database.$queryRaw<ProviderRow[]>`
+// 1.x's tables, read with plain SQL over the fixture's own connection.
+const providerRows = async (client: pg.Client) =>
+  (
+    await client.query(`
     SELECT id, kind, field_values, credential_id::text AS credential_id, models
-    FROM provider_configuration`;
-const modelRows = (database: Database) =>
-  database.$queryRaw<unknown[]>`
+    FROM provider_configuration`)
+  ).rows as ProviderRow[];
+const modelRows = async (client: pg.Client) =>
+  (
+    await client.query(`
     SELECT configuration_id, role::text AS role, provider_id, model, effort
-    FROM model_configuration`;
+    FROM model_configuration`)
+  ).rows as unknown[];
+const credentialRows = async (client: pg.Client) =>
+  (await client.query('SELECT * FROM credential ORDER BY id'))
+    .rows as unknown[];
 
 const previousMigrations = async () => {
   const directories = (await readdir(migrationDirectory))
@@ -54,25 +60,25 @@ void test('migrates supported providers without changing identities, credentials
     migration: previousMigrations,
   });
   try {
-    await resources.database.$executeRaw`
+    await resources.client.query(`
       INSERT INTO provider_configuration (configuration_id, id, kind, field_values, credential_id, models)
       SELECT configuration_id, 'router-custom', 'unified',
         '{"modelsUrl":"https://catalog.example.test/models","maxStructuredOutputRepairs":"1"}'::jsonb,
         credential_id, '[{"name":"my-model","reasonings":["low"]}]'::jsonb
-      FROM provider_configuration WHERE id = 'openrouter'`;
-    await resources.database.$executeRaw`
+      FROM provider_configuration WHERE id = 'openrouter'`);
+    await resources.client.query(`
       INSERT INTO provider_configuration (configuration_id, id, kind, field_values, credential_id, models)
       SELECT configuration_id, 'responses-custom', 'openai-compatible',
         '{"endpoint":"https://responses.example.test/v1"}'::jsonb,
         credential_id, '[]'::jsonb
-      FROM provider_configuration WHERE id = 'openrouter'`;
-    const before = await providerRows(resources.database);
-    const execution = await modelRows(resources.database);
-    const credentials = await resources.database.credential.findMany();
+      FROM provider_configuration WHERE id = 'openrouter'`);
+    const before = await providerRows(resources.client);
+    const execution = await modelRows(resources.client);
+    const credentials = await credentialRows(resources.client);
 
     await resources.migrate(await migration());
 
-    const after = await providerRows(resources.database);
+    const after = await providerRows(resources.client);
     for (const old of before) {
       const updated = after.find(({ id }) => id === old.id);
       assert.ok(updated);
@@ -84,12 +90,9 @@ void test('migrates supported providers without changing identities, credentials
         old.id === 'responses-custom' ? 'openai' : 'openrouter',
       );
     }
-    assert.deepEqual(await modelRows(resources.database), execution);
-    assert.deepEqual(
-      await resources.database.credential.findMany(),
-      credentials,
-    );
-    const loaded = await legacyLoad(resources.database);
+    assert.deepEqual(await modelRows(resources.client), execution);
+    assert.deepEqual(await credentialRows(resources.client), credentials);
+    const loaded = await legacyLoad(resources.client);
     assert.equal(
       loaded.configuration.models.execution?.providerId,
       'openrouter',
@@ -112,15 +115,17 @@ for (const kind of ['lmstudio', 'lmstudio-openai']) {
       migration: previousMigrations,
     });
     try {
-      await resources.database.$executeRaw`
-        UPDATE provider_configuration SET kind = ${kind} WHERE id = 'openrouter'`;
+      await resources.client.query(
+        `UPDATE provider_configuration SET kind = $1 WHERE id = 'openrouter'`,
+        [kind],
+      );
       await assert.rejects(
         resources.migrate(await migration()),
         /Replace LM Studio providers/,
       );
       await resources.migrate('ROLLBACK');
       assert.deepEqual(
-        (await providerRows(resources.database)).map((row) => row.kind),
+        (await providerRows(resources.client)).map((row) => row.kind),
         [kind],
       );
     } finally {

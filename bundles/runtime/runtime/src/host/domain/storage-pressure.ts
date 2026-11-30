@@ -5,9 +5,9 @@ import { ThreadPersistenceError } from './runtime.js';
 
 /*
  * Moved from agents/doric (workspace/disk.ts, design 57 §4.7 as revised): the
- * 10 % rule over `storage/v1.health()`, the disk-exhaustion classification and
+ * 10 % rule over the storage health, the disk-exhaustion classification and
  * the guard that cancels a long run when storage fails. `checkDisk` itself
- * moved into `postgres`'s health measurement in stage 2.
+ * moved into the storage engine's health measurement.
  */
 
 export class StoragePressureError extends Error {
@@ -38,7 +38,7 @@ export const checkStorageHealth = async (
   }
 };
 
-/** Recognizes native and Prisma-wrapped disk exhaustion without retaining diagnostics. */
+/** Recognizes native and wrapped disk exhaustion without retaining diagnostics. */
 export const storageFull = (error: unknown): boolean => {
   const pending = [error];
   const seen = new Set<unknown>();

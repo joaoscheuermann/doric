@@ -222,8 +222,8 @@ tools or tool payloads, schemas, or other non-prompt JSON.
   handling, persistence, or session behavior without explicit scope and
   validation.
 - Never print, log or commit a credential or secret, and never persist one
-  outside the host's credential store: the `credential` table of the
-  `postgres` bundle, reached only through `secrets/v1`, which keeps each secret
+  outside the host's credential store: `core`'s credential documents in the
+  `sqlite` engine's keyspace, reached only through `secrets/v1`, which keeps each secret
   as an AES-256-GCM envelope under `DORIC_CREDENTIAL_KEY`, redacts it from
   events and logs, and keeps it out of tool payloads
   ([`docs/features/credentials.md`](docs/features/credentials.md)).

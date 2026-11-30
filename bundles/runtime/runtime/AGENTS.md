@@ -202,9 +202,8 @@ contracts and hooks.
   in the same change as any change to the `pending` fold of
   `src/host/store/progress.ts`.
 - Never edit [`tests/fixtures/adapter-parity/transcript.json`](tests/fixtures/adapter-parity/transcript.json)
-  by hand: no command regenerates it, because
-  `tests/support/capture-adapter.ts` loads `app/backend/doric-host` modules
-  that do not exist. When a change adds a field to the `Thread` record, add it
+  by hand: no command regenerates it, since slice S85b deleted the live
+  recorder of `tests/support/capture-adapter.ts`. When a change adds a field to the `Thread` record, add it
   to `newerThreadFields` of
   [`tests/contracts/adapter-parity.test.ts`](tests/contracts/adapter-parity.test.ts).
   Never narrow an output schema of `runtime.threads/v1`, `runtime.workspace/v1`

@@ -1685,8 +1685,7 @@ One marker document, id `legacy-prisma`:
 `{ source: 'prisma-legacy', completedAt, counts: { projects, threads, events, histories } }`.
 The runtime defines the type, and no code under `src/` reads or writes a
 document of it; only tests outside this bundle
-(`app/backend/doric-host/tests/stage7-migration.test.ts`,
-`bundles/foundation/postgres/tests/drop-legacy-tables.test.ts`) and
+(`app/backend/doric-host/tests/stage7-migration.test.ts`) and
 `tests/runtime-contracts.test.ts` use the schema. The code states no other
 reason for defining it.
 
@@ -2329,15 +2328,13 @@ run every case on `sqlite` only since S85a (`jsonStorage` over
 [`src/host/store/codecs.ts`](src/host/store/codecs.ts), the codecs the host
 part opens `storage/v2` with; the target depends on
 `sqlite:compile`) ([`tests/store/support.ts`](tests/store/support.ts)). The
-memory and PostgreSQL variants, and the `postgres`, `pg`, `@types/pg` and
-`@prisma/adapter-pg` devDependencies, were removed in S85a.
+memory and PostgreSQL variants, and their devDependencies, were removed in
+S85a.
 
 `tests/contracts/adapter-parity.test.ts` and `tests/runtime-contracts.test.ts`
 read the recorded transcript `tests/fixtures/adapter-parity/transcript.json`.
-Nothing can record it again: `kernelModules()` of
-[`tests/support/capture-adapter.ts`](tests/support/capture-adapter.ts) imports
-`app/backend/doric-host/dist-tests/src/lib/workspace/{service,projects,threads}.js`,
-`src/lib/bundles/adapter.js` and `tests/helpers/workspace.js`, whose sources do
-not exist. So `tests/adapter-capture.test.ts` (which runs only with
-`DORIC_TEST_DATABASE_URL` set and `DORIC_TEST_ADAPTER_CAPTURE=true`) and
-`main()` of `capture-adapter.ts` both fail with a module-not-found error.
+Nothing can record it again: slice S85b deleted the live recorder of
+[`tests/support/capture-adapter.ts`](tests/support/capture-adapter.ts) and the
+live case of [`tests/adapter-capture.test.ts`](tests/adapter-capture.test.ts),
+which loaded `app/backend/doric-host` modules that no longer exist; the
+transcript and its three replay cases stay.

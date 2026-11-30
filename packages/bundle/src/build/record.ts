@@ -11,7 +11,6 @@ import {
   isServiceDefinition,
   isServiceRef,
   type SettingsDefinition,
-  type StorageTypeDefinition,
 } from '../contracts/define.js';
 import { contract as contractOption } from '../contracts/gen/doric/platform/v1/options_pb.js';
 import { type Environment, isPlatformContract } from '../contracts/ids.js';
@@ -158,20 +157,6 @@ export const recordActivation = async (options: {
           cardinality: 'one',
           kind: 'settings',
           value: settings.schema,
-        });
-      },
-    },
-    'storage/v1': {
-      defineType: (value) => {
-        const type = value as StorageTypeDefinition;
-
-        recorded.push({
-          id: type.type,
-          environment,
-          cardinality: 'one',
-          kind: 'storage-type',
-          value: type.schema,
-          indexes: type.indexes,
         });
       },
     },

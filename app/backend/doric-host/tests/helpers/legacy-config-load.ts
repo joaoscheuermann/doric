@@ -1,15 +1,11 @@
-import {
-  type ConfigInput,
-  ConfigInputSchema,
-  type DoricConfig,
-} from 'host-config/testing';
+import { ConfigInputSchema, type DoricConfig } from 'host-config/testing';
 import { type ProviderField, providerKind } from 'llms';
-import type { Database } from 'postgres/testing';
+import type pg from 'pg';
 
 // A frozen copy of the configuration store as it was before the configuration
-// moved into a `settings/v1` space, over raw SQL because the generated client
-// no longer has its tables. Tests use it as the oracle the new store must
-// match byte for byte. Do not change it with the store.
+// moved into a `settings/v1` space, over raw SQL on 1.x's tables. Tests use
+// it as the oracle the new store must match byte for byte. Do not change it
+// with the store.
 
 interface ConfigurationRow {
   readonly revision: number;
@@ -41,7 +37,8 @@ interface ProviderModelInput {
   readonly reasonings?: readonly string[];
 }
 
-type Queries = Pick<Database, '$queryRaw'>;
+/** What {@link legacyLoad} needs: one query method, so a `pg.Client` or a `pg.PoolClient` works. */
+type Queries = Pick<pg.ClientBase, 'query'>;
 
 const secretField = (kindId: string): ProviderField | undefined =>
   providerKind(kindId)?.fields.find((field) => field.kind === 'secret');
@@ -72,21 +69,38 @@ const providerFromStored = (stored: ProviderRow) => {
   };
 };
 
-/** `createConfigStore(database).load()` as it was, over the old tables. */
+/**
+ * `createConfigStore(database).load()` as 1.x ran it, over the 1.x tables in
+ * `database`'s `search_path` (`doric_configuration`, `provider_configuration`,
+ * `model_configuration`, …). It answers the stored configuration as a
+ * `DoricConfig` that `ConfigInputSchema` accepts. It only reads.
+ *
+ * @throws Error "Stored provider kind is unknown: <kind>" for a provider row
+ *   whose kind `llms` does not know.
+ * @throws the error of `ConfigInputSchema` when the rows do not form a valid
+ *   configuration, or PostgreSQL's error when a table is missing (for
+ *   example, before the chain is applied).
+ */
 export const legacyLoad = async (database: Queries): Promise<DoricConfig> => {
-  const [stored] = await database.$queryRaw<ConfigurationRow[]>`
+  const [stored] = (
+    await database.query(`
     SELECT revision, max_turns, max_tool_result_chars, tool_config,
            git_credential_id::text AS git_credential_id,
            github_credential_id::text AS github_credential_id, updated_at
-    FROM doric_configuration WHERE id = 1`;
+    FROM doric_configuration WHERE id = 1`)
+  ).rows as ConfigurationRow[];
   if (stored === undefined) throw new Error('No DoricConfiguration found');
 
-  const providers = await database.$queryRaw<ProviderRow[]>`
+  const providers = (
+    await database.query(`
     SELECT id, kind, field_values, credential_id::text AS credential_id, models
-    FROM provider_configuration WHERE configuration_id = 1`;
-  const models = await database.$queryRaw<ModelRow[]>`
+    FROM provider_configuration WHERE configuration_id = 1`)
+  ).rows as ProviderRow[];
+  const models = (
+    await database.query(`
     SELECT role::text AS role, provider_id, model, effort
-    FROM model_configuration WHERE configuration_id = 1`;
+    FROM model_configuration WHERE configuration_id = 1`)
+  ).rows as ModelRow[];
   const execution = models.find(({ role }) => role === 'EXECUTION');
   if (execution === undefined)
     throw new Error('Stored Doric model role is missing: EXECUTION');
@@ -125,68 +139,3 @@ export const legacyLoad = async (database: Queries): Promise<DoricConfig> => {
     updatedAt: stored.updated_at.toISOString(),
   };
 };
-
-const providerRow = (provider: ConfigInput['providers'][number]) => {
-  const secret = secretField(provider.kind);
-
-  return {
-    id: provider.id,
-    kind: provider.kind,
-    fieldValues: Object.fromEntries(
-      Object.entries(provider.configuration).filter(
-        ([key]) => key !== secret?.key,
-      ),
-    ),
-    credentialId:
-      secret === undefined
-        ? null
-        : (provider.configuration[secret.key] ?? null),
-    models: provider.models ?? [],
-  };
-};
-
-/** `createConfigStore(database).replace(config)` as it was, over the old tables. */
-export const legacyReplace = (
-  database: Database,
-  config: ConfigInput,
-): Promise<DoricConfig> =>
-  database.$transaction(
-    async (transaction) => {
-      await transaction.$executeRaw`
-        DELETE FROM model_configuration WHERE configuration_id = 1`;
-      await transaction.$executeRaw`
-        DELETE FROM provider_configuration WHERE configuration_id = 1`;
-      for (const provider of config.providers.map(providerRow))
-        await transaction.$executeRaw`
-          INSERT INTO provider_configuration
-            (configuration_id, id, kind, field_values, credential_id, models)
-          VALUES (1, ${provider.id}, ${provider.kind},
-                  ${JSON.stringify(provider.fieldValues)}::jsonb,
-                  ${provider.credentialId}::uuid,
-                  ${JSON.stringify(provider.models)}::jsonb)`;
-      // The old tables always hold an `EXECUTION` row.
-      const execution = config.models.execution;
-      if (execution === undefined)
-        throw new TypeError('A legacy configuration needs an execution model.');
-      await transaction.$executeRaw`
-        INSERT INTO model_configuration
-          (configuration_id, role, provider_id, model, effort)
-        VALUES (1, 'EXECUTION', ${execution.providerId},
-                ${execution.model},
-                ${execution.effort ?? null})`;
-      await transaction.$executeRaw`
-        UPDATE doric_configuration SET
-          revision = revision + 1,
-          generation = gen_random_uuid(),
-          max_turns = ${config.execution.maxTurns},
-          max_tool_result_chars = ${config.execution.maxToolResultChars ?? null}::integer,
-          tool_config = ${JSON.stringify(config.tools ?? {})}::jsonb,
-          git_credential_id = ${config.gitCredentialId ?? null}::uuid,
-          github_credential_id = ${config.githubCredentialId ?? null}::uuid,
-          updated_at = ${new Date()}
-        WHERE id = 1`;
-
-      return legacyLoad(transaction);
-    },
-    { isolationLevel: 'Serializable' },
-  );

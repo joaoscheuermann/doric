@@ -576,13 +576,13 @@ test('17. cycles: a sandbox/v1 edge runs from the provider to the declarer', () 
   });
 });
 
-test("17a. cycles: core's lines for models.provider/v1, storage.backend/v1 and secrets.backend/v1 run from their providers to core", () => {
+test("17a. cycles: core's line for models.provider/v1 runs from its providers to core, and core's storage/v2 is an ordinary edge", () => {
   assert.deepEqual(
     cyclesOf([
       bundle('core', {
         group: 'foundation',
         provides: ['log/v1@1.1.0', 'secrets/v1@1.3.0'],
-        requires: ['storage.backend/v1@^1.0.0', 'secrets.backend/v1@^1.0.0'],
+        requires: ['storage/v2@^2.0.0'],
         optional: ['models.provider/v1'],
       }),
       bundle('claude', {
@@ -591,10 +591,9 @@ test("17a. cycles: core's lines for models.provider/v1, storage.backend/v1 and s
         requires: ['log/v1@^1.1.0'],
         optional: ['secrets/v1'],
       }),
-      bundle('postgres', {
-        group: 'storage',
-        provides: ['storage.backend/v1@1.0.0', 'secrets.backend/v1@1.0.0'],
-        optional: ['log/v1', 'secrets/v1'],
+      bundle('sqlite', {
+        group: 'foundation',
+        provides: ['storage/v2@2.0.0'],
       }),
     ]),
     clean,
@@ -737,7 +736,7 @@ test('23. lists: a composition id with no manifest is found', () => {
         composition: {
           core: 'core',
           enabled: ['core', 'ghost'],
-          providers: { 'storage.backend/v1': 'phantom' },
+          providers: { 'storage/v2': 'phantom' },
           alternatives: {
             sandbox: { default: 'docker', options: ['docker', 'firecracker'] },
           },
@@ -754,7 +753,7 @@ test('23. lists: a composition id with no manifest is found', () => {
 
 // T0.1, dependencies
 
-test('24. dependencies: each of the five ways a package counts as used gives no finding', () => {
+test('24. dependencies: each of the four ways a package counts as used gives no finding', () => {
   assert.deepEqual(
     findDependencies(
       snapshot({
@@ -773,10 +772,6 @@ test('24. dependencies: each of the five ways a package counts as used gives no 
                 beta: '0.0.1',
               },
             },
-          }),
-          bundle('postgres', {
-            group: 'foundation',
-            packageJson: { dependencies: { '@prisma/client': '^6.0.0' } },
           }),
         ],
         files: [

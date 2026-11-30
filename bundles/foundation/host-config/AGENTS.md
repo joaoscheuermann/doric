@@ -89,9 +89,9 @@ it.
 - Test a change to activation, the reference source or the start step in
   `app/backend/doric-host/tests/`, which boots the bundle in a host.
 - After a change to `src/host/configuration.ts`, `src/host/service.ts`,
-  `src/testing.ts` or a signature they export, run `npx nx run doric-host:test`
-  with `DORIC_TEST_DATABASE_URL` set to a test database, since these tests skip
-  without it, and `npx nx run doric-host-e2e:typecheck`; their tests import
+  `src/testing.ts` or a signature they export, run `npx nx run doric-host:test`,
+  whose tests run on a `sqlite` test engine, and
+  `npx nx run doric-host-e2e:typecheck`; their tests import
   `host-config/testing`.
 - Update [`README.md`](README.md) in every change to a contract, a
   configuration key or rule, the `replace` pipeline, storage or the start step,

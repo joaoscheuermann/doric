@@ -8,11 +8,11 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import type { StorageIdentity } from '../contracts/basic/storage.js';
 import { ContractError } from '../contracts/error.js';
 import type {
   DistributionCatalog,
   DistributionFile,
+  StorageIdentity,
 } from '../contracts/platform.js';
 import type { JsonObject } from '../contracts/types.js';
 import {

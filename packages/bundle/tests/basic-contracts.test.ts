@@ -9,34 +9,26 @@ import {
   type ContractErrorCode,
   type ContractTool,
   type CredentialKindDefinition,
-  commitBatchSchema,
   contractErrorCodes,
   credentialFieldsMessage,
   credentialFieldsSatisfied,
   credentialKindDefinitionSchema,
   eventSinkSpecSchema,
-  feedPageSchema,
   isContractError,
   isSecretsView,
   SecretsV1,
   type SecretsView,
   SettingsV1,
-  StorageBackendV1,
-  StorageV1,
   secretsMethods,
   settingsEntrySchema,
   settingsMethods,
-  storageBackendMethods,
-  storageHealthSchema,
   storageIdentitySchema,
-  storageMethods,
-  storageQuerySchema,
-  streamEntrySchema,
-  streamPageSchema,
-  streamReadSchema,
   toolsMethods,
 } from '../src/contracts/index.js';
-import { catalogSnapshotSchema } from '../src/contracts/platform.js';
+import {
+  catalogSnapshotSchema,
+  storageIdentitySchema as platformStorageIdentitySchema,
+} from '../src/contracts/platform.js';
 import { platformSchemaDocuments } from '../src/index.js';
 import { createTestServices } from '../src/testing/index.js';
 import { basicProvider } from './support/basic.js';
@@ -51,180 +43,17 @@ const accepts =
 
 const uuid = '0b8f4d1e-3c2a-4f6b-9a7d-5e1c2b3a4d5f';
 
-// storage/v1 and storage.backend/v1 -----------------------------------------
-
-void test('a commit batch carries dropStreams, and revision 0 means "must not exist"', () => {
-  const valid = accepts(commitBatchSchema);
-
-  assert.ok(
-    valid({
-      expect: [{ type: 'a.doc/v1', id: 'x', revision: 0 }],
-      put: [{ type: 'a.doc/v1', id: 'x', value: { n: 1 } }],
-      dropStreams: ['a.log/x'],
-      truncate: { stream: 'a.log/y', afterSequence: 0 },
-      append: [{ stream: 'a.log/y', expectedSequence: 0, events: [{}] }],
-    }),
-  );
-  assert.equal(
-    valid({ expect: [{ type: 'a.doc/v1', id: 'x', revision: -1 }] }),
-    false,
-  );
-  assert.equal(
-    valid({ truncate: { stream: 'a.log/y', afterSequence: -1 } }),
-    false,
-  );
-  assert.equal(
-    valid({
-      append: [{ stream: 'a.log/y', expectedSequence: -1, events: [1] }],
-    }),
-    false,
-  );
-  assert.equal(valid({ append: [{ stream: 'a.log/y', events: [] }] }), false);
-  assert.equal(valid({ drop: ['a.log/x'] }), false);
-});
-
-void test('stream entries carry the protocol createdAt and pages carry truncation marks', () => {
-  assert.ok(
-    accepts(streamEntrySchema)({
-      sequence: 1,
-      value: {},
-      createdAt: '2026-10-09T12:00:00.000Z',
-    }),
-  );
-  assert.equal(accepts(streamEntrySchema)({ sequence: 1, value: {} }), false);
-  assert.equal(
-    accepts(streamEntrySchema)({ sequence: 0, value: {}, createdAt: 'x' }),
-    false,
-  );
-
-  const page = {
-    entries: [],
-    lastSequence: 7,
-    truncations: [{ afterSequence: 2, atSequence: 7 }],
-  };
-
-  assert.ok(accepts(streamPageSchema)(page));
-  assert.equal(
-    accepts(streamPageSchema)({ entries: [], lastSequence: 7 }),
-    false,
-  );
-  assert.equal(accepts(streamPageSchema)({ ...page, lastSequence: -1 }), false);
-});
-
-void test('stream reads start at 0 and queries are bounded to 1000 items', () => {
-  const read = accepts(streamReadSchema);
-  const query = (limit: number) =>
-    accepts(storageQuerySchema)({
-      type: 'a.doc/v1',
-      index: 'byName',
-      equals: [],
-      limit,
-    });
-
-  assert.ok(read({ stream: 'a.log/x', afterSequence: 0, limit: 1 }));
-  assert.equal(read({ stream: 'a.log/x', afterSequence: -1, limit: 1 }), false);
-  assert.ok(query(1000));
-  assert.equal(query(1001), false);
-});
-
-void test('health reports measurements, never a pressure verdict', () => {
-  const health = accepts(storageHealthSchema);
-
-  assert.ok(
-    health({
-      status: 'ok',
-      writable: true,
-      disk: { blocks: 2 ** 40, availableBlocks: 2 ** 36 },
-    }),
-  );
-  assert.ok(
-    health({ status: 'unavailable', writable: false, reason: 'statfs failed' }),
-  );
-  assert.equal(health({ status: 'pressure', writable: true }), false);
-  assert.equal(
-    health({ status: 'ok', writable: true, disk: { blocks: '10' } }),
-    false,
-  );
-  assert.equal(
-    health({
-      status: 'ok',
-      writable: true,
-      disk: { blocks: 10, availableBlocks: -1 },
-    }),
-    false,
-  );
-});
+// storage identity ----------------------------------------------------------
 
 void test('a storage identity is a UUID host ID with a positive generation', () => {
+  // It lives with the platform's contracts and bundle/contracts still exports it.
+  assert.equal(storageIdentitySchema, platformStorageIdentitySchema);
+
   const identity = accepts(storageIdentitySchema);
 
   assert.ok(identity({ hostId: uuid, storageGeneration: 1 }));
   assert.equal(identity({ hostId: 'host-1', storageGeneration: 1 }), false);
   assert.equal(identity({ hostId: uuid, storageGeneration: 0 }), false);
-});
-
-void test('a feed commit tells appends, truncations and dropped streams apart', () => {
-  const commit = {
-    position: 1,
-    documents: [{ type: 'a.doc/v1', id: 'x' }],
-    streams: ['a.log/x'],
-    truncated: ['a.log/y'],
-    dropped: ['a.log/z'],
-  };
-
-  assert.ok(accepts(feedPageSchema)({ commits: [commit] }));
-  assert.equal(
-    accepts(feedPageSchema)({
-      commits: [{ position: 1, documents: [], streams: [] }],
-    }),
-    false,
-  );
-});
-
-void test('storage/v1 providers implement health and backends implement identity', async () => {
-  assert.throws(
-    () =>
-      createTestServices({
-        bundle: { id: 'consumer' },
-        provide: [basicProvider(StorageV1.id, storageMethods, {}, ['health'])],
-      }),
-    codeOf('contract_mismatch'),
-  );
-  assert.throws(
-    () =>
-      createTestServices({
-        bundle: { id: 'consumer' },
-        provide: [
-          basicProvider(StorageBackendV1.id, storageBackendMethods, {}, [
-            'identity',
-          ]),
-        ],
-      }),
-    codeOf('contract_mismatch'),
-  );
-
-  const services = createTestServices({
-    bundle: { id: 'consumer' },
-    provide: [
-      basicProvider(StorageV1.id, storageMethods, {
-        health: async () => ({ status: 'pressure', writable: true }),
-      }),
-      basicProvider(StorageBackendV1.id, storageBackendMethods, {
-        identity: async () => ({ hostId: uuid, storageGeneration: 1 }),
-      }),
-    ],
-  });
-
-  await assert.rejects(
-    services.services.use(StorageV1).health(),
-    codeOf('invalid_output'),
-  );
-  assert.deepEqual(await services.services.use(StorageBackendV1).identity(), {
-    hostId: uuid,
-    storageGeneration: 1,
-  });
-
-  await services.dispose();
 });
 
 // secrets/v1 ------------------------------------------------------------------

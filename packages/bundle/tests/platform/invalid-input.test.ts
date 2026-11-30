@@ -7,7 +7,7 @@
 // tests send `CallStart`/`CallMessage`/`CallHalfClose` and read the
 // `CallEnd`. Rules come from real contracts: `settings/v1` (`id` min_len,
 // unary and server stream), `events/v1` `Sink` (a field rule and a message
-// CEL rule) and `storage/v1` `Commit` (client stream, a nested field).
+// CEL rule) and `storage/v2` `Commit` (client stream, a nested field).
 
 import assert from 'node:assert/strict';
 import test, { describe } from 'node:test';
@@ -41,7 +41,7 @@ import {
 import {
   CommitRequestSchema,
   StorageService,
-} from '../../src/contracts/gen/doric/storage/v1/storage_pb.js';
+} from '../../src/contracts/gen/doric/storage/v2/storage_pb.js';
 import type { Status } from '../../src/contracts/gen/google/rpc/status_pb.js';
 import { fromStatus, grpcCodeOf } from '../../src/contracts/status.js';
 import type {

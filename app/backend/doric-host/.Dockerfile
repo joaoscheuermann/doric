@@ -70,9 +70,7 @@ RUN npm install --global npm@11.13.0
 # Lifecycle scripts are disabled because dependencies are untrusted build
 # inputs; Nx's required post-install step is then invoked explicitly, and so
 # is the root's `postinstall`, `patch-package`, which applies `patches/` to
-# the installed dependencies. The
-# Prisma client is generated before compiling; tsc writes the Doric entrypoint
-# under `dist/src/`, the path its package metadata expects.
+# the installed dependencies. tsc writes the Doric entrypoint under `dist/src/`, the path its package metadata expects.
 # Nx's `build-bundles` target is the single definition of the bundle build: it
 # builds every project tagged `type:bundle`, then `stage --dev` stages every
 # `bundles/<group>/<id>` that holds a manifest into
@@ -90,7 +88,6 @@ RUN npm install --global npm@11.13.0
 RUN npm ci --ignore-scripts \
  && node node_modules/nx/bin/post-install \
  && npx patch-package --error-on-fail \
- && npx prisma generate --config app/backend/doric-host/prisma.config.ts \
  && npx tsc --build packages/storage/tsconfig.lib.json app/backend/doric-host/tsconfig.lib.json --force \
  && node packages/bundle/dist/build/platform-schemas.js \
  && NX_DAEMON=false npx nx run doric-host:build-bundles --skip-nx-cache \

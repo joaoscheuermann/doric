@@ -33,7 +33,7 @@ import {
 const composition = {
   core: 'core',
   enabled: ['core', 'files', 'git'],
-  providers: { 'storage.backend/v1': 'postgres' },
+  providers: { 'storage/v2': 'sqlite' },
 };
 
 void test('the overrides file lives beside the composition', () => {

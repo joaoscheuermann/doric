@@ -93,12 +93,6 @@
 //   `descriptors-sha256:<hex SHA-256 of the concatenated chunks>` and
 //   `descriptors-files:<the set's file names, comma-separated, in order>`,
 //   or `descriptors-failed:<Doric code>`; `descriptors-read` follows both;
-// - `serve-storage-identity`: serves `storage.backend/v1`'s `Identity` only,
-//   which logs `identity:<caller bundle id>` and answers the identity
-//   `{ hostId: fixtureHostId, storageGeneration: 3 }`;
-// - `identity-fails`: serves `Identity` only, which logs
-//   `identity:<caller bundle id>` and fails with `limit_exceeded`, message
-//   `fixture identity failed`;
 // - `serve-kv-empty`: serves `storage.kv/v1`'s `KvService` as an empty
 //   store: `Get` logs `kv-get:<caller bundle id>` and answers each key
 //   absent (no value, version 0); `Commit` reads its items, logs
@@ -171,7 +165,6 @@ import {
   ConnectRequestSchema,
 } from '../../../src/contracts/gen/doric/platform/v1/control_pb.js';
 import { SettingsService } from '../../../src/contracts/gen/doric/settings/v1/settings_pb.js';
-import { BackendService } from '../../../src/contracts/gen/doric/storage/backend/v1/backend_pb.js';
 import { KvService } from '../../../src/contracts/gen/doric/storage/kv/v1/kv_pb.js';
 import { callOf } from '../../../src/contracts/metadata.js';
 import { fromConnectError } from '../../../src/contracts/status.js';
@@ -229,9 +222,6 @@ record(
 );
 
 const register = { id: 'acme.thing/v1', messageType: 'acme.Thing' };
-
-/** The host id `serve-storage-identity` answers. */
-const fixtureHostId = '6f1c2a4e-8b3d-4c5e-9f7a-1b2c3d4e5f60';
 
 /** `g<generation>`, the tag of this process's answers. */
 const generationTag = `g${process.env.DORIC_GENERATION ?? '?'}`;
@@ -662,35 +652,6 @@ switch (mode) {
   case 'read-descriptors':
     run((context) => {
       void readDescriptors(context);
-    });
-    break;
-  case 'serve-storage-identity':
-  case 'identity-fails':
-    run(() => {}, {
-      services: [
-        [
-          BackendService,
-          {
-            identity: (_request: unknown, context: HandlerContext) => {
-              record(`identity:${callOf(context).caller.bundleId}`);
-
-              if (mode === 'identity-fails') {
-                throw new ContractError(
-                  'limit_exceeded',
-                  'fixture identity failed',
-                );
-              }
-
-              return {
-                storageIdentity: {
-                  hostId: fixtureHostId,
-                  storageGeneration: 3,
-                },
-              };
-            },
-          } as unknown as ServiceImpl<typeof BackendService>,
-        ] as ServiceEntry,
-      ],
     });
     break;
   case 'serve-kv-empty':

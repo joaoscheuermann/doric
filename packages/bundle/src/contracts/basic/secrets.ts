@@ -13,7 +13,7 @@ import {
 } from './common.js';
 
 // Shapes refined in stages 2/3 before any provider published a baseline
-// (decision S-1). Error codes raised by secrets/v1 and secrets.backend/v1:
+// (decision S-1). Error codes raised by secrets/v1:
 //
 // - `credential_missing` (`resolve`, `update`): `Credential <id> is not stored.`
 // - `credential_invalid` (`create`, `update`): `credentialFieldsMessage(kind)`.
@@ -327,39 +327,4 @@ export const secretsMethods = {
       message: 'Expected a secrets view.',
     }),
   },
-} as const satisfies MethodSpecs;
-
-/** A stored secret in plaintext across the contract; encryption stays in the backend. */
-export const storedSecretSchema = z
-  .object({
-    id: z.string(),
-    kind: credentialKindSchema,
-    name: z.string(),
-    username: z.string().optional(),
-    email: z.string().optional(),
-    secret: z.string().optional(),
-    createdAt: z.string().optional(),
-    updatedAt: z.string().optional(),
-  })
-  .strict();
-
-export type StoredSecret = z.output<typeof storedSecretSchema>;
-
-/** The backend stores plaintext across the contract; the envelope is inside it. */
-export interface SecretsBackend {
-  get(id: string, call?: CallArg): Promise<StoredSecret | undefined>;
-  /** Ordered by name as the backend stores it (PostgreSQL: `ORDER BY name`). */
-  list(call?: CallArg): Promise<readonly StoredSecret[]>;
-  /** Upsert by ID. An update never changes `kind` (the facade refuses it first). */
-  put(record: StoredSecret, call?: CallArg): Promise<void>;
-  delete(id: string, call?: CallArg): Promise<'deleted' | 'missing'>;
-}
-
-export const SecretsBackendV1 = ref<SecretsBackend>('secrets.backend/v1');
-
-export const secretsBackendMethods = {
-  get: { input: z.string(), output: storedSecretSchema.optional() },
-  list: { input: noInput, output: z.array(storedSecretSchema) },
-  put: { input: storedSecretSchema, output: z.void() },
-  delete: { input: z.string(), output: z.enum(['deleted', 'missing']) },
 } as const satisfies MethodSpecs;
