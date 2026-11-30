@@ -35,10 +35,14 @@
     "build-storage-scripts": {
       "executor": "nx:run-commands",
       "dependsOn": ["^build"],
-      "outputs": ["{projectRoot}/dist/storage-migrate.mjs"],
+      "outputs": [
+        "{projectRoot}/dist/storage-migrate.mjs",
+        "{projectRoot}/dist/storage-inspect.mjs"
+      ],
       "options": {
         "commands": [
-          "npx esbuild app/backend/doric-host/src/storage/migrate/index.ts --bundle --platform=node --format=esm --target=node26 --packages=external --outfile=app/backend/doric-host/dist/storage-migrate.mjs"
+          "npx esbuild app/backend/doric-host/src/storage/migrate/index.ts --bundle --platform=node --format=esm --target=node26 --packages=external --outfile=app/backend/doric-host/dist/storage-migrate.mjs",
+          "npx esbuild app/backend/doric-host/src/storage/inspect/index.ts --bundle --platform=node --format=esm --target=node26 --packages=external --outfile=app/backend/doric-host/dist/storage-inspect.mjs"
         ],
         "parallel": false
       }

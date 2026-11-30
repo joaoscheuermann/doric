@@ -43,7 +43,7 @@ import {
   type SourceReport,
   walkSource,
 } from './source.js';
-import { VerifyError } from './verify.js';
+import { checkCopy, VerifyError } from './verify.js';
 
 /** The last report line after a full copy (Q10). */
 export const copiedEnding =
@@ -193,7 +193,8 @@ export const isEmpty = async (doric: DoricCaller): Promise<boolean> => {
  *    joins the prelude.
  * 10. `walkSource({ source, messages, failFast: true, visit: importer.add })`,
  *    then `importer.finish()`, with one `Importer` over `storage` and the
- *    registry.
+ *    registry, then `checkCopy(storage, counts)`: `storage/v2.Check` finds no
+ *    violation, and its counts per prefix equal the copy's.
  * 11. One KV commit of `put layoutMarkerKey` and `delete migrationKey`. The
  *    marker is `LayoutMarker { version: layoutVersion, migratedFrom: "1.x",
  *    migratedAt: now(), platformVersion: PLATFORM_VERSION, source (step 7's),
@@ -296,6 +297,7 @@ export const copyLegacy = async (input: CopyInput): Promise<CopyResult> => {
       visit: (row) => importer.add(row),
     });
     counts = await importer.finish();
+    await checkCopy(storage, counts);
   } catch (error) {
     if (error instanceof RowFailure) {
       return {

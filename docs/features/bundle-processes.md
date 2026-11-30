@@ -2,8 +2,8 @@
 
 - Status: `accepted` (phases 0–3 built; phase 3 closed by the owner's decision
   A75 with T8, AC3.6 and the host and desktop end-to-end tests on `postgres`
-  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S88a built (S87c committed in
-  `a184be40`, S88a not yet committed; S88b, the inspection tool, to come), the host booting on `sqlite` since S84, see "Phase 4"; phases
+  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S88b built (S88a committed in
+  `81efc346`, S88b, the inspection tool, not yet committed), the host booting on `sqlite` since S84, see "Phase 4"; phases
   5–8 to come)
 
 ## Problem
@@ -1349,8 +1349,8 @@ nothing unless the writer has already begun its transaction; a cancelled read
 stops at its next answer; the SDK ends a cancelled call with gRPC `CANCELLED`.
 A checkpoint failure on stop is logged at `warn` and the connection still
 closes. The order of the checks is part of the contract (see the bundle's
-README, "Errors"). The manifest is S75b's; not yet: read-only mode (S88, with
-the inspection tool; the spec records the deferral).
+README, "Errors"). The manifest is S75b's. The read-only mode was built in S88a and is
+used by S88b's inspection tool, `storage-inspect.mjs`.
 
 The lockfile: S72 added `doric-bundle` without updating `package-lock.json`,
 so `npm ci` failed from S72 on. S74a regenerated it with
@@ -2441,7 +2441,7 @@ real envelope, and B1 waits for the host to settle, since the host resumes the
 copied running thread. B1 took 72.9 s; the whole `doric-host` suite with the
 database about 125 s.
 
-Slice S88a (spec version 6.87, not yet committed) is the engine's half of S88;
+Slice S88a (spec version 6.87, committed in `81efc346`) is the engine's half of S88;
 S88b adds the inspection tool. `storage/v2` gains `Check`, its thirteenth
 method, for the caller `doric` only: one read transaction over every key, one
 `CheckViolation { prefix, key, problem, message }` per broken invariant, then
@@ -2477,6 +2477,28 @@ malformed ones included), and the activation logs
 writable directory for `-shm` (a read-only volume is untested),
 and `Check` or a large `raw` read holds one snapshot, so the host's WAL grows
 meanwhile.
+
+Slice S88b (spec version 6.88, not yet committed) adds the inspection tool
+`storage-inspect.mjs` (`app/backend/doric-host/src/storage/inspect/`, built by
+`build-storage-scripts` beside `storage-migrate.mjs`) and `Check` at the end of
+`copy`'s step 10. The tool always starts the `sqlite` engine read-only, so it
+runs beside a live host, and prints one JSON object per line: `get <type> <id>`
+(index keys decoded, `null` for a missing `revision` or `updatedAt`), `keys`
+(`--prefix` takes one JSON element per occurrence, repeatable, and needs
+`--bundle`), `raw <start hex> <end hex>` and `check`, which holds its output
+until `Check` ends, then adds `marker_missing` and `unknown_prefix` and the
+counts. Values decode with the descriptor sets the store holds; a set secret
+field, list or map prints `"[redacted]"` whole, inside `Any` too, and a
+credential's `sealedSecret` `"[sealed]"`, by `get` and `raw`. It exits 1 on a
+usage error, an unset `DORIC_STORAGE_PATH`, an absent document, a violation
+or any error, never 2. `copy` (`checkCopy`, `migrate/verify.ts`) stops before
+the marker at `Check`'s first violation, or when its documents, entries or
+blobs per prefix differ from what it wrote, with `failed <prefix>/ Check: …`.
+`keys` still streams the values it drops (Q13). The staged bundles' ids are
+computed in four places; a shared helper is a later refactor. Tests:
+`tests/storage/inspect.test.ts` (no database; its redaction case uses the
+`secrets/v1` descriptors, since no stored type has a secret field) and Y13–Y14
+of `copy.test.ts` (PostgreSQL).
 
 ## Evolution
 
@@ -3938,3 +3960,13 @@ sandbox pool` then `Sandbox pool configured` with the `logSandboxPool`
   (Q3); `tuples` accepts `doric`, `details.tuple` for a bad element (Q4); the
   read-only mode refuses every write, `Register` included (Q5); `Check`'s
   nine problems and their rules (Q6); no keys-only flag (Q13).
+- 2026-11-30: phase 4, slice S88b, of
+  [the spec](../designs/grpc-processes.md) (version 6.88), not yet committed;
+  S88a committed in `81efc346`. S88b adds `storage-inspect.mjs` (`get`, `keys`,
+  `raw`, `check`) and `Check` at the end of `copy`'s step 10. Decisions:
+  `--prefix` one JSON element per occurrence, repeatable, only with
+  `--bundle`; a secret list or map redacted whole, inside `Any` too;
+  `"[sealed]"` by `get` as by `raw`; `check` prints after `Check` ends;
+  `readItems`, `decodeValue` and `redact` (taking the registry) in
+  `render.ts`; `Schemas` caches `storedMessages` per registry; `null` for a
+  missing `revision` or `updatedAt`.

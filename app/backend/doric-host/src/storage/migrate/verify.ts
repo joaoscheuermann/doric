@@ -1,6 +1,7 @@
-// Step 10's first half (spec "Persisted data"; plan Q4): after each `Import`,
-// read back what it wrote and compare it with what was sent. `storage/v2.Check`
-// joins in S88.
+// Step 10 (spec "Persisted data"; plans S87 Q4 and S88 Q10): after each
+// `Import`, read back what it wrote and compare it with what was sent; after
+// the last, `storage/v2.Check` over the whole store, and its counts against
+// the copy's.
 
 import type { MessageInitShape } from '@bufbuild/protobuf';
 import type { Value } from '@bufbuild/protobuf/wkt';
@@ -10,6 +11,7 @@ import type {
   InspectRequestSchema,
   StorageService,
 } from 'bundle/contracts/gen/doric/storage/v2/storage_pb.js';
+import type { LayoutCounts } from 'bundle/platform';
 
 import type { FailedRow } from './source.js';
 
@@ -41,15 +43,21 @@ export interface SentCall {
 }
 
 /**
- * The read-back found a difference. `message` is
+ * The read-back or the check found a difference. `message` is
  * `` `${what} ${key}: ${error}` ``. `failure` is one of:
  * - a document: `what` the type, `key` the id, and `error`
  *   `The value read back is absent.` or
  *   `The value read back differs from the value sent.`;
  * - an entry: `what` the stream, `key` the sequence in decimal, with the
  *   same two errors;
- * - the counts: `what` is `` `${owner}/` ``, `key` is `Import`, and `error` is
- *   `Import answered <d> documents, <e> entries, <h> stream heads, <t> truncations and <b> blobs; the call sent <d'>, <e'>, <h'>, <t'> and <b'>.`
+ * - `Import`'s counts: `what` is `` `${owner}/` ``, `key` is `Import`, and
+ *   `error` is
+ *   `Import answered <d> documents, <e> entries, <h> stream heads, <t> truncations and <b> blobs; the call sent <d'>, <e'>, <h'>, <t'> and <b'>.`;
+ * - a `Check` violation: `what` is `` `${prefix}/` `` of the violation, `key`
+ *   is `Check`, and `error` is `<problem> at <key hex>: <message>`;
+ * - `Check`'s counts: `what` is `` `${prefix}/` ``, `key` is `Check`, and
+ *   `error` is
+ *   `Check counted <d> documents, <e> entries and <b> blobs; the copy wrote <d'>, <e'> and <b'>.`
  */
 export class VerifyError extends Error {
   readonly failure: FailedRow;
@@ -232,6 +240,63 @@ export const verifyCall = async (
       index += run.length;
     } else {
       index += 1;
+    }
+  }
+};
+
+/**
+ * Step 10's end (Q10). It runs `storage.check({})`:
+ * - At the first `violation`, it stops reading, which cancels the call, and
+ *   rejects with the violation's `VerifyError` (4.2).
+ * - Otherwise, once the call ends, it compares, for each prefix found in
+ *   `check`'s counts or in `counts`, in ascending prefix order, the
+ *   `documents`, `entries` and `blobs` of both. An absent side counts 0, so
+ *   `doric` (keys only) matches. At the first prefix that differs, it rejects
+ *   with the counts' `VerifyError` (4.2), `Check`'s numbers first.
+ * `keys` is not compared. It resolves when nothing differs. It rejects with
+ * `check`'s error unchanged. It writes nothing.
+ */
+export const checkCopy = async (
+  storage: Client<typeof StorageService>,
+  counts: ReadonlyMap<string, LayoutCounts>,
+): Promise<void> => {
+  const counted = new Map<string, readonly [number, number, number]>();
+
+  for await (const { part } of storage.check({})) {
+    if (part.case === 'violation') {
+      const { prefix, key, problem, message } = part.value;
+
+      throw new VerifyError({
+        what: `${prefix}/`,
+        key: 'Check',
+        error: `${problem} at ${Buffer.from(key).toString('hex')}: ${message}`,
+      });
+    }
+
+    if (part.case === 'count') {
+      const { prefix, documents, entries, blobs } = part.value;
+
+      counted.set(prefix, [documents, entries, blobs]);
+    }
+  }
+
+  const prefixes = [...new Set([...counted.keys(), ...counts.keys()])].sort();
+
+  for (const prefix of prefixes) {
+    const [d, e, b] = counted.get(prefix) ?? [0, 0, 0];
+    const wrote = counts.get(prefix);
+    const [d2, e2, b2] = [
+      wrote?.documents ?? 0,
+      wrote?.entries ?? 0,
+      wrote?.blobs ?? 0,
+    ];
+
+    if (d !== d2 || e !== e2 || b !== b2) {
+      throw new VerifyError({
+        what: `${prefix}/`,
+        key: 'Check',
+        error: `Check counted ${d} documents, ${e} entries and ${b} blobs; the copy wrote ${d2}, ${e2} and ${b2}.`,
+      });
     }
   }
 };

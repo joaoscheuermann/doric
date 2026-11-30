@@ -13,8 +13,9 @@
 // `support.ts`), and as each bundle through `storage/v2` over a test engine
 // on the same file (`openTestEngine({ path })` of `storage/testing`). Y7 and
 // Y8 run `copyLegacy` in process over an engine session, with `storage/v2`
-// wrapped at the client boundary. Build first: `doric-host:build`,
-// `doric-host:build-storage-scripts` and `sqlite:compile`.
+// wrapped at the client boundary, as does Y14 (S88b) with `Check` wrapped. Y13
+// runs `storage-inspect.mjs check` on a copied store. Build first:
+// `doric-host:build`, `doric-host:build-storage-scripts` and `sqlite:compile`.
 
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -36,6 +37,7 @@ import { discoverBundles, PLATFORM_VERSION } from 'bundle';
 import { SecretsService } from 'bundle/contracts/gen/doric/secrets/v1/secrets_pb.js';
 import { KvService } from 'bundle/contracts/gen/doric/storage/kv/v1/kv_pb.js';
 import {
+  CheckResponseSchema,
   InspectResponseSchema,
   StorageService,
 } from 'bundle/contracts/gen/doric/storage/v2/storage_pb.js';
@@ -98,6 +100,7 @@ import {
   needsDatabase,
   put,
   type Run,
+  runInspect,
   runMigrate,
   seededDropped,
   seededFixture,
@@ -373,9 +376,8 @@ describe('storage-migrate.mjs copy', () => {
       assert.equal(marker.migratedFrom, '1.x');
       assert.equal(marker.platformVersion, PLATFORM_VERSION);
 
-      const { readFingerprint } = await import(
-        '../../src/storage/legacy/fingerprint.js'
-      );
+      const { readFingerprint } =
+        await import('../../src/storage/legacy/fingerprint.js');
       const source = await openLegacy(fixture.url);
       const fingerprint = await readFingerprint(source).finally(() =>
         source.close(),
@@ -819,7 +821,9 @@ describe('storage-migrate.mjs copy', () => {
             const engine = await openTestEngine({ path: storage });
 
             try {
-              await (await engine.storage('mcp', filesOf('mcp'))).commit({
+              await (
+                await engine.storage('mcp', filesOf('mcp'))
+              ).commit({
                 put: [
                   { type: mcpServer.type, id: mcpServerId, value: changed },
                 ],
@@ -1041,6 +1045,151 @@ describe('storage-migrate.mjs copy', () => {
       });
     },
   );
+
+  test(
+    'Y13: after the copy, storage-inspect.mjs check exits 0 with no violation and the counts of the marker per bundle',
+    needsDatabase,
+    async (t) => {
+      const { storage } = await copiedFixture(t, { oversized: true });
+      const { marker } = await platformKeys(storage);
+
+      assert.ok(marker);
+
+      const run = await runInspect(['check'], {
+        DORIC_BUNDLES_PATH: hostBundles,
+        DORIC_STORAGE_PATH: storage,
+      });
+
+      assert.equal(run.code, 0, run.output);
+
+      const lines = linesOf(run.stdout).map(
+        (line) => JSON.parse(line) as JsonObject,
+      );
+
+      assert.deepEqual(
+        lines.filter((line) => 'problem' in line),
+        [],
+      );
+      assert.ok(
+        lines.some(({ prefix }) => prefix === 'doric'),
+        run.stdout,
+      );
+
+      const bundles = Object.entries(marker.counts);
+
+      assert.ok(bundles.length > 0, 'the marker holds counts');
+      for (const [bundle, counts] of bundles) {
+        const line = lines.find(({ prefix }) => prefix === bundle);
+
+        assert.ok(line, `a count line for ${bundle}`);
+        assert.deepEqual(
+          {
+            documents: line.documents,
+            entries: line.entries,
+            blobs: line.blobs,
+          },
+          {
+            documents: counts.documents,
+            entries: counts.entries,
+            blobs: counts.blobs,
+          },
+          bundle,
+        );
+      }
+    },
+  );
+
+  test(
+    'Y14: a Check that counts one more runtime document stops the copy with code 1 naming runtime/ Check, before the marker; a copy without it then copies',
+    needsDatabase,
+    async (t) => {
+      const { copyLegacy } = await import('../../src/storage/migrate/copy.js');
+      const fixture = await seededFixture(t);
+      const storage = await tempDir(t, 'y14');
+      const count = async (sql: string): Promise<number> =>
+        Number(
+          (await fixture.client.query<{ n: string }>(sql)).rows[0]?.n ?? 0,
+        );
+      const documents = [...(await documentCounts(fixture))]
+        .filter(([type]) => ownerOf(type) === 'runtime')
+        .reduce((sum, [, n]) => sum + n, 0);
+      const streamEntries = await count(
+        `SELECT count(*) AS n FROM "storage_stream_entry" WHERE "stream" LIKE 'runtime.%'`,
+      );
+      const blobs = await count('SELECT count(*) AS n FROM "storage_blob"');
+
+      const session = await openEngineSession({
+        bundlesPath: hostBundles,
+        storagePath: storage,
+      });
+      let result: Awaited<ReturnType<typeof copyLegacy>>;
+      // Closed in this test, not by t.after: the fixture's after-hook, registered
+      // first, drops the schema, which waits on the reader's open transaction.
+      let source: Awaited<ReturnType<typeof openLegacy>> | undefined;
+
+      try {
+        source = await openLegacy(fixture.url);
+
+        const client = session.doric.client(StorageService);
+        const check: typeof client.check = (request, options) =>
+          (async function* () {
+            for await (const response of client.check(request, options)) {
+              const { part } = response;
+
+              if (part.case === 'count' && part.value.prefix === 'runtime') {
+                yield create(CheckResponseSchema, {
+                  part: {
+                    case: 'count',
+                    value: {
+                      ...part.value,
+                      documents: part.value.documents + 1,
+                    },
+                  },
+                });
+              } else {
+                yield response;
+              }
+            }
+          })();
+
+        result = await copyLegacy({
+          source,
+          doric: session.doric,
+          storage: { ...client, check },
+          bundlesPath: hostBundles,
+          replace: false,
+          now: Date.now,
+        });
+      } finally {
+        await source?.close();
+        await session.close();
+      }
+
+      assert.equal(result.code, 1, JSON.stringify(result));
+      assert.deepEqual(result.report?.slice(-2), [
+        `failed runtime/ Check: Check counted ${documents + 1} documents, ${streamEntries} entries and ${blobs} blobs; the copy wrote ${documents}, ${streamEntries} and ${blobs}.`,
+        stoppedEnding,
+      ]);
+      assert.equal((await platformKeys(storage)).marker, undefined);
+
+      const again = await copyInto(fixture, storage);
+
+      assert.equal(again.code, 0, again.output);
+      assert.equal(linesOf(again.stdout).at(-1), copiedEnding);
+
+      const { marker } = await platformKeys(storage);
+
+      assert.ok(marker);
+      assert.deepEqual(
+        {
+          documents: marker.counts.runtime?.documents,
+          entries: marker.counts.runtime?.entries,
+          blobs: marker.counts.runtime?.blobs,
+        },
+        { documents, entries: streamEntries, blobs },
+      );
+    },
+  );
 });
 
 describe('storage-migrate.mjs copy and the 1.x database (T4.11)', () => {
@@ -1111,7 +1260,9 @@ describe('storage-migrate.mjs copy and the 1.x database (T4.11)', () => {
       assert.equal(linesOf(replaced.stdout).at(-1), copiedEnding);
 
       await withBundles(storage, async (bundle) => {
-        const stored = await (await bundle('runtime')).get({
+        const stored = await (
+          await bundle('runtime')
+        ).get({
           type: 'runtime.project/v1',
           id: added,
         });
@@ -1124,83 +1275,89 @@ describe('storage-migrate.mjs copy and the 1.x database (T4.11)', () => {
 });
 
 describe('storage-migrate.mjs copy beside a running host (T4.19)', () => {
-  test('B1: with a host running copy --replace exits 2 and init writes nothing; after SIGKILL and 61 s copy --replace ignores the stale heartbeat and copies', {
-    ...needsDatabase,
-    timeout: 180_000,
-  }, async (t) => {
-    const { fixture, storage } = await copiedFixture(t);
-    const host = await startHostProcess(
-      { DORIC_STORAGE_PATH: storage },
-      { timeoutMs: 120_000 },
-    );
-
-    t.after(() => host.close());
-
-    const heartbeatOf = (): Promise<Uint8Array | undefined> =>
-      withStore(
-        storage,
-        async (doric) => (await valuesOf(doric, [hostHeartbeatKey]))[0],
+  test(
+    'B1: with a host running copy --replace exits 2 and init writes nothing; after SIGKILL and 61 s copy --replace ignores the stale heartbeat and copies',
+    {
+      ...needsDatabase,
+      timeout: 180_000,
+    },
+    async (t) => {
+      const { fixture, storage } = await copiedFixture(t);
+      const host = await startHostProcess(
+        { DORIC_STORAGE_PATH: storage },
+        { timeoutMs: 120_000 },
       );
-    const deadline = Date.now() + 60_000;
 
-    while ((await heartbeatOf()) === undefined) {
-      assert.ok(Date.now() < deadline, 'the host commits a heartbeat');
-      await delay(1_000);
-    }
+      t.after(() => host.close());
 
-    const hostKey = hex(hostHeartbeatKey);
-    const withoutHeartbeat = async (): Promise<string[]> =>
-      (await withStore(storage, kvDump)).filter(
-        (pair) => !pair.startsWith(`${hostKey}=`),
+      const heartbeatOf = (): Promise<Uint8Array | undefined> =>
+        withStore(
+          storage,
+          async (doric) => (await valuesOf(doric, [hostHeartbeatKey]))[0],
+        );
+      const deadline = Date.now() + 60_000;
+
+      while ((await heartbeatOf()) === undefined) {
+        assert.ok(Date.now() < deadline, 'the host commits a heartbeat');
+        await delay(1_000);
+      }
+
+      const hostKey = hex(hostHeartbeatKey);
+      const withoutHeartbeat = async (): Promise<string[]> =>
+        (await withStore(storage, kvDump)).filter(
+          (pair) => !pair.startsWith(`${hostKey}=`),
+        );
+      // The host resumes the copied running thread's prompt at start and fails
+      // it (no sandbox), writing the runtime's keys: wait until two snapshots
+      // 2 s apart agree, so only the copy and init could change the store.
+      const settled = Date.now() + 60_000;
+      let before = await withoutHeartbeat();
+
+      for (;;) {
+        await delay(2_000);
+
+        const next = await withoutHeartbeat();
+
+        if (JSON.stringify(next) === JSON.stringify(before)) break;
+        assert.ok(Date.now() < settled, 'the host settles');
+        before = next;
+      }
+
+      const refused = await copyInto(fixture, storage, ['--replace']);
+
+      assert.equal(refused.code, 2, refused.output);
+      assert.ok(
+        refused.output
+          .split('\n')
+          .some((line) => hostMessage.test(line.trim())),
+        refused.output,
       );
-    // The host resumes the copied running thread's prompt at start and fails
-    // it (no sandbox), writing the runtime's keys: wait until two snapshots
-    // 2 s apart agree, so only the copy and init could change the store.
-    const settled = Date.now() + 60_000;
-    let before = await withoutHeartbeat();
+      assert.deepEqual(await withoutHeartbeat(), before);
 
-    for (;;) {
-      await delay(2_000);
+      const init = await runMigrate(['init'], {
+        DORIC_BUNDLES_PATH: hostBundles,
+        DORIC_STORAGE_PATH: storage,
+      });
 
-      const next = await withoutHeartbeat();
+      assert.equal(init.code, 0, init.output);
+      assert.deepEqual(await withoutHeartbeat(), before);
 
-      if (JSON.stringify(next) === JSON.stringify(before)) break;
-      assert.ok(Date.now() < settled, 'the host settles');
-      before = next;
-    }
+      host.child.kill('SIGKILL');
+      await host.exited;
+      await delay(61_000);
 
-    const refused = await copyInto(fixture, storage, ['--replace']);
+      const copied = await copyInto(fixture, storage, ['--replace']);
 
-    assert.equal(refused.code, 2, refused.output);
-    assert.ok(
-      refused.output.split('\n').some((line) => hostMessage.test(line.trim())),
-      refused.output,
-    );
-    assert.deepEqual(await withoutHeartbeat(), before);
+      assert.equal(copied.code, 0, copied.output);
 
-    const init = await runMigrate(['init'], {
-      DORIC_BUNDLES_PATH: hostBundles,
-      DORIC_STORAGE_PATH: storage,
-    });
+      const lines = linesOf(copied.stdout);
 
-    assert.equal(init.code, 0, init.output);
-    assert.deepEqual(await withoutHeartbeat(), before);
-
-    host.child.kill('SIGKILL');
-    await host.exited;
-    await delay(61_000);
-
-    const copied = await copyInto(fixture, storage, ['--replace']);
-
-    assert.equal(copied.code, 0, copied.output);
-
-    const lines = linesOf(copied.stdout);
-
-    assert.ok(
-      lines.some((line) => staleLine.test(line)),
-      copied.stdout,
-    );
-    assert.equal(lines.at(-1), copiedEnding);
-    assert.ok((await platformKeys(storage)).marker, 'the marker is written');
-  });
+      assert.ok(
+        lines.some((line) => staleLine.test(line)),
+        copied.stdout,
+      );
+      assert.equal(lines.at(-1), copiedEnding);
+      assert.ok((await platformKeys(storage)).marker, 'the marker is written');
+    },
+  );
 });

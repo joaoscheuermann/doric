@@ -1,7 +1,8 @@
-// The helpers `migrate.test.ts` and `copy.test.ts` share (plan S87, Q16),
-// moved from `migrate.test.ts` unchanged:
-// - the command: `runMigrate` spawns the built
-//   `app/backend/doric-host/dist/storage-migrate.mjs`;
+// The helpers `migrate.test.ts`, `copy.test.ts` and `inspect.test.ts` share
+// (plan S87, Q16; plan S88b), moved from `migrate.test.ts`:
+// - the commands: `runScript` spawns a built script; `runMigrate` spawns
+//   `app/backend/doric-host/dist/storage-migrate.mjs` and `runInspect`
+//   `app/backend/doric-host/dist/storage-inspect.mjs`;
 // - the store: `boot`, `withStore`, `keysOf` and `platformKeysOf` read it
 //   through a reduced platform of the staging directory `useStaging` stages
 //   (`sqlite` with its debug engine in `dist/target`, and the fixture core
@@ -15,7 +16,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { after, before, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -67,6 +68,9 @@ export const hostRoot = join(repositoryRoot, 'app/backend/doric-host');
 
 /** The built command under test. */
 export const script = join(hostRoot, 'dist/storage-migrate.mjs');
+
+/** The built inspection tool under test. */
+export const inspectScript = join(hostRoot, 'dist/storage-inspect.mjs');
 
 /** The bundles `doric-host:build` stages, whose descriptors the commands read. */
 export const hostBundles = join(hostRoot, 'dist/bundles');
@@ -142,12 +146,13 @@ export interface Run {
 }
 
 /**
- * Runs `node storage-migrate.mjs ...args` with the process's environment
- * stripped of every `DORIC_*` variable, then `env` (an undefined value
- * leaves the variable unset). Resolves with the exit code and stdout and
- * stderr together.
+ * Runs `node <script> ...args` with the process's environment stripped of
+ * every `DORIC_*` variable, then `env` (an undefined value leaves the
+ * variable unset). Resolves with the exit code, stdout and stderr together
+ * (`output`), and stdout alone. Rejects after 60 s, killing the child.
  */
-export const runMigrate = (
+export const runScript = (
+  scriptPath: string,
   args: readonly string[],
   env: Readonly<Record<string, string | undefined>>,
 ): Promise<Run> => {
@@ -161,7 +166,7 @@ export const runMigrate = (
   }
 
   return new Promise((resolveRun, reject) => {
-    const child = spawn(process.execPath, [script, ...args], {
+    const child = spawn(process.execPath, [scriptPath, ...args], {
       env: merged,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -169,7 +174,7 @@ export const runMigrate = (
     let stdout = '';
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
-      reject(new Error(`storage-migrate.mjs ${args.join(' ')} timed out`));
+      reject(new Error(`${basename(scriptPath)} ${args.join(' ')} timed out`));
     }, 60_000);
 
     child.stdout.on('data', (chunk: Buffer) => {
@@ -189,6 +194,18 @@ export const runMigrate = (
     });
   });
 };
+
+/** `runScript(script, args, env)`: `node storage-migrate.mjs ...args`. */
+export const runMigrate = (
+  args: readonly string[],
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<Run> => runScript(script, args, env);
+
+/** `runScript(inspectScript, args, env)`: `node storage-inspect.mjs ...args`. */
+export const runInspect = (
+  args: readonly string[],
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<Run> => runScript(inspectScript, args, env);
 
 /** Asserts that one line of `run.output` is `message`. */
 export const assertLine = (run: Run, message: string): void => {
