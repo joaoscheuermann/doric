@@ -18,9 +18,12 @@
 // fields), except inside `SettingsDocument.value` and an event's `event`,
 // which hold the inner message's JSON with every implicit field (Q9).
 
-import { createHash } from 'node:crypto';
+import { createCipheriv, createHash } from 'node:crypto';
 
+import type { StorageIdentity } from 'bundle/platform';
 import type pg from 'pg';
+
+import { credentialKey } from '../helpers/host.js';
 
 type Json = Record<string, unknown>;
 
@@ -76,13 +79,17 @@ export const settings: DocumentFixture = {
           ],
           label: 'OpenAI',
         },
-        { id: 'codex', kind: 'codex', configuration: {} },
+        {
+          id: 'codex',
+          kind: 'codex',
+          configuration: { token: tokenCredentialId },
+        },
       ],
       models: {
         execution: { providerId: 'openai', model: 'gpt-5', effort: 'high' },
       },
       execution: { maxTurns: 32, maxToolResultChars: null, streaming: true },
-      tools: { webSearch: { enabled: true } },
+      tools: { webSearch: { enabled: 'true' } },
     },
   },
   typeName: 'doric.core.settings.v1.SettingsDocument',
@@ -104,13 +111,18 @@ export const settings: DocumentFixture = {
             },
           ],
         },
-        { id: 'codex', kind: 'codex', configuration: {}, models: [] },
+        {
+          id: 'codex',
+          kind: 'codex',
+          configuration: { token: tokenCredentialId },
+          models: [],
+        },
       ],
       models: {
         execution: { providerId: 'openai', model: 'gpt-5', effort: 'high' },
       },
       execution: { maxTurns: 32 },
-      tools: { webSearch: { enabled: true } },
+      tools: { webSearch: { enabled: 'true' } },
     },
     version: '1.0.0',
     updatedAt: at,
@@ -563,6 +575,35 @@ export const oversizedEntries: readonly OversizedEntry[] = [
   stillLargeEntry,
 ];
 
+/** The GIT credential's secret in clear. */
+export const gitSecret = 'ghp_1xGitToken';
+
+/**
+ * `gitSecret` as 1.x stored it: the AES-256-GCM `v1:` envelope
+ * (`v1:<nonce>:<tag>:<ciphertext>`, each base64) under `credentialKey`, the
+ * key the host and platform helpers boot with, with a fixed nonce so the
+ * fixture is deterministic. The copy keeps it as it is; core decrypts it.
+ */
+export const sealedGitSecret = ((): string => {
+  const nonce = Buffer.alloc(12, 7);
+  const cipher = createCipheriv(
+    'aes-256-gcm',
+    Buffer.from(credentialKey, 'base64'),
+    nonce,
+  );
+  const ciphertext = Buffer.concat([
+    cipher.update(gitSecret, 'utf8'),
+    cipher.final(),
+  ]);
+
+  return [
+    'v1',
+    nonce.toString('base64'),
+    cipher.getAuthTag().toString('base64'),
+    ciphertext.toString('base64'),
+  ].join(':');
+})();
+
 /** One `credential` row, as `LegacyCredential` reads it (P6). */
 export interface CredentialFixture {
   readonly id: string;
@@ -582,7 +623,7 @@ export const credentials: readonly CredentialFixture[] = [
     name: 'github',
     username: 'jao',
     email: 'jao@example.com',
-    secret: 'v1:aXY=:dGFn:Y2lwaGVy',
+    secret: sealedGitSecret,
     createdAt: new Date('2026-09-25T10:00:00.000Z'),
     updatedAt: new Date('2026-10-01T11:30:00.250Z'),
   },
@@ -603,12 +644,42 @@ export const blobBytes = Buffer.from('a 1.x attachment', 'utf8');
 export const blobHash = `sha256:${createHash('sha256').update(blobBytes).digest('hex')}`;
 
 /**
+ * The identity `seedLegacy` writes to `storage_meta` `identity`, which the copy
+ * keeps: `{ hostId: <fixed UUID>, storageGeneration: 3 }`.
+ */
+export const legacyIdentity: StorageIdentity = {
+  hostId: '77777777-7777-4777-8777-777777777777',
+  storageGeneration: 3,
+};
+
+/** The truncation mark `seedLegacy` writes on `threadStream` (plan S87c). */
+export const seededTruncation = {
+  /** Its `storage_commit` position. */
+  position: 7,
+  afterSequence: 2,
+  atSequence: 4,
+} as const;
+
+/**
+ * The `storage_type` row `seedLegacy` writes: `runtime.thread/v1` with one of
+ * the descriptors' three indexes, so its indexes differ from theirs.
+ */
+export const seededDeclaredType = {
+  type: 'runtime.thread/v1',
+  indexes: [{ name: 'byProject', fields: ['projectId', 'createdKey'] }],
+} as const;
+
+/**
  * Writes the fixtures into a 1.x schema that holds the full chain (the
  * `search_path` of `client`): every document (upserting the chain's own
  * `core.settings/v1`, `core.settings-generation/v1` and
  * `runtime.migration/v1`), the thread's stream with its entries, both
  * credentials, and one blob. With `oversized`, `oversizedEntries` follow
  * `entries` on the thread's stream, and its `last_sequence` counts them.
+ *
+ * It also writes `storage_commit` position 7 with the `storage_truncation`
+ * row `seededTruncation` on `threadStream`, `storage_meta` `identity` =
+ * `legacyIdentity`, and the `storage_type` row `seededDeclaredType`.
  */
 export const seedLegacy = async (
   client: pg.Client,
@@ -659,5 +730,29 @@ export const seedLegacy = async (
   await client.query(
     'INSERT INTO "storage_blob" ("hash", "bytes", "size") VALUES ($1, $2, $3)',
     [blobHash, blobBytes, blobBytes.length],
+  );
+
+  await client.query(
+    `INSERT INTO "storage_commit" ("position", "documents", "streams")
+     VALUES ($1, '[]', $2::jsonb)`,
+    [seededTruncation.position, JSON.stringify([threadStream])],
+  );
+  await client.query(
+    `INSERT INTO "storage_truncation" ("stream", "position", "after_sequence", "at_sequence")
+     VALUES ($1, $2, $3, $4)`,
+    [
+      threadStream,
+      seededTruncation.position,
+      seededTruncation.afterSequence,
+      seededTruncation.atSequence,
+    ],
+  );
+  await client.query(
+    `INSERT INTO "storage_meta" ("key", "value") VALUES ('identity', $1::jsonb)`,
+    [JSON.stringify(legacyIdentity)],
+  );
+  await client.query(
+    'INSERT INTO "storage_type" ("type", "indexes") VALUES ($1, $2::jsonb)',
+    [seededDeclaredType.type, JSON.stringify(seededDeclaredType.indexes)],
   );
 };

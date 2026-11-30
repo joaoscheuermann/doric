@@ -12,6 +12,7 @@ import type {
   LegacyEntry,
   LegacySource,
   LegacyStream,
+  LegacyTruncation,
 } from '../legacy/read.js';
 import {
   ConversionError,
@@ -91,8 +92,8 @@ export interface SourceReport {
 }
 
 /**
- * One row that converted, as `walkSource` hands it to `visit`. Truncation marks
- * join in S87c (`{ kind: 'truncation'; row: LegacyTruncation }`).
+ * One row that converted, as `walkSource` hands it to `visit`, in walk order:
+ * documents, credentials, streams, entries, blobs, then truncation marks.
  */
 export type WalkedRow =
   /** A document within `documentLimit`. */
@@ -120,7 +121,17 @@ export type WalkedRow =
       readonly converted: Converted & { readonly prefix: string };
     }
   /** A blob whose bytes hash to its key. */
-  | { readonly kind: 'blob'; readonly row: LegacyBlob };
+  | { readonly kind: 'blob'; readonly row: LegacyBlob }
+  /**
+   * A `storage_truncation` row whose stream has a prefix
+   * (`streamPrefix(messages, row.stream)`). It needs no conversion: its three
+   * numbers are imported as they are.
+   */
+  | {
+      readonly kind: 'truncation';
+      readonly row: LegacyTruncation;
+      readonly prefix: string;
+    };
 
 /**
  * The first failing row of a `failFast` walk. `message` is the row's report
@@ -159,9 +170,16 @@ const errorText = (error: unknown): string => {
 
 /**
  * Reads, through `source`, every document (by type, id), credential (by id),
- * stream, entry (by stream, sequence) and blob (by hash), in that order, and
- * converts each as `checkSource` did in S86. After each conversion it applies
- * the size limits (`migrate/cut.ts`):
+ * stream, entry (by stream, sequence), blob (by hash) and truncation mark (by
+ * stream, position), in that order, and converts each as `checkSource` did in
+ * S86, with the size limits of S87b.
+ *
+ * A truncation mark is visited when its stream has a prefix. A mark whose
+ * stream has none is skipped. It is not a failure, because that stream's
+ * `storage_stream` row already failed (key `0`). Marks change no count, no
+ * `dropped` and no `cuts` of the report.
+ *
+ * After each conversion it applies the size limits (`migrate/cut.ts`):
  * - a document or credential whose `converted.bytes` is over `documentLimit`
  *   fails with `The document is <n> bytes, over 16777216.` (`what` the type,
  *   `core.credential/v1` for a credential; `key` the id);
@@ -335,6 +353,12 @@ export const walkSource = async (input: {
     }
   }
 
+  for await (const row of source.truncations()) {
+    const prefix = streamPrefix(messages, row.stream);
+
+    if (prefix !== undefined) await visit({ kind: 'truncation', row, prefix });
+  }
+
   return { types, streams, blobs, dropped, cuts, failures };
 };
 
@@ -350,7 +374,7 @@ export const checkSource = (input: {
   walkSource({ source: input.source, messages: input.messages });
 
 /** Bytewise order of two strings (their UTF-8 bytes). */
-const bytewise = (left: string, right: string): number =>
+export const bytewise = (left: string, right: string): number =>
   Buffer.compare(Buffer.from(left, 'utf8'), Buffer.from(right, 'utf8'));
 
 /**

@@ -2,8 +2,8 @@
 
 - Status: `accepted` (phases 0–3 built; phase 3 closed by the owner's decision
   A75 with T8, AC3.6 and the host and desktop end-to-end tests on `postgres`
-  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S87b built (S87a committed in
-  `8aaabcd0`, S87b not yet committed), the host booting on `sqlite` since S84, see "Phase 4"; phases
+  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S87c built (S87b committed in
+  `2a514e7b`, S87c not yet committed), the host booting on `sqlite` since S84, see "Phase 4"; phases
   5–8 to come)
 
 ## Problem
@@ -2396,8 +2396,7 @@ stream's head answers nothing. `build.rs` writes the layout's descriptors for
 (`copy`); `Check` and T4.10's `check` cases move to S88. RK27 (c) closes
 AC4.25, see "Phase 4: write stalls".
 
-Slice S87b (spec version 6.85, not yet committed; S87a committed in
-`8aaabcd0`) adds the conversion's limits
+Slice S87b (spec version 6.85, committed in `2a514e7b`) adds the conversion's limits
 to the walk `check-source` and `copy` share (`migrate/cut.ts`): a
 `tool.finished` event's `record.output` over 524,288 code units is cut to
 524,288 with `capOutput`'s marker; a Thread event still over 3,145,728 bytes
@@ -2415,6 +2414,32 @@ order except that integer-like keys (such as `"0"` or `"10"`) come first, in
 ascending order, as JavaScript orders object keys; no
 cut leaves a lone surrogate; each cut step re-encodes the event, a cost
 accepted for a one-time migration.
+
+Slice S87c (spec version 6.86, not yet committed) adds `storage-migrate.mjs
+copy [--source <URL>] [--replace]` (`migrate/{copy,host,import,verify}.ts`,
+`legacy/fingerprint.ts`). It boots `sqlite` through `openEngineSession`, reads
+the marker, the migration progress and the heartbeat, refuses (exit 2) a
+heartbeat under 60,000 ms old (59,999 ms refuses, 60,000 ms is stale and
+reported), checks the applied 1.x migrations before `--replace` clears anything
+and before the fingerprint, so a source too old for the storage tables exits 2
+without touching the store, clears the store with `--replace` even when the
+source has not changed, compares the marker's fingerprint, without a marker
+clears a store that is empty or holds the migration progress and otherwise
+exits 2, writes the progress and the identity, reports (without writing) the
+index differences, then imports with `storage/v2.Import`
+and verifies each call by reading it back with `Inspect` (in spans of at most
+1,000 sequences, Inspect's limit) and comparing the bytes, and commits the
+marker. The report is printed before the stop line; after an `Import` or
+read-back failure only the prelude, the `failed` line (an `Import` error as
+`<message> (<code>)`) and the stop line are printed. An entry with empty
+bytes is sent with no chunk, `Import` rejects it with `invalid_input`, and the
+copy stops. `Check` and T4.10's check cases come in S88. Tests:
+`tests/storage/copy.test.ts` (Y1–Y12, R1–R2, B1) and `fingerprint.test.ts`
+(F1, H1–H3), with helpers shared in `tests/storage/support.ts`; the 1.x chain
+inserts the `OPENROUTER_API_KEY` credential itself, the seed credential is a
+real envelope, and B1 waits for the host to settle, since the host resumes the
+copied running thread. B1 took 72.9 s; the whole `doric-host` suite with the
+database about 125 s.
 
 ## Evolution
 
@@ -3857,3 +3882,12 @@ sandbox pool` then `Sandbox pool configured` with the `logSandboxPool`
   Decisions: no index-key or `unique_conflict` check in `check-source` (Q11);
   a cut string re-cut from its original value; `RowFailure.report`; the
   exported `cutFloor`.
+- 2026-11-30: phase 4, slice S87c, of
+  [the spec](../designs/grpc-processes.md) (version 6.86), not yet committed;
+  S87b committed in `2a514e7b`.
+  S87c adds `storage-migrate.mjs copy [--source <URL>] [--replace]`: the
+  heartbeat refusal, the migrations check, `--replace`, the fingerprint, the
+  `Import` and the read-back with `Inspect`. Decisions: read-back instead of
+  `Check` until S88 (Q4, Q15); `--replace` clears even an unchanged source
+  (Q13); the report before the stop line (Q10); the migrations checked before
+  any clear or fingerprint; `<message> (<code>)` for an `Import` failure.

@@ -1,9 +1,13 @@
 // The read-only reader of a 1.x PostgreSQL database (spec "Persisted data":
 // `legacy/` uses `pg` 8.16 with plain `SELECT`s and never writes the 1.x
-// tables). The column shapes follow the fixtures'
-// `20261009000000_generic_storage`, `20260925000000_add_credential_store` and
+// tables). It reads `_prisma_migrations`, `storage_document`, `storage_stream`,
+// `storage_stream_entry`, `storage_truncation`, `storage_blob`, `storage_meta`,
+// `storage_type`, `storage_commit` and `credential`. The column shapes follow
+// the fixtures' `20261009000000_generic_storage`,
+// `20260925000000_add_credential_store` and
 // `20261012000000_registered_credential_kinds`.
 
+import { type StorageIdentity, storageIdentitySchema } from 'bundle/contracts';
 import pg from 'pg';
 
 import { legacyMigrations } from './schema.js';
@@ -65,6 +69,43 @@ export interface LegacyCredential {
   readonly updatedAt: Date;
 }
 
+/** One `storage_truncation` row: a truncation mark 1.x committed on a stream. */
+export interface LegacyTruncation {
+  /** The stream's full name, e.g. `runtime.thread.events/<id>`. */
+  readonly stream: string;
+  /** The `storage_commit.position` that wrote the mark (BIGINT, below 2^53). */
+  readonly position: number;
+  /** Entries above this sequence were removed; at most `atSequence`. */
+  readonly afterSequence: number;
+  /** The stream's `lastSequence` when the truncation committed. */
+  readonly atSequence: number;
+}
+
+/** One `storage_type` row: a type 1.x declared, with its indexes. */
+export interface LegacyDeclaredType {
+  /** The storage type, e.g. `runtime.thread/v1`. */
+  readonly type: string;
+  /**
+   * `indexes` parsed from JSON: 1.x wrote an array of
+   * `{ name, fields, unique }` (`declare.ts` at `3e56c6b7`). It is not
+   * validated here.
+   */
+  readonly indexes: unknown;
+  /**
+   * `indexes::text`: PostgreSQL's text form of the JSONB, byte for byte as the
+   * server prints it. The fingerprint's `typeDigest` hashes this text.
+   */
+  readonly indexesText: string;
+}
+
+/** What `credential` holds, for the fingerprint. */
+export interface LegacyCredentialStats {
+  /** `count(*)` of `credential`. */
+  readonly count: number;
+  /** `max(updated_at)`; absent when `count` is 0. */
+  readonly updatedAt?: Date;
+}
+
 /**
  * An open 1.x database, read inside one
  * `REPEATABLE READ READ ONLY` transaction (Q6). Every method sees the same
@@ -97,6 +138,31 @@ export interface LegacySource {
   blobs(): AsyncIterable<LegacyBlob>;
   /** Every `credential` row, ordered by `id`. */
   credentials(): AsyncIterable<LegacyCredential>;
+  /**
+   * Every `storage_truncation` row, ordered by `(stream, position)`, with
+   * `stream` compared bytewise (`COLLATE "C"`). The walk reads them after the
+   * blobs (`walkSource`).
+   */
+  truncations(): AsyncIterable<LegacyTruncation>;
+  /**
+   * The `storage_meta` row whose `key` is `'identity'`, as 1.x's `identity.ts`
+   * wrote it (`{ hostId, storageGeneration }`). Resolves `undefined` when the
+   * row is absent. Rejects with
+   * `The 1.x storage_meta identity is not a storage identity: <reason>` when
+   * the value fails `storageIdentitySchema`.
+   */
+  identity(): Promise<StorageIdentity | undefined>;
+  /** Every `storage_type` row, ordered by `type` bytewise (`COLLATE "C"`). */
+  declaredTypes(): AsyncIterable<LegacyDeclaredType>;
+  /** `max(storage_commit.position)` as a number; 0 when the table has no row. */
+  lastPosition(): Promise<number>;
+  /** The number of `credential` rows and their greatest `updated_at`. */
+  credentialStats(): Promise<LegacyCredentialStats>;
+  /**
+   * Every `storage_blob.hash`, ordered bytewise (`COLLATE "C"`), without the
+   * bytes. It pages like the row tables, not like `blobs()`.
+   */
+  blobHashes(): AsyncIterable<string>;
   /**
    * Sends `ROLLBACK` and ends the connection. It is idempotent, and it
    * resolves even when the transaction has already failed. It rejects only
@@ -167,6 +233,23 @@ interface CredentialRow {
   readonly secret: string | null;
   readonly created_at: Date;
   readonly updated_at: Date;
+}
+
+interface TruncationRow {
+  readonly stream: string;
+  readonly position: number;
+  readonly after_sequence: number;
+  readonly at_sequence: number;
+}
+
+interface DeclaredTypeRow {
+  readonly type: string;
+  readonly indexes: unknown;
+  readonly indexes_text: string;
+}
+
+interface HashRow {
+  readonly hash: string;
 }
 
 /** The reader over `client`, whose transaction is open. */
@@ -336,6 +419,117 @@ const legacySource = (client: pg.Client): LegacySource => {
           createdAt: row.created_at,
           updatedAt: row.updated_at,
         }),
+      ),
+    truncations: () =>
+      rows(
+        (after: TruncationRow | undefined) =>
+          after === undefined
+            ? select<TruncationRow>(
+                `SELECT "stream", "position"::float8 AS "position",
+                        "after_sequence", "at_sequence"
+                 FROM "storage_truncation"
+                 ORDER BY "stream" COLLATE "C", "position" LIMIT $1`,
+                [pageSize],
+              )
+            : select<TruncationRow>(
+                `SELECT "stream", "position"::float8 AS "position",
+                        "after_sequence", "at_sequence"
+                 FROM "storage_truncation"
+                 WHERE ("stream" COLLATE "C", "position") > ($1::text, $2::bigint)
+                 ORDER BY "stream" COLLATE "C", "position" LIMIT $3`,
+                [after.stream, after.position, pageSize],
+              ),
+        pageSize,
+        (row): LegacyTruncation => ({
+          stream: row.stream,
+          position: row.position,
+          afterSequence: row.after_sequence,
+          atSequence: row.at_sequence,
+        }),
+      ),
+    async identity() {
+      const [row] = await select<{ readonly value: unknown }>(
+        `SELECT "value" FROM "storage_meta" WHERE "key" = 'identity'`,
+        [],
+      );
+
+      if (row === undefined) return undefined;
+
+      const parsed = storageIdentitySchema.safeParse(row.value);
+
+      if (!parsed.success) {
+        throw new Error(
+          `The 1.x storage_meta identity is not a storage identity: ${parsed.error.issues
+            .map(({ message }) => message)
+            .join('; ')}`,
+        );
+      }
+
+      return parsed.data;
+    },
+    declaredTypes: () =>
+      rows(
+        (after: DeclaredTypeRow | undefined) =>
+          after === undefined
+            ? select<DeclaredTypeRow>(
+                `SELECT "type", "indexes", "indexes"::text AS "indexes_text"
+                 FROM "storage_type"
+                 ORDER BY "type" COLLATE "C" LIMIT $1`,
+                [pageSize],
+              )
+            : select<DeclaredTypeRow>(
+                `SELECT "type", "indexes", "indexes"::text AS "indexes_text"
+                 FROM "storage_type"
+                 WHERE "type" COLLATE "C" > $1::text
+                 ORDER BY "type" COLLATE "C" LIMIT $2`,
+                [after.type, pageSize],
+              ),
+        pageSize,
+        (row): LegacyDeclaredType => ({
+          type: row.type,
+          indexes: row.indexes,
+          indexesText: row.indexes_text,
+        }),
+      ),
+    async lastPosition() {
+      const [row] = await select<{ readonly last: number }>(
+        `SELECT coalesce(max("position"), 0)::float8 AS "last" FROM "storage_commit"`,
+        [],
+      );
+
+      return row?.last ?? 0;
+    },
+    async credentialStats() {
+      const [row] = await select<{
+        readonly count: number;
+        readonly updated_at: Date | null;
+      }>(
+        `SELECT count(*)::integer AS "count", max("updated_at") AS "updated_at"
+         FROM "credential"`,
+        [],
+      );
+
+      return row === undefined || row.updated_at === null
+        ? { count: row?.count ?? 0 }
+        : { count: row.count, updatedAt: row.updated_at };
+    },
+    blobHashes: () =>
+      rows(
+        (after: HashRow | undefined) =>
+          after === undefined
+            ? select<HashRow>(
+                `SELECT "hash" FROM "storage_blob"
+                 ORDER BY "hash" COLLATE "C" LIMIT $1`,
+                [pageSize],
+              )
+            : select<HashRow>(
+                `SELECT "hash" FROM "storage_blob"
+                 WHERE "hash" COLLATE "C" > $1::text
+                 ORDER BY "hash" COLLATE "C" LIMIT $2`,
+                [after.hash, pageSize],
+              ),
+        pageSize,
+        (row): string => row.hash,
       ),
     async close() {
       if (closed) return;

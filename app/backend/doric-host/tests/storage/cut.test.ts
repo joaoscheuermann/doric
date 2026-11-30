@@ -170,6 +170,12 @@ const sourceOf = (rows: {
   entries: () => rowsOf(rows.entries ?? []),
   blobs: () => rowsOf([]),
   credentials: () => rowsOf([]),
+  truncations: () => rowsOf([]),
+  identity: () => Promise.resolve(undefined),
+  declaredTypes: () => rowsOf([]),
+  lastPosition: () => Promise.resolve(0),
+  credentialStats: () => Promise.resolve({ count: 0 }),
+  blobHashes: () => rowsOf([]),
   close: () => Promise.resolve(),
 });
 
