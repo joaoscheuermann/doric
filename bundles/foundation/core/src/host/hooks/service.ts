@@ -41,16 +41,12 @@ import {
   stampedCallerOf,
 } from 'bundle/host';
 
-import { file_doric_core_event_hooks_v1_event_hooks } from '../../contracts/gen/doric/core/event_hooks/v1/event_hooks_pb.js';
 import type { CoreBinding } from '../binding.js';
 import { createInbox } from '../inbox.js';
 import type { InstanceRegistrations } from '../tools/service.js';
 
 /** The default of `CoreServicesOptions.hookDeadlineMs`, in ms. */
 export const DEFAULT_HOOK_DEADLINE_MS = 10_000;
-
-/** `core`'s own hooks contract, defined by `activate`. */
-export const CORE_EVENT_HOOKS = 'core.event-hooks/v1';
 
 /** One hook of a hooks contract, read from its input message's options. */
 export interface HookShape {
@@ -64,7 +60,7 @@ export interface HookShape {
 
 /**
  * The hooks of the hooks contract `contract`, by name: every message in
- * `types` (or in `core.event-hooks/v1`'s file) whose file's
+ * `types` (or in `doric.app.hooks/v1`'s file) whose file's
  * `(doric.platform.v1.hooks).id` is `contract` and that has
  * `(doric.platform.v1.hook)`. Answers `undefined` when no file defines the
  * contract. Pure.
@@ -74,7 +70,6 @@ export const hooksOf = (
   contract: string,
 ): ReadonlyMap<string, HookShape> | undefined => {
   const messages: DescMessage[] = [
-    ...file_doric_core_event_hooks_v1_event_hooks.messages,
     ...file_doric_platform_app_hooks_v1_hooks.messages,
   ];
 

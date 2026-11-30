@@ -2,15 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import type { StoredSecret } from 'bundle/contracts';
-import { BackendService as SecretsBackendService } from 'bundle/contracts/gen/doric/secrets/backend/v1/backend_pb.js';
+import { SecretsService } from 'bundle/contracts/gen/doric/secrets/v1/secrets_pb.js';
 import {
   type CredentialService,
   MissingKeyError,
   publicCredential,
 } from 'host-config/testing';
-import { createPostgresBackends } from 'postgres/testing';
 
-import { databaseFixture } from './helpers/persistence-fixture.js';
+import { freshStore } from './helpers/host.js';
 import {
   credentialKey,
   type Kernel,
@@ -20,39 +19,48 @@ import {
 
 // The CredentialService contract the routes, the workspace service, models and
 // generation rely on, now answered by `secrets/v1` of the `core` process
-// through the kernel-shaped adapter of `helpers/platform.ts`.
+// through the kernel-shaped adapter of `helpers/platform.ts`, on `sqlite`
+// (S84: `core`'s `core.credential/v1` records).
 
-const connectionString = process.env.DORIC_TEST_DATABASE_URL;
-
-/** A case over a store that holds only its own rows; it needs PostgreSQL. */
+/** A case over a store that holds only its own rows. */
 const storeTest = (name: string, run: () => Promise<void>) =>
-  void test(name, { skip: connectionString === undefined }, run);
+  void test(name, { timeout: 120_000 }, run);
 
 /**
- * The platform over a fresh database whose credential store holds only
- * `rows`, as the backend stored them: each sealed with the test key by the
- * `postgres` backend itself. The platform reads them with the test key, or
- * with none when `keyConfigured` is false. Closing it drops the database.
+ * The platform over a fresh store whose credentials are only `rows`, each
+ * created first through `secrets/v1` by a platform with the test key, so
+ * sealed as `core` seals them (the ids are the store's, not the rows').
+ * The platform reads them with the test key, or with none when
+ * `keyConfigured` is false. Closing it removes the store.
  */
 const kernel = async (
   options: {
     readonly keyConfigured?: boolean;
-    readonly rows?: readonly StoredSecret[];
+    readonly rows?: readonly Omit<StoredSecret, 'id'>[];
   } = {},
 ): Promise<Kernel> => {
-  assert.ok(connectionString);
-  const resources = await databaseFixture(connectionString);
+  const store = await freshStore();
 
   try {
-    await resources.database.credential.deleteMany();
-    const { secrets } = createPostgresBackends({
-      database: () => resources.database,
-      environment: { DORIC_CREDENTIAL_KEY: credentialKey },
-    });
-    for (const row of options.rows ?? []) await secrets.put(row);
+    if ((options.rows ?? []).length > 0) {
+      const seeding = await kernelOver(store);
+      try {
+        for (const { kind, name, username, email, secret } of options.rows ??
+          [])
+          await seeding.platform.client(SecretsService).create({
+            kind,
+            name,
+            ...(username === undefined ? {} : { username }),
+            ...(email === undefined ? {} : { email }),
+            ...(secret === undefined ? {} : { secret }),
+          });
+      } finally {
+        await seeding.close();
+      }
+    }
 
     const booted = await startKernel({
-      database: resources,
+      storagePath: store.path,
       environment:
         options.keyConfigured === false
           ? {}
@@ -65,14 +73,22 @@ const kernel = async (
         try {
           await booted.close();
         } finally {
-          await resources.close();
+          await store.close();
         }
       },
     };
   } catch (error) {
-    await resources.close();
+    await store.close();
     throw error;
   }
+};
+
+/** The id of the credential named `name`. */
+const idOf = (service: CredentialService, name: string): string => {
+  const found = service.list().find((credential) => credential.name === name);
+  assert.ok(found, `a credential named ${name}`);
+
+  return found.id;
 };
 
 const withService = async (
@@ -87,9 +103,9 @@ const withService = async (
   }
 };
 
-/** The rows `secrets.backend/v1` stores, as `doric` lists them. */
+/** The credentials `secrets/v1` stores, as `doric` lists them. */
 const stored = async (rows: Kernel) =>
-  (await rows.platform.client(SecretsBackendService).list({})).secrets;
+  (await rows.platform.client(SecretsService).list({})).credentials;
 
 storeTest(
   'answers a stored secret only to the host, never in the public view',
@@ -126,7 +142,6 @@ storeTest(
         keyConfigured: false,
         rows: [
           {
-            id: '00000000-0000-4000-8000-000000000001',
             kind: 'API_TOKEN',
             name: 'openrouter',
             secret: 'sk_at_rest',
@@ -145,7 +160,6 @@ storeTest(
         keyConfigured: false,
         rows: [
           {
-            id: '00000000-0000-4000-8000-000000000001',
             kind: 'API_TOKEN',
             name: 'openrouter',
             secret: '',
@@ -344,7 +358,7 @@ storeTest(
         );
         // Even the empty secret a migration left is a secret write.
         await assert.rejects(
-          service.update('00000000-0000-4000-8000-000000000001', {
+          service.update(idOf(service, 'openrouter'), {
             secret: '',
           }),
           MissingKeyError,
@@ -366,7 +380,6 @@ storeTest(
         keyConfigured: false,
         rows: [
           {
-            id: '00000000-0000-4000-8000-000000000001',
             kind: 'API_TOKEN',
             name: 'openrouter',
             secret: '',
@@ -387,9 +400,7 @@ storeTest(
           ['Zed', 'alpha', 'beta'],
         );
 
-        const deleted = await service.remove(
-          '00000000-0000-4000-8000-000000000003',
-        );
+        const deleted = await service.remove(idOf(service, 'alpha'));
         assert.equal(deleted, 'deleted');
         assert.deepEqual(
           service.list().map(({ name }) => name),
@@ -405,19 +416,16 @@ storeTest(
       {
         rows: [
           {
-            id: '00000000-0000-4000-8000-000000000001',
             kind: 'API_TOKEN',
             name: 'beta',
             secret: 'b',
           },
           {
-            id: '00000000-0000-4000-8000-000000000002',
             kind: 'API_TOKEN',
             name: 'Zed',
             secret: 'z',
           },
           {
-            id: '00000000-0000-4000-8000-000000000003',
             kind: 'API_TOKEN',
             name: 'alpha',
             secret: 'a',
@@ -427,29 +435,26 @@ storeTest(
     ),
 );
 
-// The cipher boundary, which moved into the `postgres` backend, read through
-// the same service over a real database.
+// The cipher boundary, in `core`'s records since S84, read through the same
+// service over a real store (Q6: the behaviour, not the stored bytes).
 
-const databaseTest = (
+const keyTest = (
   name: string,
-  run: (
-    resources: Awaited<ReturnType<typeof databaseFixture>>,
-  ) => Promise<void>,
+  run: (store: { readonly path: string }) => Promise<void>,
 ) =>
-  void test(name, { skip: connectionString === undefined }, async () => {
-    assert.ok(connectionString);
-    const resources = await databaseFixture(connectionString);
+  void test(name, { timeout: 120_000 }, async () => {
+    const store = await freshStore();
     try {
-      await run(resources);
+      await run(store);
     } finally {
-      await resources.close();
+      await store.close();
     }
   });
 
-databaseTest(
-  'seals each secret in a fresh versioned envelope that only its key opens',
-  async ({ database, url }) => {
-    const booted = await kernelOver({ url });
+keyTest(
+  'reads its secrets back with its key, and refuses another key at start',
+  async (store) => {
+    const booted = await kernelOver(store);
     try {
       const first = await booted.credentials.create({
         kind: 'API_TOKEN',
@@ -467,18 +472,7 @@ databaseTest(
       await booted.close();
     }
 
-    const rows = await database.credential.findMany({
-      where: { name: { in: ['first', 'second'] } },
-      orderBy: { name: 'asc' },
-    });
-    assert.equal(rows.length, 2);
-    for (const row of rows) {
-      assert.match(row.secret ?? '', /^v1:/u);
-      assert.equal(row.secret?.includes('super-secret'), false);
-    }
-    assert.notEqual(rows[0]?.secret, rows[1]?.secret);
-
-    const reopened = await kernelOver({ url });
+    const reopened = await kernelOver(store);
     try {
       assert.deepEqual(
         reopened.credentials
@@ -492,23 +486,23 @@ databaseTest(
     }
 
     await assert.rejects(
-      kernelOver(
-        { url },
-        {
-          DORIC_CREDENTIAL_KEY: 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=',
-        },
-      ),
+      kernelOver(store, {
+        DORIC_CREDENTIAL_KEY: 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=',
+      }),
       { code: 'credential_unreadable' },
     );
+    await assert.rejects(kernelOver(store, {}), {
+      code: 'credential_key_required',
+    });
   },
 );
 
-databaseTest(
+keyTest(
   'treats a blank key as no key and refuses an unusable one at start',
-  async ({ url }) => {
-    const blank = await kernelOver({ url }, { DORIC_CREDENTIAL_KEY: '  ' });
+  async (store) => {
+    const blank = await kernelOver(store, { DORIC_CREDENTIAL_KEY: '  ' });
     try {
-      // The seeded provider credential holds an empty secret, so it starts.
+      // A fresh store holds no credential, so it starts.
       assert.deepEqual(blank.credentials.secrets(), []);
       await assert.rejects(
         blank.credentials.create({
@@ -524,7 +518,7 @@ databaseTest(
 
     for (const key of ['short', '!'.repeat(44)])
       await assert.rejects(
-        kernelOver({ url }, { DORIC_CREDENTIAL_KEY: key }),
+        kernelOver(store, { DORIC_CREDENTIAL_KEY: key }),
         /DORIC_CREDENTIAL_KEY must be 32 base64-encoded bytes\./u,
       );
   },

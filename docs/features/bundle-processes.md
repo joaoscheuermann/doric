@@ -2,8 +2,8 @@
 
 - Status: `accepted` (phases 0–3 built; phase 3 closed by the owner's decision
   A75 with T8, AC3.6 and the host and desktop end-to-end tests on `postgres`
-  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S83c built, see
-  "Phase 4"; phases 5–8 to come)
+  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S84 built, the host
+  booting on `sqlite` since S84, see "Phase 4"; phases 5–8 to come)
 
 ## Problem
 
@@ -308,8 +308,10 @@ by A75, not met:
 Phase 4 deletes the `postgres` bundle and PostgreSQL from the deployment (spec
 A27, A45). After that, the end-to-end tests cannot run on `postgres`, so phase
 3's end-to-end baseline on `postgres` cannot be proved anymore. T8's procedure
-below stays for the owner; it is written for the branch on `postgres`, so a run
-after phase 4 needs its database environment adapted.
+below stays for the owner. Since S84 the host boots on `sqlite`, so the owner
+runs it on `sqlite`: the host's store is `DORIC_STORAGE_PATH`, prepared with
+`npx nx run doric-host:migrate` (`storage-migrate.mjs init`) or Compose's
+`migrate` service, in place of a PostgreSQL database.
 
 ### Phase 3: T8, for the owner to run (RK18, RK31)
 
@@ -523,8 +525,19 @@ harness adds `rk22-bench` to `enabled` in a copy of `composition.json`, since
 `composition.overrides.json` accepts only `{disabled}`; `rk22-bench`'s
 events go, as `comments`' do, to a made-up scope written to
 `runtime.thread.events/<threadId>`, since `core` allows one event sink per
-generation and `runtime` holds it (from S84 it uses its own
-`EventSinkService`); the event payload is 1 KiB.
+generation and `runtime` holds it (S84 keeps that scope, whose rows reach
+`runtime`'s `EventSinkService`, S84's Q1); the event payload is 1 KiB.
+
+S84's run on `sqlite`, in the same sandbox, report-only (S90 still owns the
+formal measurement, AC4.12); one run, since `DORIC_SQLITE_CACHE` is no longer
+read (F11):
+
+| Operation                          | p50 / p99, S84 (ms) | p99, S83c baseline (ms) |
+| ---------------------------------- | ------------------- | ----------------------- |
+| append (Thread event by `runtime`) | 4.36 / 7.33         | 16.591                  |
+| event (by `comments`)              | 12.86 / 19.73       | 18.025                  |
+| put (unique index)                 | 4.25 / 8.81         | 15.047                  |
+| query (100 documents)              | 13.04 / 18.64       | 49.525                  |
 
 ## Current behavior and contracts
 
@@ -2242,6 +2255,32 @@ The phase-3 defects `a778e097` fixed, traced before S84 as RK39 asks:
 5. A `generation_lost` test rewrote delivered sequences, against the spec;
    fixed in the test.
 
+Slice S84 (spec version 6.80; S72–S83c committed through `28a3e0e8`, S84a in
+`13022f8e`, S84 not yet committed) is the switch: the host boots on `sqlite`.
+`composition.json` enables `sqlite` with `providers: { "storage/v2": "sqlite" }`
+(F10) and no `postgres`; `boot.ts` passes `platformKeys: true`, so the platform
+reads its keys after the backends tier, with no `database_client` stage (F7),
+and a store without the layout marker ends the boot in `Bundle recovery mode`
+with `Storage is not migrated: run storage-migrate.mjs`. `runtime` (3.2.0),
+`mcp` (1.4.0) and `core` (1.18.0) open
+`jsonStorage(await openStorage(context, files), codecs)`; `core` keeps
+credentials as `core.credential/v1` records and no longer provides
+`storage/v1` or `core.event-hooks/v1`; `events/v1` 1.2.0's `Append` hands each
+row to the sink's `EventSinkService.Append`, which `runtime` serves, writing
+the row and folding it into the Thread before it answers. The target `migrate`
+and Compose's `migrate` service run `storage-migrate.mjs init` on
+`DORIC_STORAGE_PATH`, the `doric-data` volume mounted read-write at
+`/var/lib/doric/data`; the SEA spike runs `init` before it starts today's host,
+and CI's `sea-spike` job has no PostgreSQL service. A fresh store activates at
+revision 0 and answers `defaultConfig`. Deviations (accepted): the router
+suites run on a real engine (Q2); the host tests that booted over `postgres`
+data, `persistence.test.ts`, `config-settings-migration.test.ts` and
+`boot.test.ts:291`, are deleted (Q3); `reference-race` uses `defaultConfig`
+plus its own provider; `runtime`'s unused `core` dependency is removed;
+`.Dockerfile` copies `.gitignore` so Nx leaves the staged `dist/` bundles out
+of the project graph; CI's `main` job calls `prisma migrate deploy` directly
+until S85b (F8). Its RK22 numbers are in "Phase 4: latency baseline (RK22)".
+
 ## Evolution
 
 - 2026-11-22: phase 0 of
@@ -3626,3 +3665,10 @@ sandbox pool` then `Sandbox pool configured` with the `logSandboxPool`
   and its baseline on `postgres`; the end-to-end baseline (desktop 72 pass and
   3 skipped of 75; 3 of 4 host cases not runnable in the sandbox); five
   phase-3 desktop defects fixed in `a778e097`. S83 is complete.
+- 2026-11-29: phase 4, slice S84, of
+  [the spec](../designs/grpc-processes.md) (version 6.80), not yet committed;
+  S72–S83c committed through `28a3e0e8`, S84a in `13022f8e`: the switch to
+  `sqlite`. The host boots on `storage/v2 → sqlite` with the platform's keys;
+  `runtime`, `mcp` and `core` store on `storage/v2`; `events/v1` 1.2.0 calls
+  the sink's `EventSinkService`; `migrate` and Compose run `init`; T8 is to be
+  run by the owner on `sqlite`; RK22 on `sqlite` recorded, report-only.

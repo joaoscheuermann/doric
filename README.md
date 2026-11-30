@@ -299,10 +299,6 @@ pull of that tag fails and every new Project ends `failed` with
 ([`service.ts`](bundles/runtime/runtime/src/host/domain/service.ts),
 [configuration](app/backend/doric-host/README.md#configuration)).
 
-Compose publishes PostgreSQL on `127.0.0.1:5432`, so a PostgreSQL already
-listening there collides with it; set `DORIC_POSTGRES_PORT` in `.env` to
-another port ([`compose.yaml`](app/backend/doric-host/compose.yaml)).
-
 ### 2. Start the host
 
 **Linux, with Docker Compose:**
@@ -312,8 +308,9 @@ docker compose --env-file app/backend/doric-host/.env -f app/backend/doric-host/
 docker compose --env-file app/backend/doric-host/.env -f app/backend/doric-host/compose.yaml logs -f docker
 ```
 
-Compose starts PostgreSQL, runs the one-shot `migrate` service, and then
-starts the `docker` service, the host
+Compose runs the one-shot `migrate` service, which prepares the store in the
+`doric-data` volume (`storage-migrate.mjs init`), and then starts the `docker`
+service, the host
 ([`compose.yaml`](app/backend/doric-host/compose.yaml)). Wait for
 `Doric listening`, then press Ctrl+C to leave the log; the services keep
 running. When `Doric failed to start` appears instead, its `stage` field
@@ -338,21 +335,22 @@ a trusted network, or block the port at its firewall.
 These commands use the Compose project name of the file, `doric-sandbox`.
 `npm run doric:docker:build` runs the same `up --build` under the project name
 `doric` ([`package.json`](package.json)); the project name prefixes the
-volumes, so the two keep separate databases. Use one of them consistently,
+volumes, so the two keep separate stores. Use one of them consistently,
 and pass `-p doric` to `logs` and `down` when you use the script.
 
 <details>
 <summary>macOS: run the host natively with Docker Desktop</summary>
 
-Start only PostgreSQL, load the values of the file you edited, and run the
-host:
+Load the values of the file you edited, choose the store's directory, prepare
+the store, and run the host:
 
 ```sh
-docker compose --env-file app/backend/doric-host/.env -f app/backend/doric-host/compose.yaml up -d --wait postgres
 set -a
 . ./app/backend/doric-host/.env
 set +a
-export DORIC_DATABASE_URL="postgresql://${DORIC_POSTGRES_USER}:${DORIC_POSTGRES_PASSWORD}@127.0.0.1:${DORIC_POSTGRES_PORT:-5432}/${DORIC_POSTGRES_DB}"
+unset DORIC_POSTGRES_USER DORIC_POSTGRES_PASSWORD DORIC_POSTGRES_DB
+export DORIC_STORAGE_PATH="$HOME/.doric/data"
+mkdir -p "$DORIC_STORAGE_PATH"
 export DORIC_HOST=127.0.0.1
 export DORIC_SANDBOX_IMAGE=doric-sandbox:local
 export DORIC_SANDBOX_SSH=false
@@ -361,16 +359,23 @@ npx nx serve doric-host
 ```
 
 Keep this terminal open, and load the variables again in every new shell that
-starts the host. The Docker provider reads `DORIC_SANDBOX_IMAGE` (default
+starts the host. `npx nx run doric-host:migrate` builds the host and runs
+`storage-migrate.mjs init`, which writes the store's identity once and exits 0
+on a store it already prepared; it refuses an empty store while
+`DORIC_POSTGRES_USER` or `DORIC_DATABASE_URL` is set, so the commands unset the
+values `.env` keeps for a 1.x database
+([`index.ts`](app/backend/doric-host/src/storage/migrate/index.ts)). The store
+is `$DORIC_STORAGE_PATH/doric.sqlite3`; the directory must exist
+([`sqlite`](bundles/foundation/sqlite/README.md#the-file)). The Docker provider reads `DORIC_SANDBOX_IMAGE` (default
 `node:22-bookworm`), `DORIC_SANDBOX_SSH` and `DORIC_SANDBOX_DOCKER_SOCKET`,
 which `.env` sets to `true` so a sandbox can build images
 ([`sandbox.ts`](bundles/sandboxes/docker/src/host/sandbox.ts)). With
 `DORIC_SANDBOX_SSH=true` the provider also needs a static Dropbear binary
 that only the host image ships
 ([host README](app/backend/doric-host/README.md#natively)). The native host
-measures free space in the current directory unless `DORIC_STORAGE_PATH`
-names another path, so watch Docker Desktop's own disk space as well
-([`health.ts`](bundles/foundation/postgres/src/host/storage/health.ts)).
+measures free space on the filesystem of `DORIC_STORAGE_PATH`, so watch that
+disk as well
+([`health.rs`](bundles/foundation/sqlite/storage/src/health.rs)).
 
 </details>
 
@@ -474,7 +479,7 @@ docker compose --env-file app/backend/doric-host/.env -f app/backend/doric-host/
 ```
 
 `down` keeps every volume. `down -v` deletes the volumes Compose declares,
-`postgres-data` (the database), `firecracker-state` and `firecracker-cache`
+`doric-data` (the store), `firecracker-state` and `firecracker-cache`
 ([`compose.yaml`](app/backend/doric-host/compose.yaml)), and keeps the Project
 workspaces: the Docker provider creates each as its own volume,
 `doric-workspace-<project id>`, labelled `doric.sandbox.workspace`
@@ -486,8 +491,8 @@ a sandbox container still uses):
 docker volume ls -q --filter label=doric.sandbox.workspace | xargs -r docker volume rm
 ```
 
-On macOS, stop the native host with Ctrl+C and PostgreSQL with the same
-`down` command.
+On macOS, stop the native host with Ctrl+C; its store stays in
+`DORIC_STORAGE_PATH`.
 
 ## Things to know
 
@@ -662,7 +667,7 @@ npx buf breaking --against ".git#ref=$BASE_SHA"
 npm run lint:test
 npm run format:check
 npm run lint
-DORIC_DATABASE_URL=postgresql://doric:doric@127.0.0.1:5432/doric npx nx run doric-host:migrate
+DORIC_DATABASE_URL=postgresql://doric:doric@127.0.0.1:5432/doric npx prisma migrate deploy --config app/backend/doric-host/prisma.config.ts
 DORIC_TEST_DATABASE_URL=postgresql://doric:doric@127.0.0.1:5432/doric npx nx test doric-host
 DORIC_TEST_DATABASE_URL=postgresql://doric:doric@127.0.0.1:5432/doric npx nx run-many -t test --projects=tag:type:bundle
 npx nx run-many -t test -p bundle,desktop,doric-platform,doric-app,storage
@@ -682,10 +687,10 @@ and the packages other than `agent`, `bundle`, `desktop` and `storage`, nor
 tests with `npx nx test <package>` and the script's with
 `node --test scripts/tests/spawn-agent.test.mjs`.
 
-A second CI job, `sea-spike`, runs on `ubuntu-latest` and `ubuntu-24.04-arm`
-with a PostgreSQL service: it installs npm 11.13.0 and the Rust toolchain,
-builds `bundle` and today's host, applies the migrations, runs
-`node scripts/sea-spike.mjs` and uploads `dist/sea-spike/results-*.json` as the
+A second CI job, `sea-spike`, runs on `ubuntu-latest` and `ubuntu-24.04-arm`:
+it installs npm 11.13.0 and the Rust toolchain,
+builds `bundle` and today's host, runs `node scripts/sea-spike.mjs`, which
+prepares a new store with `storage-migrate.mjs init` before it starts the host, and uploads `dist/sea-spike/results-*.json` as the
 artifact `sea-spike-<runner>` ([`ci.yml`](.github/workflows/ci.yml),
 [Bundle processes](docs/features/bundle-processes.md)).
 

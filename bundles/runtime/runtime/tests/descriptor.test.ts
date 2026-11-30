@@ -144,12 +144,7 @@ void test('the runtime activates after its providers and before the bundles that
       ]),
     ),
     candidate(provider('host-config', ['host-config/v1@1.1.0'])),
-    candidate(
-      provider('storage-backend', [
-        'storage.backend/v1@1.0.0',
-        'secrets.backend/v1@1.0.0',
-      ]),
-    ),
+    candidate(provider('storage-backend', ['storage/v2@2.0.0'])),
   ];
   const resolved = resolveEnvironment(
     {
@@ -157,10 +152,7 @@ void test('the runtime activates after its providers and before the bundles that
       composition: {
         core: 'core',
         enabled: candidates.map(({ id }) => id),
-        providers: {
-          'storage.backend/v1': 'storage-backend',
-          'secrets.backend/v1': 'storage-backend',
-        },
+        providers: { 'storage/v2': 'storage-backend' },
       },
       platformVersion: PLATFORM_VERSION,
       generation: 1,
@@ -195,12 +187,7 @@ void test('a second provider of runtime/v2 is quarantined without a choice', asy
     candidate(provider('default', ['executor/v1@1.6.0'])),
     candidate(provider('docker', ['sandbox/v1@1.1.0'])),
     candidate(provider('host-config', ['host-config/v1@1.1.0'])),
-    candidate(
-      provider('storage-backend', [
-        'storage.backend/v1@1.0.0',
-        'secrets.backend/v1@1.0.0',
-      ]),
-    ),
+    candidate(provider('storage-backend', ['storage/v2@2.0.0'])),
   ];
   const resolved = resolveEnvironment(
     {
@@ -208,10 +195,7 @@ void test('a second provider of runtime/v2 is quarantined without a choice', asy
       composition: {
         core: 'core',
         enabled: candidates.map(({ id }) => id),
-        providers: {
-          'storage.backend/v1': 'storage-backend',
-          'secrets.backend/v1': 'storage-backend',
-        },
+        providers: { 'storage/v2': 'storage-backend' },
       },
       platformVersion: '1.0.0',
       generation: 1,

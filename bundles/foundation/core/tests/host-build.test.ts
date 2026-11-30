@@ -9,9 +9,10 @@ import { buildBundle } from 'bundle';
 
 // `core`'s host part as a process (phase 3, S41c): `buildBundle` bundles
 // `src/host/main.ts` into one `dist/host/main.mjs`, which imports
-// `runBundle` from `bundle/host` and lists core's nine services as the
+// `runBundle` from `bundle/host` and lists core's eight services as the
 // static `[Service, implementation]` literals the build reads (S29, A61,
 // A63). The manifest stays as it was, and no kernel entry is built (S67).
+// Since S84 `core` serves no `storage/v1`.
 //
 // `buildBundle` rewrites `dist/`, which other test files read while they
 // run, so this file builds a copy of the bundle inside the package, where
@@ -25,7 +26,6 @@ const EXIT_CONFIG = 70;
 
 /** The services `main.ts` lists, in order, by their full service names. */
 const CORE_SERVICES = [
-  'doric.storage.v1.StorageService',
   'doric.settings.v1.SettingsService',
   'doric.secrets.v1.SecretsService',
   'doric.events.v1.EventsService',
@@ -131,7 +131,7 @@ void test('the build bundles core’s host part into a runnable main.mjs and kee
   assert.doesNotMatch(stderr, /Dynamic require/);
 });
 
-void test('main.ts lists core’s nine services statically, in order', async () => {
+void test('main.ts lists core’s eight services statically, in order', async () => {
   const services = await readStaticServices(bundleRoot);
 
   assert.deepEqual(services.map(fullName), CORE_SERVICES);

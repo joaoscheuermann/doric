@@ -10,6 +10,8 @@ import type {
 
 export interface FixtureContract {
   readonly id: string;
+  /** The contract's version; `1.0.0` by default. */
+  readonly version?: string;
   readonly environment: 'host' | 'desktopMain' | 'client';
   readonly kind?: 'service' | 'hooks' | 'command' | 'event' | 'settings';
   readonly local?: boolean;
@@ -76,9 +78,14 @@ export const fixtureDistribution = (input: {
       id: bundle.id,
       version,
       engines: { doric: bundle.engines ?? '^1.0.0' },
-      provides: [...new Set(provides.map((contract) => contract.id))].map(
-        (id) => `${id}@1.0.0`,
-      ),
+      provides: [
+        ...new Map(
+          provides.map((contract) => [
+            contract.id,
+            `${contract.id}@${contract.version ?? '1.0.0'}`,
+          ]),
+        ).values(),
+      ],
       ...(bundle.desktopScope === undefined
         ? {}
         : { desktopScope: bundle.desktopScope }),
@@ -101,7 +108,7 @@ export const fixtureDistribution = (input: {
       bundle: { id: bundle.id, version },
       contracts: provides.map((contract) => ({
         id: contract.id,
-        version: '1.0.0',
+        version: contract.version ?? '1.0.0',
         kind: contract.kind ?? 'service',
         environment: contract.environment,
         cardinality: 'one',

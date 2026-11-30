@@ -81,10 +81,12 @@ jobs:
       - name: Lint workspace
         run: npm run lint
 
+      # The 1.x database the migration's tests read; the target `migrate` runs
+      # the new store's `init` since S84.
       - name: Apply Doric test migrations
         env:
           DORIC_DATABASE_URL: postgresql://doric:doric@127.0.0.1:5432/doric
-        run: npx nx run doric-host:migrate
+        run: npx prisma migrate deploy --config app/backend/doric-host/prisma.config.ts
 
       - name: Run Doric tests
         env:
@@ -178,20 +180,6 @@ jobs:
       matrix:
         runner: [ubuntu-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
-    services:
-      postgres:
-        image: postgres:18.4-alpine3.24@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
-        env:
-          POSTGRES_DB: doric
-          POSTGRES_PASSWORD: doric
-          POSTGRES_USER: doric
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U doric -d doric"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -218,14 +206,7 @@ jobs:
       - name: Build today's host
         run: npx nx build doric-host
 
-      - name: Apply Doric migrations
-        env:
-          DORIC_DATABASE_URL: postgresql://doric:doric@127.0.0.1:5432/doric
-        run: npx nx run doric-host:migrate
-
       - name: Run the SEA spike
-        env:
-          DORIC_DATABASE_URL: postgresql://doric:doric@127.0.0.1:5432/doric
         run: node scripts/sea-spike.mjs
 
       - uses: actions/upload-artifact@v4

@@ -57,8 +57,10 @@
     },
     "migrate": {
       "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "cache": false,
       "options": {
-        "command": "prisma migrate deploy --config app/backend/doric-host/prisma.config.ts"
+        "command": "node app/backend/doric-host/dist/storage-migrate.mjs init"
       }
     },
     "run": {

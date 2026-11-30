@@ -1,8 +1,9 @@
-// `core`'s data services on one `createTestRouter`, over the memory backends
-// of `storage` (spec `docs/designs/grpc-processes.md`, "Files, phase 3": the
-// host code is tested with `createTestRouter` until S62). With
-// `DORIC_TEST_STORAGE=sqlite` the two settings types go to the `sqlite` engine
-// through `jsonStorage` with `coreCodecs` instead (S82b, T4.29).
+// `core`'s data services on one `createTestRouter` (spec
+// `docs/designs/grpc-processes.md`, "Files, phase 3": the host code is tested
+// with `createTestRouter` until S62). Since S84 `core` stores its settings
+// and credentials through `storage/v2`: the harness answers `core`'s
+// `use(StorageService)` with a real `sqlite` test engine's raw client, stamped
+// as `core`'s instance (Q2, T4.29).
 
 import { mkdtempSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -37,15 +38,12 @@ import {
   type HandlerContext,
   type ServiceImpl,
 } from '@connectrpc/connect';
-import { createTestServices } from 'bundle';
 import {
   type CallScope,
   ContractError,
   callOf,
   type SecretsBackend,
-  SecretsBackendV1,
-  type StorageBackend,
-  StorageBackendV1,
+  type StoredSecret,
   toConnectError,
 } from 'bundle/contracts';
 import {
@@ -55,6 +53,7 @@ import {
   StringRulesSchema,
   field as validateField,
 } from 'bundle/contracts/gen/buf/validate/validate_pb.js';
+import { EventSinkService } from 'bundle/contracts/gen/doric/events/v1/events_pb.js';
 import { HookHandlerService } from 'bundle/contracts/gen/doric/hooks/v1/hooks_pb.js';
 import { ProviderService } from 'bundle/contracts/gen/doric/models/provider/v1/provider_pb.js';
 import { CatalogService } from 'bundle/contracts/gen/doric/platform/catalog/v1/catalog_pb.js';
@@ -83,35 +82,15 @@ import {
   SettingsOptionSchema,
   settings as settingsOption,
 } from 'bundle/contracts/gen/doric/platform/v1/options_pb.js';
-import { BackendService as SecretsBackendService } from 'bundle/contracts/gen/doric/secrets/backend/v1/backend_pb.js';
 import { ReferenceSourceService } from 'bundle/contracts/gen/doric/secrets/v1/secrets_pb.js';
-import { BackendService as StorageBackendService } from 'bundle/contracts/gen/doric/storage/backend/v1/backend_pb.js';
-import { StorageService } from 'bundle/contracts/gen/doric/storage/v1/storage_pb.js';
+import { StorageService } from 'bundle/contracts/gen/doric/storage/v2/storage_pb.js';
 import { ToolHandlerService } from 'bundle/contracts/gen/doric/tools/v1/tools_pb.js';
-import {
-  ajvValidators,
-  type BundleInstance,
-  type HostContext,
-  type UseOptions,
-} from 'bundle/host';
+import type { BundleInstance, HostContext, UseOptions } from 'bundle/host';
 import { createTestRouter, type TestRouter } from 'bundle/testing';
 import { type JsonStorage, jsonStorage } from 'storage';
-import {
-  createMemoryStore,
-  type MemorySecretsOptions,
-  type MemoryStorageOptions,
-  type MemoryStore,
-  memorySecretsBackend,
-  memoryStorageBackend,
-} from 'storage/memory';
-import {
-  type StorageClient,
-  serveSecretsBackend,
-  serveStorageBackend,
-  storageClient,
-} from 'storage/rpc';
 import { openTestEngine, type TestEngine } from 'storage/testing';
 
+import { createCredentialRecords } from '../../src/host/secrets/records.js';
 import {
   type CoreServices,
   type CoreServicesOptions,
@@ -119,32 +98,19 @@ import {
 } from '../../src/host/services.js';
 import { coreCodecs, coreStorageFiles } from '../../src/host/storage-codecs.js';
 
-/**
- * The storage the settings types run on, by `DORIC_TEST_STORAGE`: `memory`
- * (the default) or `sqlite`, the engine through `jsonStorage` with
- * `coreCodecs`.
- */
-export const STORAGE_BACKEND: 'memory' | 'sqlite' = (() => {
-  const chosen = process.env.DORIC_TEST_STORAGE ?? 'memory';
-  if (chosen !== 'memory' && chosen !== 'sqlite') {
-    throw new Error(`DORIC_TEST_STORAGE is ${chosen}; it is memory or sqlite.`);
-  }
-
-  return chosen;
-})();
-
-/** The types the `sqlite` run sends to the engine. */
-const SETTINGS_TYPES: ReadonlySet<string> = new Set([
-  'core.settings/v1',
-  'core.settings-generation/v1',
-]);
+/** 32 zero bytes, base64: the test's `DORIC_CREDENTIAL_KEY`. */
+export const TEST_CREDENTIAL_KEY =
+  'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
 
 /**
- * Each memory store's engine directory: a world served again on the same
+ * Where a world's engine keeps its store: a world served again on the same
  * store (a restart) opens a new engine on the same directory, so it reads
  * what the last one wrote.
  */
-const engineDirs = new WeakMap<MemoryStore, string>();
+export interface CoreStore {
+  readonly path: string;
+}
+
 const madeDirs: string[] = [];
 
 process.on('exit', () => {
@@ -153,71 +119,26 @@ process.on('exit', () => {
   }
 });
 
-const engineDirOf = (store: MemoryStore): string => {
-  const known = engineDirs.get(store);
+/** A new, empty store in a temporary directory removed when the process exits. */
+export const createCoreStore = (): CoreStore => {
+  const path = mkdtempSync(join(tmpdir(), 'doric-core-router-'));
 
-  if (known !== undefined) {
-    return known;
-  }
+  madeDirs.push(path);
 
-  const dir = mkdtempSync(join(tmpdir(), 'doric-core-settings-'));
-  engineDirs.set(store, dir);
-  madeDirs.push(dir);
-
-  return dir;
+  return { path };
 };
 
-/**
- * `memory` with the two settings types sent to `settings` (the engine through
- * `jsonStorage`); everything else — declarations, other types, streams,
- * feed, blobs, capabilities, health, identity, connect — stays on `memory`.
- * A commit mixing settings keys with other work is a test error.
- */
-const sqliteSettingsBackend = (
-  memory: StorageBackend,
-  settings: JsonStorage,
-): StorageBackend => ({
-  declareType: (declaration, call) => memory.declareType(declaration, call),
-  get: (key, call) =>
-    SETTINGS_TYPES.has(key.type) ? settings.get(key) : memory.get(key, call),
-  query: (query, call) =>
-    SETTINGS_TYPES.has(query.type)
-      ? settings.query(query)
-      : memory.query(query, call),
-  read: (request, call) => memory.read(request, call),
-  commit: async (batch, call) => {
-    const types = [
-      ...(batch.expect ?? []).map((key) => key.type),
-      ...(batch.put ?? []).map((item) => item.type),
-      ...(batch.delete ?? []).map((key) => key.type),
-    ];
-    const settingsKeys = types.filter((type) => SETTINGS_TYPES.has(type));
-    const otherWork =
-      types.length > settingsKeys.length ||
-      (batch.append ?? []).length > 0 ||
-      batch.truncate !== undefined ||
-      (batch.dropStreams ?? []).length > 0;
-
-    if (settingsKeys.length === 0) {
-      return memory.commit(batch, call);
-    }
-    if (otherWork) {
-      throw new Error(
-        'The sqlite settings run cannot commit settings keys with other work.',
-      );
-    }
-
-    return settings.commit(batch);
-  },
-  feed: (request, call) => memory.feed(request, call),
-  putBlob: (bytes, call) => memory.putBlob(bytes, call),
-  getBlob: (hash, call) => memory.getBlob(hash, call),
-  deleteBlob: (hash, call) => memory.deleteBlob(hash, call),
-  capabilities: (call) => memory.capabilities(call),
-  health: (call) => memory.health(call),
-  identity: (call) => memory.identity(call),
-  connect: (call) => memory.connect(call),
-});
+/** The secrets a world starts with, and whether `core` has the key. */
+export interface CoreSecretsOptions {
+  /**
+   * Whether `core` sees `DORIC_CREDENTIAL_KEY` (default `true`). Without it,
+   * storing a secret is `credential_storage_unavailable` and reading a stored
+   * secret `credential_key_required`.
+   */
+  readonly keyConfigured?: boolean;
+  /** Credentials stored, with the key, before `core` is activated. */
+  readonly rows?: readonly StoredSecret[];
+}
 
 /** `core`'s instance on the test router. */
 export const CORE_INSTANCE: BundleInstance = {
@@ -233,6 +154,7 @@ export const ACTIVE_GENERATION = 1;
 export interface InstanceHandlers {
   readonly tools?: Partial<ServiceImpl<typeof ToolHandlerService>>;
   readonly hooks?: Partial<ServiceImpl<typeof HookHandlerService>>;
+  readonly events?: Partial<ServiceImpl<typeof EventSinkService>>;
 }
 
 /** One handler call core made through a `target`ed client. */
@@ -258,7 +180,7 @@ export interface ProviderCall {
   readonly request: unknown;
 }
 
-/** `core`'s data services on one `createTestRouter`, over the memory backends. */
+/** `core`'s data services on one `createTestRouter`, over a test engine. */
 export interface RoutedCore {
   readonly router: TestRouter;
   /** The `createCoreServices` result under test, activated. */
@@ -270,22 +192,32 @@ export interface RoutedCore {
    * `context.services.use`, in order, one per `use`.
    */
   readonly used: readonly string[];
-  /** The memory store the storage backend writes (reuse it for a restart). */
-  readonly store: MemoryStore;
+  /** The store the world's engine runs on (reuse it for a restart). */
+  readonly store: CoreStore;
+  /** The world's engine, opened on its first use. */
+  engine(): Promise<TestEngine>;
   /**
-   * `storageClient(router.client(StorageService, { caller }))` for
-   * `bundleId` (generation 1 unless given; `doric` is the platform, give it
-   * generation 0).
+   * `core`'s records on the engine, read and written as JSON
+   * (`jsonStorage` with `coreCodecs`), registered as `core` through a client
+   * of its own: its calls are not in `storageCalls`.
    */
-  storage(bundleId: string, generation?: number): StorageClient;
+  stored(): Promise<JsonStorage>;
   /** A raw client of `ref` as `bundleId`, with an optional call scope. */
   client<S extends DescService>(
     ref: S,
     bundleId: string,
     options?: { readonly generation?: number; readonly scope?: CallScope },
   ): Client<S>;
-  /** The storage-backend calls core made, in order (method names). */
-  readonly backendCalls: readonly string[];
+  /**
+   * The `storage/v2` calls core made through `use(StorageService)`, in
+   * order (method local names: `register`, `get`, `query`, `commit`, …).
+   */
+  readonly storageCalls: readonly string[];
+  /**
+   * By method local name, the error a `storage/v2` call of core fails with
+   * (after being recorded), as the engine would answer it; empty by default.
+   */
+  readonly failStorage: Map<string, ContractError>;
   /**
    * The credential ids the `ReferenceSourceService` fake answers, by source
    * name (none for a source not in the map). The test router ignores
@@ -310,8 +242,8 @@ export interface RoutedCore {
     release(): void;
   };
   /**
-   * The memory secrets backend behind the `secrets.backend/v1` fake, read
-   * directly (fakes are not reachable through a router client).
+   * The credential records on the engine, with the test key, read and
+   * written directly as `core` (not through `core`, not recorded).
    */
   readonly secretsBackend: SecretsBackend;
   /**
@@ -322,6 +254,7 @@ export interface RoutedCore {
    * in-memory client of this map's entry (`createRouterTransport`). A target
    * with no entry, or no implementation for the method, fails with
    * `ContractError('unavailable')`, as a gone instance would.
+   * `EventSinkService` is answered the same way, from `events`.
    */
   readonly handlers: Map<string, InstanceHandlers>;
   /** Every handler call core made, in order: `{ target, method, request }`. */
@@ -346,15 +279,9 @@ export interface RoutedCore {
   readonly startupLogs: readonly StartupLogRequest[];
   /** When set, the `doric.startup/v1.Stage` fake throws it. */
   failStage: ContractError | undefined;
-  /** The secrets-backend calls core made, in order (method names). */
-  readonly secretsBackendCalls: readonly string[];
-  /** When set, the secrets backend's `List` throws it (after being recorded). */
-  failSecretsList: ContractError | undefined;
   /**
-   * The storage-backend, secrets-backend and `doric.startup/v1` calls core
-   * made, in one order: `storage.backend:<method>`,
-   * `secrets.backend:<method>`, `startup:Stage:<name>` and
-   * `startup:Log:<message>`.
+   * The `storage/v2` and `doric.startup/v1` calls core made, in one order:
+   * `storage:<method>`, `startup:Stage:<name>` and `startup:Log:<message>`.
    */
   readonly timeline: readonly string[];
   /**
@@ -376,7 +303,7 @@ export interface RoutedCore {
     readonly generation: number;
     readonly incarnation?: number;
   }): void;
-  /** Stops the router and disposes the memory backends. */
+  /** Stops the router and the engine, and restores `DORIC_CREDENTIAL_KEY`. */
   close(): Promise<void>;
 }
 
@@ -384,10 +311,8 @@ export interface ServeCoreOptions {
   /** Bundle id → manifest `provides` (`id@version`), besides `core`'s own. */
   readonly bundles?: Readonly<Record<string, readonly string[]>>;
   /** Reused for a restart; a new store by default. */
-  readonly store?: MemoryStore;
-  /** Limits and health of the memory storage backend. */
-  readonly storageOptions?: MemoryStorageOptions;
-  readonly secretsOptions?: MemorySecretsOptions;
+  readonly store?: CoreStore;
+  readonly secretsOptions?: CoreSecretsOptions;
   readonly now?: () => number;
   /** Default: {@link testMessages}. */
   readonly types?: CoreServicesOptions['types'];
@@ -412,39 +337,75 @@ const coreManifest = async (): Promise<Record<string, unknown>> =>
     await readFile('bundles/foundation/core/dist/manifest.json', 'utf8'),
   ) as Record<string, unknown>;
 
-/**
- * Each method of `implementation`, recording its name in `calls` first (and
- * `<prefix>:<name>` in `timeline`, when given).
- */
-const recorded = <S extends DescService>(
-  implementation: ServiceImpl<S>,
-  calls: string[],
-  timeline?: { readonly prefix: string; readonly entries: string[] },
-): ServiceImpl<S> =>
-  Object.fromEntries(
-    Object.entries(implementation).map(([name, method]) => [
-      name,
-      (...args: unknown[]) => {
-        calls.push(name);
-        timeline?.entries.push(`${timeline.prefix}:${name}`);
-
-        return (method as (...rest: unknown[]) => unknown)(...args);
-      },
-    ]),
-  ) as ServiceImpl<S>;
-
 const notServed = (): never => {
   throw new ContractError('unknown_contract', 'Not served by the fake.');
 };
 
 /**
- * `createCoreServices({ types, validators: ajvValidators(), now,
- * hookDeadlineMs })` served
- * on a fresh `createTestRouter` (instance {@link CORE_INSTANCE}) with these
- * fakes, then activated:
- * - `[StorageBackendService, serveStorageBackend(memory)]`, every call
- *   recorded in `backendCalls`;
- * - `[SecretsBackendService, serveSecretsBackend(memory)]`;
+ * A `storage/v2` client whose every call opens `raw()` first and goes
+ * through it: each method's local name is pushed to `calls` (and
+ * `storage:<name>` to `timeline`); a method named in `failures` fails, once
+ * recorded, with its error as a `ConnectError`, as the engine's would.
+ */
+const recordedStorage = (
+  raw: () => Promise<Client<typeof StorageService>>,
+  calls: string[],
+  timeline: string[],
+  failures: ReadonlyMap<string, ContractError>,
+): Client<typeof StorageService> => {
+  const record = (name: string): void => {
+    calls.push(name);
+    timeline.push(`storage:${name}`);
+
+    const failure = failures.get(name);
+
+    if (failure !== undefined) throw toConnectError(failure);
+  };
+  type Method = (...args: unknown[]) => unknown;
+  const methodOf = async (name: string): Promise<Method> => {
+    const client = (await raw()) as unknown as Record<string, Method>;
+    const method = client[name];
+
+    if (method === undefined) throw new Error(`No storage method ${name}.`);
+
+    return method.bind(client);
+  };
+
+  return Object.fromEntries(
+    StorageService.methods.map((method) => {
+      const name = method.localName;
+
+      if (method.methodKind === 'server_streaming') {
+        return [
+          name,
+          async function* (...args: unknown[]) {
+            record(name);
+            yield* (await methodOf(name))(...args) as AsyncIterable<unknown>;
+          },
+        ];
+      }
+
+      return [
+        name,
+        async (...args: unknown[]) => {
+          record(name);
+
+          return (await methodOf(name))(...args);
+        },
+      ];
+    }),
+  ) as unknown as Client<typeof StorageService>;
+};
+
+/**
+ * `createCoreServices({ types, now, hookDeadlineMs })` served on a fresh
+ * `createTestRouter` (instance {@link CORE_INSTANCE}) with these fakes, then
+ * activated:
+ * - `core`'s `use(StorageService)` (`storage/v2`) answers the raw client of
+ *   a `sqlite` test engine on `store`'s directory, opened on its first call,
+ *   stamped `{ core, 1 }`, every call recorded in `storageCalls`;
+ * - `secretsOptions.rows` are stored first, with the test key, and
+ *   `DORIC_CREDENTIAL_KEY` is the test key unless `keyConfigured` is false;
  * - `[CatalogService, …]`, whose `Get` answers generation
  *   {@link ACTIVE_GENERATION}, the bundles `core` (its built manifest) and
  *   `bundles`, and `core` as the host provider of `events/v1`;
@@ -454,38 +415,49 @@ const notServed = (): never => {
  *   (throwing `failLog` when set);
  * - `[DiagnosticsService, …]`, whose `Report` records into `reports`.
  *
- * `core`'s `context.services.use` answers a `target`ed `ToolHandlerService`
- * or `HookHandlerService` from `handlers`, recording each call in
- * `handlerCalls`; every other `use` reaches the test router.
+ * `core`'s `context.services.use` answers a `target`ed `ToolHandlerService`,
+ * `HookHandlerService` or `EventSinkService` from `handlers`, recording each
+ * call in `handlerCalls`; every other `use` reaches the test router.
  */
 export const serveCore = async (
   options: ServeCoreOptions = {},
 ): Promise<RoutedCore> => {
-  const store = options.store ?? createMemoryStore();
-  const backendCalls: string[] = [];
-  const backends = createTestServices({
-    bundle: { id: 'core-backends' },
-    provide: [
-      memoryStorageBackend(store, options.storageOptions ?? {}),
-      memorySecretsBackend(options.secretsOptions ?? {}),
-    ],
-  });
-  // On `sqlite`, one engine per world on its store's directory: a restart on
-  // the same store is a real engine restart.
-  const engine: TestEngine | undefined =
-    STORAGE_BACKEND === 'sqlite'
-      ? await openTestEngine({ path: engineDirOf(store) })
-      : undefined;
-  const storageBackend: StorageBackend =
-    engine === undefined
-      ? backends.services.use(StorageBackendV1)
-      : sqliteSettingsBackend(
-          backends.services.use(StorageBackendV1),
-          jsonStorage(
-            await engine.storage('core', coreStorageFiles),
-            coreCodecs,
-          ),
-        );
+  const store = options.store ?? createCoreStore();
+  let opened: Promise<TestEngine> | undefined;
+  const engine = (): Promise<TestEngine> => {
+    opened ??= openTestEngine({ path: store.path });
+
+    return opened;
+  };
+  const storageCalls: string[] = [];
+  const failStorage = new Map<string, ContractError>();
+  const directRecords = async (): Promise<SecretsBackend> =>
+    createCredentialRecords({
+      storage: await (await engine()).storage('core', coreStorageFiles),
+      environment: { DORIC_CREDENTIAL_KEY: TEST_CREDENTIAL_KEY },
+    });
+  const secretsBackend: SecretsBackend = {
+    get: async (id) => (await directRecords()).get(id),
+    list: async () => (await directRecords()).list(),
+    put: async (record) => (await directRecords()).put(record),
+    delete: async (id) => (await directRecords()).delete(id),
+  };
+  const rows = options.secretsOptions?.rows ?? [];
+
+  if (rows.length > 0) {
+    const records = await directRecords();
+
+    for (const row of rows) await records.put(row);
+  }
+
+  const previousKey = process.env.DORIC_CREDENTIAL_KEY;
+
+  if (options.secretsOptions?.keyConfigured === false) {
+    delete process.env.DORIC_CREDENTIAL_KEY;
+  } else {
+    process.env.DORIC_CREDENTIAL_KEY = TEST_CREDENTIAL_KEY;
+  }
+
   const manifest = await coreManifest();
   const modelProviders = new Map(Object.entries(options.modelProviders ?? {}));
   const providerCalls: ProviderCall[] = [];
@@ -621,7 +593,11 @@ export const serveCore = async (
     target: string,
   ): Client<S> => {
     const kind =
-      ref.typeName === ToolHandlerService.typeName ? 'tools' : 'hooks';
+      ref.typeName === ToolHandlerService.typeName
+        ? 'tools'
+        : ref.typeName === EventSinkService.typeName
+          ? 'events'
+          : 'hooks';
     const implementation = Object.fromEntries(
       ref.methods.map((method) => [
         method.localName,
@@ -774,7 +750,6 @@ export const serveCore = async (
   const sinks = {
     failLog: undefined as ContractError | undefined,
     failStage: undefined as ContractError | undefined,
-    failSecretsList: undefined as ContractError | undefined,
   };
   const timeline: string[] = [];
   const startup: string[] = [];
@@ -796,25 +771,6 @@ export const serveCore = async (
       startupLogs.push(request);
 
       return {};
-    },
-  };
-  const secretsBackendCalls: string[] = [];
-  const secretsBackendService = recorded(
-    serveSecretsBackend(backends.services.use(SecretsBackendV1)),
-    secretsBackendCalls,
-    { prefix: 'secrets.backend', entries: timeline },
-  );
-  const listSecrets = secretsBackendService.list.bind(secretsBackendService);
-  const secretsBackendFake: typeof secretsBackendService = {
-    ...secretsBackendService,
-    list: (...args: Parameters<typeof listSecrets>) => {
-      if (sinks.failSecretsList !== undefined) {
-        secretsBackendCalls.push('list');
-        timeline.push('secrets.backend:list');
-        throw sinks.failSecretsList;
-      }
-
-      return listSecrets(...args);
     },
   };
   const platformLog: ServiceImpl<typeof PlatformLogService> = {
@@ -841,7 +797,6 @@ export const serveCore = async (
   };
   const core = createCoreServices({
     types: options.types ?? testMessages(),
-    validators: ajvValidators(),
     ...(options.now === undefined ? {} : { now: options.now }),
     ...(options.hookDeadlineMs === undefined
       ? {}
@@ -853,14 +808,6 @@ export const serveCore = async (
   const router = createTestRouter({
     instance: CORE_INSTANCE,
     fakes: [
-      [
-        StorageBackendService,
-        recorded(serveStorageBackend(storageBackend), backendCalls, {
-          prefix: 'storage.backend',
-          entries: timeline,
-        }),
-      ],
-      [SecretsBackendService, secretsBackendFake],
       [CatalogService, catalog],
       [ReferenceSourceService, referenceSource],
       [PlatformLogService, platformLog],
@@ -873,6 +820,12 @@ export const serveCore = async (
     services: core.services,
     activate: (context) => {
       const use = context.services.use.bind(context.services);
+      const storage = recordedStorage(
+        async () => (await engine()).raw('core', CORE_INSTANCE.generation),
+        storageCalls,
+        timeline,
+        failStorage,
+      );
 
       activated = {
         ...context,
@@ -885,9 +838,12 @@ export const serveCore = async (
               ? (providerClient(useOptions.provider) as unknown as Client<S>)
               : useOptions?.target !== undefined &&
                   (ref.typeName === ToolHandlerService.typeName ||
-                    ref.typeName === HookHandlerService.typeName)
+                    ref.typeName === HookHandlerService.typeName ||
+                    ref.typeName === EventSinkService.typeName)
                 ? handlerClient(ref, useOptions.target)
-                : use(ref, useOptions);
+                : ref.typeName === StorageService.typeName
+                  ? (storage as unknown as Client<S>)
+                  : use(ref, useOptions);
           },
         },
         instances: {
@@ -921,12 +877,19 @@ export const serveCore = async (
     context,
     used,
     store,
-    backendCalls,
+    storageCalls,
+    failStorage,
+    engine,
+    stored: async () =>
+      jsonStorage(
+        await (await engine()).storage('core', coreStorageFiles),
+        coreCodecs,
+      ),
     references,
     failingSources,
     referenceCalls,
     holdReferences,
-    secretsBackend: backends.services.use(SecretsBackendV1),
+    secretsBackend,
     handlers,
     handlerCalls,
     platformLogs,
@@ -946,22 +909,9 @@ export const serveCore = async (
     set failStage(error: ContractError | undefined) {
       sinks.failStage = error;
     },
-    secretsBackendCalls,
     timeline,
-    get failSecretsList() {
-      return sinks.failSecretsList;
-    },
-    set failSecretsList(error: ContractError | undefined) {
-      sinks.failSecretsList = error;
-    },
     modelProviders,
     providerCalls,
-    storage: (bundleId, generation = bundleId === 'doric' ? 0 : 1) =>
-      storageClient(
-        router.client(StorageService, {
-          caller: callerOf(bundleId, generation),
-        }),
-      ),
     client: (ref, bundleId, clientOptions = {}) =>
       router.client(ref, {
         caller: callerOf(
@@ -979,8 +929,13 @@ export const serveCore = async (
     },
     close: async () => {
       await router.control.stop();
-      await backends.dispose();
-      await engine?.close();
+      await (await opened)?.close();
+
+      if (previousKey === undefined) {
+        delete process.env.DORIC_CREDENTIAL_KEY;
+      } else {
+        process.env.DORIC_CREDENTIAL_KEY = previousKey;
+      }
     },
   };
 };

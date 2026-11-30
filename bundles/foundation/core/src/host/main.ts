@@ -12,9 +12,8 @@ import { ModelsService } from 'bundle/contracts/gen/doric/models/v1/models_pb.js
 import { SecretsService } from 'bundle/contracts/gen/doric/secrets/v1/secrets_pb.js';
 import { SettingsService } from 'bundle/contracts/gen/doric/settings/v1/settings_pb.js';
 import { SkillsService } from 'bundle/contracts/gen/doric/skills/v1/skills_pb.js';
-import { StorageService } from 'bundle/contracts/gen/doric/storage/v1/storage_pb.js';
 import { ToolsService } from 'bundle/contracts/gen/doric/tools/v1/tools_pb.js';
-import { ajvValidators, runBundle } from 'bundle/host';
+import { runBundle } from 'bundle/host';
 
 import { createCoreServices } from './services.js';
 import { loadCatalogTypes } from './types.js';
@@ -23,14 +22,10 @@ import { loadCatalogTypes } from './types.js';
 let types: Registry = createRegistry();
 
 /** Built at load with no I/O; bound to the instance in `activate`. */
-const core = createCoreServices({
-  types: () => types,
-  validators: ajvValidators(),
-});
+const core = createCoreServices({ types: () => types });
 
 runBundle({
   services: [
-    [StorageService, core.implementations.storage],
     [SettingsService, core.implementations.settings],
     [SecretsService, core.implementations.secrets],
     [EventsService, core.implementations.events],

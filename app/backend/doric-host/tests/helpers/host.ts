@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import { type ChildProcess, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { type ChildProcess, execFile, spawn } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-
-import pg from 'pg';
+import { promisify } from 'node:util';
 
 /**
  * 32 zero bytes, base64. A fixed test key, never a deployed one. Here rather
@@ -23,7 +22,8 @@ export const credentialKey = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
  */
 
 const entrypoint = 'app/backend/doric-host/dist/src/index.js';
-const migrations = 'bundles/foundation/postgres/prisma/migrations';
+/** The store's `init`, built beside the host (`build-storage-scripts`). */
+const migrate = 'app/backend/doric-host/dist/storage-migrate.mjs';
 
 /** One record of the host's JSON log file. */
 export interface LogLine {
@@ -60,72 +60,80 @@ export const freePort = async (): Promise<number> => {
   return address.port;
 };
 
-/** A fresh database on the test server with every migration `skip` does not name. */
-export const freshDatabase = async (
-  connectionString: string,
-  options: { readonly skip?: (migration: string) => boolean } = {},
-) => {
-  const name = `doric_host_${randomUUID().replaceAll('-', '')}`;
-  const admin = new pg.Client({ connectionString });
-  await admin.connect();
-  await admin.query(`CREATE DATABASE "${name}"`);
-  const url = new URL(connectionString);
-  url.pathname = `/${name}`;
-  const sql = new pg.Client({ connectionString: url.toString() });
+/** The environment without the test's own `DORIC_*` settings. */
+const withoutDoric = (): Record<string, string | undefined> =>
+  Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith('DORIC_')),
+  );
+
+/**
+ * Runs `node storage-migrate.mjs init` on the store at `path`, as the
+ * `migrate` service does before a start: a store without the layout marker
+ * gets the marker and a new identity, one with it is left alone. Rejects
+ * when `init` exits other than 0, with its output.
+ */
+export const initStore = async (path: string): Promise<void> => {
   try {
-    await sql.connect();
-    for (const entry of (await readdir(migrations))
-      .filter((entry) => entry !== 'migration_lock.toml')
-      .sort()) {
-      if (options.skip?.(entry) === true) continue;
-      await sql.query(
-        await readFile(join(migrations, entry, 'migration.sql'), 'utf8'),
-      );
-    }
+    await promisify(execFile)(process.execPath, [migrate, 'init'], {
+      env: { ...withoutDoric(), DORIC_STORAGE_PATH: path },
+    });
   } catch (error) {
-    await sql.end();
-    await admin.query(`DROP DATABASE "${name}" WITH (FORCE)`);
-    await admin.end();
+    const { stderr, code } = error as { stderr?: string; code?: unknown };
+    assert.fail(`init exited ${String(code)}: ${stderr ?? String(error)}`);
+  }
+};
+
+/**
+ * A new store in a temporary directory, initialised (`initStore`);
+ * `close()` removes the directory.
+ */
+export const freshStore = async (): Promise<{
+  readonly path: string;
+  close(): Promise<void>;
+}> => {
+  const path = await mkdtemp(join(tmpdir(), 'doric-host-store-'));
+
+  try {
+    await initStore(path);
+  } catch (error) {
+    await rm(path, { recursive: true, force: true });
     throw error;
   }
+
   return {
-    url: url.toString(),
-    query: (text: string, values?: unknown[]) => sql.query(text, values),
-    close: async () => {
-      await sql.end();
-      await admin.query(`DROP DATABASE "${name}" WITH (FORCE)`);
-      await admin.end();
-    },
+    path,
+    close: () => rm(path, { recursive: true, force: true }),
   };
 };
 
 /**
- * Starts the compiled host. It resolves once the host logged `Doric
- * listening`, or once it exited (a refused boot), whichever comes first.
+ * Starts the compiled host. Its store is `environment.DORIC_STORAGE_PATH`,
+ * else a new directory that also holds its log file; `init` runs on it
+ * first (`initStore`) unless `init` is `false`. It resolves once the host
+ * logged `Doric listening`, or once it exited (a refused boot), whichever
+ * comes first.
  */
 export const startHostProcess = async (
   environment: Readonly<Record<string, string | undefined>>,
-  options: { readonly timeoutMs?: number } = {},
+  options: { readonly timeoutMs?: number; readonly init?: boolean } = {},
 ): Promise<HostProcess> => {
   const directory = await mkdtemp(
     join('app/backend/doric-host/dist-tests', 'host-'),
   );
+  const storagePath = environment.DORIC_STORAGE_PATH ?? directory;
+  if (options.init !== false) await initStore(storagePath);
   const logFile = join(directory, 'doric.log');
   const port = await freePort();
   const console: string[] = [];
   const child = spawn(process.execPath, [entrypoint], {
     env: {
       // The test's own DORIC_* settings never reach the host by accident.
-      ...Object.fromEntries(
-        Object.entries(process.env).filter(
-          ([key]) => !key.startsWith('DORIC_'),
-        ),
-      ),
+      ...withoutDoric(),
       DORIC_HOST: '127.0.0.1',
       DORIC_PORT: String(port),
       DORIC_LOG_FILE: logFile,
       DORIC_CREDENTIAL_KEY: credentialKey,
-      DORIC_STORAGE_PATH: directory,
+      DORIC_STORAGE_PATH: storagePath,
       ...environment,
     },
     stdio: ['ignore', 'pipe', 'pipe'],

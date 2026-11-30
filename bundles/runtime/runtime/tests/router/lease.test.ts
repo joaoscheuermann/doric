@@ -169,7 +169,7 @@ const holdUntil = (held: Gate, signal: AbortSignal | undefined) =>
 describe('runtime.lease/v1', () => {
   test('5: before activate resolved, Describe fails UNAVAILABLE, code unavailable', async (t) => {
     const held = gate();
-    const h = harness({ defineTypeGate: held.promise });
+    const h = harness({ registerGate: held.promise });
     t.after(() => h.stop());
     const activation = h.activate();
     await settle();
@@ -401,11 +401,14 @@ describe('runtime.lease/v1', () => {
   test('12: prompt scope runs on the bound sandbox while the prompt runs; after it finished the same call fails FAILED_PRECONDITION thread_control_inactive', async (t) => {
     const held = gate();
     t.after(() => held.open());
+    // The executor's Run: the prompt's sandbox is bound by then.
+    const reached = gate();
     const { h } = await leased(
       t,
       {},
       {
         execute: async (run: ScriptedRun) => {
+          reached.open();
           await holdUntil(held, run.signal);
           return 'done';
         },
@@ -427,6 +430,7 @@ describe('runtime.lease/v1', () => {
         'running',
       'the running prompt',
     );
+    await within(reached.promise, 'the Run');
     const [leaseId] = h.sandboxProvider.leases();
     const lease = h.lease({
       projectId: project.id,

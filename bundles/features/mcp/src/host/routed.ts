@@ -1,5 +1,5 @@
 // The routed adapters of `mcp`'s host part as a process (phase 3, S59):
-// `storage/v1`, `secrets/v1`, `tools/v1`, `runtime.lease/v1`,
+// its opened `storage/v2` client, `secrets/v1`, `tools/v1`, `runtime.lease/v1`,
 // `runtime.attachments/v1` and `runtime/v2.Watch` over the router as
 // `McpPorts`.
 
@@ -21,7 +21,6 @@ import {
   SecretSchema,
   SecretsService,
 } from 'bundle/contracts/gen/doric/secrets/v1/secrets_pb.js';
-import { StorageService } from 'bundle/contracts/gen/doric/storage/v1/storage_pb.js';
 import { ToolsService } from 'bundle/contracts/gen/doric/tools/v1/tools_pb.js';
 import {
   contractErrorOf,
@@ -36,7 +35,7 @@ import {
   type AttachRequestSchema,
 } from 'runtime/contracts/gen/doric/runtime/attachments/v1/attachments_pb.js';
 import { RuntimeService } from 'runtime/contracts/gen/doric/runtime/v2/runtime_pb.js';
-import { type StorageClient, storageClient } from 'storage/rpc';
+import type { JsonStorage } from 'storage';
 
 import { routedMcpLease } from './lease.js';
 import type { McpAttach, McpPorts, McpSecrets, McpTools } from './ports.js';
@@ -302,19 +301,15 @@ export const routedAttach =
   };
 
 /**
- * Every `McpPorts` member over the router, `detached` except as stated above: `storage` = `storageClient(use(
- * StorageService), {registrations})` with each method `detached`; `secrets` = `routedSecrets`; `tools` = `routedTools`;
- * `lease` = `routedMcpLease`; `log` = `() => context.log`. Also answers the storage client, whose `settled()`
- * `activate` awaits.
+ * Every `McpPorts` member over the router, `detached` except as stated above: `storage` = the given `storage`
+ * (`activate` opened it on `storage/v2`) with each method `detached`; `secrets` = `routedSecrets`; `tools` =
+ * `routedTools`; `lease` = `routedMcpLease`; `log` = `() => context.log`.
  */
 export const routedMcpPorts = (
   context: Pick<HostContext, 'services' | 'registrations' | 'log'>,
   tools: ToolHandlers,
-): { readonly ports: McpPorts; readonly storage: StorageClient } => {
-  const storage = storageClient(context.services.use(StorageService), {
-    registrations: context.registrations,
-  });
-
+  storage: JsonStorage,
+): { readonly ports: McpPorts } => {
   return {
     ports: {
       storage: {
@@ -327,7 +322,6 @@ export const routedMcpPorts = (
       lease: routedMcpLease(context.services),
       log: () => context.log,
     },
-    storage,
   };
 };
 

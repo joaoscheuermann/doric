@@ -87,8 +87,7 @@
         "commands": [
           "tsc -p bundles/foundation/core/tsconfig.spec.json",
           "tsc -p bundles/foundation/core/tsconfig.client-spec.json",
-          "node --test bundles/foundation/core/dist-tests/tests/*.test.js bundles/foundation/core/dist-tests/tests/router/*.test.js bundles/foundation/core/dist-tests/tests/desktop/*.test.js bundles/foundation/core/dist-tests/tests/client/*.test.js",
-          "DORIC_TEST_STORAGE=sqlite node --test --test-timeout=60000 bundles/foundation/core/dist-tests/tests/router/settings.test.js"
+          "node --test bundles/foundation/core/dist-tests/tests/*.test.js bundles/foundation/core/dist-tests/tests/router/*.test.js bundles/foundation/core/dist-tests/tests/desktop/*.test.js bundles/foundation/core/dist-tests/tests/client/*.test.js"
         ],
         "parallel": false
       }

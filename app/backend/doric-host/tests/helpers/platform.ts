@@ -42,8 +42,9 @@ import { childProcesses, spawnedBundles } from './processes.js';
 
 /*
  * The host's configuration and credential behaviour on the platform, as the
- * host now boots it (`startHostPlatform`): the staged `postgres`, `core` and
- * `host-config`, one process each, with `DORIC_DATABASE_URL` the fixture's.
+ * host now boots it (`startHostPlatform`): the staged `sqlite`, `core` and
+ * `host-config`, one process each, on an initialised store
+ * (`DORIC_STORAGE_PATH`, `freshStore` of `host.ts`).
  * The kernel-shaped `credentials` and `configs` the tests drive are adapters
  * over the `doric` caller's clients of `secrets/v1` and `settings/v1`: the
  * same `CredentialService` and `ConfigStore` rules (`host-config/testing`),
@@ -56,8 +57,8 @@ export const bundlesPath = 'app/backend/doric-host/dist/bundles';
 /** The fixed test credential key, kept in `host.ts` (no `src` import) for the e2e. */
 export { credentialKey };
 
-/** The foundation the helper's composition chooses for both backends: the staged `postgres`. */
-export const testFoundationId = 'postgres';
+/** The foundation the helper's composition chooses for `storage/v2`: the staged `sqlite`. */
+export const testFoundationId = 'sqlite';
 
 /**
  * The bundles the helper's composition enables, each one process: the
@@ -82,8 +83,8 @@ export interface Kernel extends KernelPlatform {
 }
 
 export interface KernelOptions {
-  /** The database fixture the staged `postgres` serves: its URL becomes `DORIC_DATABASE_URL`. */
-  readonly database: { readonly url: string };
+  /** The engine's directory, initialised (`initStore`): it becomes `DORIC_STORAGE_PATH`. */
+  readonly storagePath: string;
   /**
    * The bundle processes' further `DORIC_*` variables, such as
    * `DORIC_CREDENTIAL_KEY`; an `undefined` value is left out. None by default.
@@ -135,14 +136,14 @@ const assertPlatformBoot = async (platform: Platform): Promise<void> => {
 
 /**
  * Boots the platform as the host does (`startHostPlatform`), over the staged
- * `dist/bundles`, with a composition of `postgres`, `core`, `host-config` and
+ * `dist/bundles`, with a composition of `sqlite`, `core`, `host-config` and
  * the four model providers (`host-config/v1` required), on a free port of 127.0.0.1. The host's start
  * hooks run, so `host-config` has activated the stored configuration.
  * Rejects as the host's boot does (a `BundleRecoveryError`, a failing start
  * hook), with nothing left running.
  */
 export const startPlatform = async ({
-  database,
+  storagePath,
   environment = {},
 }: KernelOptions): Promise<KernelPlatform> => {
   const { platform } = await startHostPlatform({
@@ -152,10 +153,7 @@ export const startPlatform = async ({
     composition: {
       core: 'core',
       enabled: [...composed],
-      providers: {
-        'storage.backend/v1': testFoundationId,
-        'secrets.backend/v1': testFoundationId,
-      },
+      providers: { 'storage/v2': testFoundationId },
     },
     required: { contracts: ['host-config/v1'], bundles: [] },
     publicAddress: '127.0.0.1:0',
@@ -164,7 +162,7 @@ export const startPlatform = async ({
     exit: () => undefined,
     env: bundleEnvironment({
       ...environment,
-      DORIC_DATABASE_URL: database.url,
+      DORIC_STORAGE_PATH: storagePath,
     }),
   });
 
@@ -405,16 +403,16 @@ export const startKernel = async (options: KernelOptions): Promise<Kernel> => {
 };
 
 /**
- * The platform over a database fixture (its `url`). The fixture stays the
- * caller's to close; the credential key is the fixed test key unless
- * `environment` says otherwise.
+ * The platform over an initialised store (its `path`, `freshStore`). The
+ * store stays the caller's to close; the credential key is the fixed test key
+ * unless `environment` says otherwise.
  */
 export const kernelOver = (
-  database: { readonly url: string },
+  store: { readonly path: string },
   environment: Readonly<Record<string, string | undefined>> = {
     DORIC_CREDENTIAL_KEY: credentialKey,
   },
-): Promise<Kernel> => startKernel({ database, environment });
+): Promise<Kernel> => startKernel({ storagePath: store.path, environment });
 
 /** The base environment of the instances: this process's, without `DORIC_*`. */
 export const baseEnvironment = (

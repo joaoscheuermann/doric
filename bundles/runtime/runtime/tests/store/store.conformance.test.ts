@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 
+import { create, type JsonObject } from '@bufbuild/protobuf';
 import { isContractError } from 'bundle/contracts';
+import { EventSinkServiceAppendRequestSchema } from 'bundle/contracts/gen/doric/events/v1/events_pb.js';
 
 import type { Thread, ThreadEvent } from '../../src/contracts/model.js';
 import { createdKey, threadEventsStream } from '../../src/contracts/storage.js';
-import { onEventAppended } from '../../src/host/appends.js';
+import { appendThreadEvent } from '../../src/host/appends.js';
 import { createNotices } from '../../src/host/domain/notices.js';
 import type { RuntimeStores } from '../../src/host/store/index.js';
 import { testExecution } from '../support/execution.js';
@@ -618,11 +620,10 @@ storeTest(
 );
 
 storeTest(
-  'publishes an event another bundle appended to an idle Thread the moment the core reports it',
+  'publishes an event another bundle appended to an idle Thread the moment its row reaches the sink',
   async ({ projects, backend }) => {
     // The live path: a watcher of the runtime's notices, the store publishing
-    // into them, and the handler the runtime registers for the core's
-    // `onEventAppendedHook`.
+    // into them, and runtime's `EventSinkService` handler (S84).
     const notices = createNotices({ error: () => undefined });
     const watched: ThreadEvent[] = [];
     notices.watch((notice) => {
@@ -631,7 +632,7 @@ storeTest(
     const threadStore = stores(backend.storage, {
       publish: notices.publisher.event,
     }).threads;
-    const appended = onEventAppended(threadStore);
+    const append = appendThreadEvent(backend.storage, threadStore);
     const { project } = await projects.create('Idle', snapshot(), 'blue');
     const { thread } = await threadStore.create(
       project.id,
@@ -660,17 +661,19 @@ storeTest(
       },
     });
 
-    // Two rows land as `events/v1.append` writes them, the Thread idle.
-    await backend.storage.commit({
-      append: [{ stream, events: [external('first-1')] }],
+    // Two rows reach the sink as `events/v1.Append` hands them over, the
+    // Thread idle; a row of another stream is refused and appends nothing.
+    const row = (stream: string, value: object) =>
+      create(EventSinkServiceAppendRequestSchema, {
+        stream,
+        type: 'artifacts.created/v1',
+        row: value as JsonObject,
+      });
+    await append(row(stream, external('first-1')));
+    await append(row(stream, external('second-2')));
+    await assert.rejects(append(row('other.stream/x', external('x-3'))), {
+      code: 'invalid_input',
     });
-    await backend.storage.commit({
-      append: [{ stream, events: [external('second-2')] }],
-    });
-    // The core reports each append; the reports may arrive late or twice.
-    await appended({ stream, type: 'artifacts.created/v1' });
-    await appended({ stream, type: 'artifacts.created/v1' });
-    await appended({ stream: 'other.stream/x', type: 'other.event/v1' });
 
     assert.deepEqual(
       watched.map((event) => [event.sequence, event.type]),
@@ -679,7 +682,7 @@ storeTest(
         [3, 'artifacts.created/v1'],
       ],
     );
-    // No runtime write reached the stream: the rows are the bundle's own.
+    // One commit per row, nothing else: the stream holds the two rows.
     const page = await backend.storage.read({
       stream,
       afterSequence: 0,

@@ -33,6 +33,7 @@ const RUNTIME_SERVICES = [
   'doric.runtime.workspace.v1.WorkspaceService',
   'doric.executor.session.v1.SessionService',
   'doric.hooks.v1.HookHandlerService',
+  'doric.events.v1.EventSinkService',
 ];
 
 /** One entry of `readStaticServices` (`bundle`'s build CLI). */

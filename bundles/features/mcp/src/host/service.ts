@@ -19,6 +19,7 @@ import {
   OnProjectReadyHookInputSchema,
   OnPromptStartedHookInputSchema,
 } from 'runtime/contracts/gen/doric/runtime/hooks/v1/hooks_pb.js';
+import { jsonStorage, openStorage } from 'storage';
 
 import type { McpService } from '../contracts/gen/doric/mcp/v1/mcp_pb.js';
 import {
@@ -35,7 +36,8 @@ import {
   projectOf,
 } from './operations.js';
 import { routedMcpPorts, watchProjectDeletions } from './routed.js';
-import { createServerStore, serverType } from './store.js';
+import { createServerStore } from './store.js';
+import { mcpCodecs, mcpStorageFiles } from './store-codecs.js';
 import { type StreamSink, streamOf } from './stream.js';
 
 /** One `Watch` item: the Project's whole list. */
@@ -64,8 +66,8 @@ export interface McpHost {
   readonly hooks: HookHandlers;
   /**
    * In order, steps 1–3 rejecting `activate` on failure (the services then stay `unavailable`):
-   * 1. `routedMcpPorts(context, tools)`; `storage.defineType(serverType)`, then `await storage.settled()`
-   *    (`registration_conflict`, `invalid_input`, `not_owner` reject);
+   * 1. `openStorage(context, mcpStorageFiles)`, one `storage/v2.Register` (its refusal rejects with its code), then
+   *    `routedMcpPorts(context, tools, jsonStorage(storage, mcpCodecs))`;
    * 2. `context.registrations.track(SecretsService, c => c.registerKind({credentialKindDefinition: MCP_TOKEN}))`
    *    (`duplicate_credential_kind` rejects);
    * 3. `hooks.register` of `OnPromptStartedHookInputSchema` → `promptStarted`, `OnProjectClosingHookInputSchema` →
@@ -177,9 +179,11 @@ export const createMcpHost = (): McpHost => {
     tools,
     hooks,
     activate: async (context) => {
-      const { ports, storage } = routedMcpPorts(context, tools);
-      storage.defineType(serverType);
-      await storage.settled();
+      const { ports } = routedMcpPorts(
+        context,
+        tools,
+        jsonStorage(await openStorage(context, mcpStorageFiles), mcpCodecs),
+      );
 
       await context.registrations.track(SecretsService, async (client) => {
         try {

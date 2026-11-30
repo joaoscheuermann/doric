@@ -26,9 +26,14 @@ import {
   type SettingsEntry,
   SettingsService,
 } from 'bundle/contracts/gen/doric/settings/v1/settings_pb.js';
-import { createMemoryStore } from 'storage/memory';
 
-import { type RoutedCore, serveCore, testMessages } from '../support/router.js';
+import { coreStorageFiles } from '../../src/host/storage-codecs.js';
+import {
+  createCoreStore,
+  type RoutedCore,
+  serveCore,
+  testMessages,
+} from '../support/router.js';
 
 const types = testMessages();
 
@@ -143,7 +148,10 @@ void test("a space never written answers the message's proto defaults at revisio
       },
     );
 
-    await rejectsWith(settings.get({ id: 'notes.strict/v1' }), 'settings_missing');
+    await rejectsWith(
+      settings.get({ id: 'notes.strict/v1' }),
+      'settings_missing',
+    );
     await rejectsWith(
       settings.entry({ id: 'notes.strict/v1' }),
       'settings_missing',
@@ -202,7 +210,7 @@ void test('each Set adds one to the space revision and to the global generation'
 });
 
 void test('a written space survives a restart, stored as the JSON of its message with default fields emitted', async () => {
-  const store = createMemoryStore();
+  const store = createCoreStore();
   const before = await served({ store, now: () => at });
   let written: ReturnType<typeof plain>;
 
@@ -236,9 +244,10 @@ void test('a written space survives a restart, stored as the JSON of its message
     );
 
     // The row core wrote: `theme` holds its default and is still written.
-    const row = await after
-      .storage('doric', 0)
-      .get({ type: 'core.settings/v1', id: 'notes.prefs/v1' });
+    const row = await (await after.stored()).get({
+      type: 'core.settings/v1',
+      id: 'notes.prefs/v1',
+    });
 
     assert.deepEqual(row?.value, {
       value: { theme: '', size: 2 },
@@ -259,7 +268,7 @@ void test('a written space survives a restart, stored as the JSON of its message
 });
 
 void test('a stored row with a field the message lacks is read as the message (1.x rows)', async () => {
-  const store = createMemoryStore();
+  const store = createCoreStore();
   const before = await served({ store });
 
   try {
@@ -269,7 +278,7 @@ void test('a stored row with a field the message lacks is read as the message (1
       id: 'notes.prefs/v1',
       value: prefs({ theme: 'a' }),
     });
-    await before.storage('doric', 0).commit({
+    await (await before.stored()).commit({
       expect: [{ type: 'core.settings/v1', id: 'notes.prefs/v1', revision: 1 }],
       put: [
         {
@@ -346,7 +355,7 @@ void test('an expected revision that does not match refuses the write with setti
   }
 });
 
-void test("a value its rules refuse, or an Any of another message, is invalid_input and changes nothing", async () => {
+void test('a value its rules refuse, or an Any of another message, is invalid_input and changes nothing', async () => {
   const core = await served();
 
   try {
@@ -386,7 +395,10 @@ void test('spaces are registered by the bundle their namespace names, once, from
   try {
     const settings = core.client(SettingsService, 'notes');
 
-    await rejectsWith(settings.get({ id: 'notes.prefs/v1' }), 'unknown_settings');
+    await rejectsWith(
+      settings.get({ id: 'notes.prefs/v1' }),
+      'unknown_settings',
+    );
     await rejectsWith(
       settings.set({ id: 'notes.prefs/v1', value: prefs({}) }),
       'unknown_settings',
@@ -547,9 +559,7 @@ void test("after Unregister the space is unknown_settings; an unknown id or anot
     });
 
     await settings.unregister({ registrationId: 'never-answered' });
-    await core
-      .client(SettingsService, 'other')
-      .unregister({ registrationId });
+    await core.client(SettingsService, 'other').unregister({ registrationId });
 
     assert.deepEqual(
       jsonOf((await settings.get({ id: 'notes.prefs/v1' })).value),
@@ -557,7 +567,10 @@ void test("after Unregister the space is unknown_settings; an unknown id or anot
     );
 
     await settings.unregister({ registrationId });
-    await rejectsWith(settings.get({ id: 'notes.prefs/v1' }), 'unknown_settings');
+    await rejectsWith(
+      settings.get({ id: 'notes.prefs/v1' }),
+      'unknown_settings',
+    );
 
     // Forgotten: a second Unregister is a no-op too.
     await settings.unregister({ registrationId });
@@ -566,28 +579,38 @@ void test("after Unregister the space is unknown_settings; an unknown id or anot
   }
 });
 
-void test("activation reaches no backend; the first settings call defines core's types, declared on first use", async () => {
+void test('activation makes no storage call; the first settings call opens storage/v2 once, with one Register', async () => {
   const core = await served();
 
   try {
-    assert.deepEqual([...core.backendCalls], []);
+    assert.deepEqual([...core.storageCalls], []);
 
     const settings = await registered(core);
 
-    await settings.get({ id: 'notes.prefs/v1' });
-    assert.ok(core.store.types.has('core.settings/v1'));
+    assert.deepEqual([...core.storageCalls], ['register']);
 
+    await settings.get({ id: 'notes.prefs/v1' });
     await settings.set({
       id: 'notes.prefs/v1',
       value: prefs({ theme: 'light' }),
     });
-    assert.ok(core.store.types.has('core.settings-generation/v1'));
 
-    // `core.settings/v1` is core's: another bundle does not read its rows.
+    assert.deepEqual(
+      core.storageCalls.filter((name) => name === 'register'),
+      ['register'],
+    );
+    const row = await (await core.stored()).get({
+      type: 'core.settings/v1',
+      id: 'notes.prefs/v1',
+    });
+
+    assert.deepEqual((row?.value as { value?: unknown } | undefined)?.value, {
+      theme: 'light',
+    });
+
+    // `core.settings/v1` is core's: another bundle cannot declare it.
     await assert.rejects(
-      core
-        .storage('notes')
-        .get({ type: 'core.settings/v1', id: 'notes.prefs/v1' }),
+      (await core.engine()).storage('notes', coreStorageFiles),
       { code: 'not_owner' },
     );
   } finally {
@@ -642,7 +665,7 @@ void test("spaces follow the router's stamp: each generation registers its own; 
 });
 
 void test('an InstanceGone disposes the spaces that instance registered; their entries stay', async () => {
-  const store = createMemoryStore();
+  const store = createCoreStore();
   const core = await served({ store });
 
   try {
@@ -655,9 +678,15 @@ void test('an InstanceGone disposes the spaces that instance registered; their e
 
     core.instanceGone({ bundleId: 'notes', generation: 1 });
 
-    await rejectsWith(settings.get({ id: 'notes.prefs/v1' }), 'unknown_settings');
+    await rejectsWith(
+      settings.get({ id: 'notes.prefs/v1' }),
+      'unknown_settings',
+    );
 
-    await settings.register({ id: 'notes.prefs/v1', messageType: 'notes.Prefs' });
+    await settings.register({
+      id: 'notes.prefs/v1',
+      messageType: 'notes.Prefs',
+    });
     assert.deepEqual(
       jsonOf((await settings.get({ id: 'notes.prefs/v1' })).value),
       { theme: 'light' },

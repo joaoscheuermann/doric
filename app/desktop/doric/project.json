@@ -99,10 +99,7 @@
         ],
         "parallel": false
       },
-      "dependsOn": [
-        "^build",
-        { "projects": "bundle-postgres", "target": "build" }
-      ]
+      "dependsOn": ["^build"]
     }
   }
 }

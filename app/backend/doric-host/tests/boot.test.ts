@@ -17,13 +17,17 @@ import {
   toJson,
 } from '@bufbuild/protobuf';
 import { CatalogService } from 'bundle/contracts/gen/doric/platform/catalog/v1/catalog_pb.js';
-
-import { ApiError, callApi, openStream } from './helpers/api.js';
+import { KvService } from 'bundle/contracts/gen/doric/storage/kv/v1/kv_pb.js';
+import { StorageService } from 'bundle/contracts/gen/doric/storage/v2/storage_pb.js';
 import {
-  freshDatabase,
-  type LogLine,
-  startHostProcess,
-} from './helpers/host.js';
+  type DoricCaller,
+  hostHeartbeatKey,
+  readPlatformKeys,
+} from 'bundle/platform';
+
+import { openEngineSession } from '../src/storage/engine-session.js';
+import { ApiError, callApi, openStream } from './helpers/api.js';
+import { freshStore, type LogLine, startHostProcess } from './helpers/host.js';
 import {
   bundlePid,
   childProcesses,
@@ -51,15 +55,11 @@ const apiServices = [
   'doric.api.threads.v1.ThreadsService',
 ];
 
-const connectionString = process.env.DORIC_TEST_DATABASE_URL;
-const databaseCase = connectionString === undefined;
-
 const startup = (lines: readonly LogLine[]) =>
   lines.filter(({ component }) => component === 'startup');
 
 /** The start-step lines each bundle logs from its `onHostStartHook`, in its order. */
 const startSteps: Readonly<Record<string, readonly string[]>> = {
-  postgres: ['Initializing PostgreSQL client', 'PostgreSQL client initialized'],
   core: ['Activating stored credentials'],
   'host-config': [
     'Activating Doric configuration',
@@ -124,14 +124,25 @@ const startStepRequires = async (): Promise<
 const fatalStage = (lines: readonly LogLine[]) =>
   lines.find(({ msg }) => msg === 'Doric failed to start')?.stage;
 
+/** Runs `use` over an engine session of the store at `storagePath`, as `doric`. */
+const withSession = async <T>(
+  storagePath: string,
+  use: (doric: DoricCaller) => Promise<T>,
+): Promise<T> => {
+  const session = await openEngineSession({ bundlesPath, storagePath });
+  try {
+    return await use(session.doric);
+  } finally {
+    await session.close();
+  }
+};
+
 void test('boots through every startup stage in order and serves the public API', {
-  skip: databaseCase,
   timeout: 120_000,
 }, async () => {
-  assert.ok(connectionString);
-  const database = await freshDatabase(connectionString);
+  const store = await freshStore();
   try {
-    const host = await startHostProcess({ DORIC_DATABASE_URL: database.url });
+    const host = await startHostProcess({ DORIC_STORAGE_PATH: store.path });
     try {
       const lines = await host.lines();
 
@@ -251,14 +262,14 @@ void test('boots through every startup stage in order and serves the public API'
         ['Reconciling persisted projects and threads', 'Workspace reconciled'],
       );
 
-      // The configuration the boot activated is the one the public API serves.
+      // The configuration the boot activated is the one the public API serves:
+      // on a fresh store the never-written space, `defaultConfig` at revision
+      // 0, which Connect JSON leaves out.
       const config = await callApi<{
         doricConfiguration?: { revision?: number };
       }>(host.url, 'doric.api.config.v1.ConfigService/GetConfig');
-      assert.equal(
-        config.doricConfiguration?.revision,
-        line('Doric configuration activated')?.configRevision,
-      );
+      assert.equal(line('Doric configuration activated')?.configRevision, 0);
+      assert.equal(config.doricConfiguration?.revision ?? 0, 0);
       const projects = await callApi<{ items?: unknown[] }>(
         host.url,
         'doric.api.projects.v1.ProjectsService/ListProjects',
@@ -270,50 +281,102 @@ void test('boots through every startup stage in order and serves the public API'
       await host.close();
     }
   } finally {
-    await database.close();
+    await store.close();
   }
 });
 
-void test('a missing database URL fails the boot at database_client', {
+void test('a store without the layout marker fails the boot in Bundle recovery mode: storage is not migrated', {
   timeout: 120_000,
 }, async () => {
-  const host = await startHostProcess({});
+  const host = await startHostProcess({}, { init: false });
   try {
     assert.equal(await host.exited, 1);
     const lines = await host.lines();
-    // The storage identity is the boot's first read of the database.
-    assert.equal(fatalStage(lines), 'database_client');
+    // The platform's keys are read after the backends tier (F7: no
+    // `database_client` stage on `platformKeys`).
+    const recovery = lines.find(({ msg }) => msg === 'Bundle recovery mode');
+    assert.equal(
+      recovery?.reason,
+      'Storage is not migrated: run storage-migrate.mjs',
+    );
+    assert.ok(!startup(lines).some(({ msg }) => msg === 'Doric listening'));
   } finally {
     await host.close();
   }
 });
 
-void test('legacy Project rows the stage-7 migration never moved fail the boot at database_client', {
-  skip: databaseCase,
+void test("on an initialised store doric.catalog/v1.Get answers init's identity, and the public listener serves neither storage.kv/v1 nor storage/v2", {
   timeout: 120_000,
 }, async () => {
-  assert.ok(connectionString);
-  const database = await freshDatabase(connectionString, {
-    // Without stage 7 and the drop, the legacy tables stay and keep the row.
-    skip: (migration) =>
-      migration.endsWith('_runtime_documents') ||
-      migration.endsWith('_drop_legacy_runtime_tables'),
-  });
+  const store = await freshStore();
   try {
-    await database.query(
-      `INSERT INTO "project" ("id", "name", "state", "config_revision", "config_snapshot", "created_at", "updated_at")
-       VALUES ($1, 'Legacy', 'READY', 1, '{}'::jsonb, now(), now())`,
-      ['018f47d2-e3b1-7b4f-8b2c-1f5a7fdf1600'],
+    const identity = await withSession(store.path, (doric) =>
+      readPlatformKeys(doric),
     );
-    const host = await startHostProcess({ DORIC_DATABASE_URL: database.url });
+    const host = await startHostProcess({ DORIC_STORAGE_PATH: store.path });
     try {
-      assert.equal(await host.exited, 1);
-      assert.equal(fatalStage(await host.lines()), 'database_client');
+      const { catalogSnapshot } = await callMethod(
+        host.url,
+        CatalogService.method.get,
+        {},
+      );
+      assert.equal(catalogSnapshot?.storage?.hostId, identity.hostId);
+      assert.equal(
+        catalogSnapshot?.storage?.storageGeneration,
+        identity.storageGeneration,
+      );
+
+      for (const procedure of [
+        procedureOf(KvService.method.get),
+        procedureOf(StorageService.method.get),
+      ]) {
+        await assert.rejects(
+          openStream(host.url, procedure, {}).then((stream) => stream.next()),
+          (error: unknown) => {
+            assert.ok(error instanceof ApiError, String(error));
+            assert.equal(error.code, 'unimplemented', procedure);
+            return true;
+          },
+        );
+      }
     } finally {
       await host.close();
     }
   } finally {
-    await database.close();
+    await store.close();
+  }
+});
+
+void test('after SIGTERM the store holds no heartbeat, and the marker and the identity remain', {
+  timeout: 120_000,
+}, async () => {
+  const store = await freshStore();
+  try {
+    const before = await withSession(store.path, (doric) =>
+      readPlatformKeys(doric),
+    );
+    const host = await startHostProcess({ DORIC_STORAGE_PATH: store.path });
+    try {
+      assert.equal(await host.stop(), 0);
+    } finally {
+      await host.close();
+    }
+
+    await withSession(store.path, async (doric) => {
+      assert.deepEqual(await readPlatformKeys(doric), before);
+      const values: (Uint8Array | undefined)[] = [];
+      for await (const { value } of doric
+        .client(KvService)
+        .get({ keys: [hostHeartbeatKey] }))
+        values.push(value);
+      assert.deepEqual(
+        values.filter((value) => value !== undefined),
+        [],
+        'no doric/("meta", "host") key',
+      );
+    });
+  } finally {
+    await store.close();
   }
 });
 
@@ -335,10 +398,7 @@ void test('a composition without default fails the boot at bundle_load with Bund
         enabled: composition.enabled.filter((id) => id !== 'default'),
       }),
     );
-    const host = await startHostProcess({
-      DORIC_DATABASE_URL: 'postgresql://unused.invalid/doric',
-      DORIC_COMPOSITION: path,
-    });
+    const host = await startHostProcess({ DORIC_COMPOSITION: path });
     try {
       assert.equal(await host.exited, 1);
       const lines = await host.lines();
@@ -360,13 +420,11 @@ void test('a composition without default fails the boot at bundle_load with Bund
 });
 
 void test('SIGTERM runs the shutdown and exits 0 with no bundle process left', {
-  skip: databaseCase,
   timeout: 120_000,
 }, async () => {
-  assert.ok(connectionString);
-  const database = await freshDatabase(connectionString);
+  const store = await freshStore();
   try {
-    const host = await startHostProcess({ DORIC_DATABASE_URL: database.url });
+    const host = await startHostProcess({ DORIC_STORAGE_PATH: store.path });
     try {
       assert.ok(host.child.pid);
       const running = await childProcesses(host.child.pid);
@@ -394,18 +452,16 @@ void test('SIGTERM runs the shutdown and exits 0 with no bundle process left', {
       await host.close();
     }
   } finally {
-    await database.close();
+    await store.close();
   }
 });
 
 void test('ps shows one process per scheduled host part and none for a client-only bundle', {
-  skip: databaseCase,
   timeout: 120_000,
 }, async () => {
-  assert.ok(connectionString);
-  const database = await freshDatabase(connectionString);
+  const store = await freshStore();
   try {
-    const host = await startHostProcess({ DORIC_DATABASE_URL: database.url });
+    const host = await startHostProcess({ DORIC_STORAGE_PATH: store.path });
     try {
       assert.ok(host.child.pid);
       const spawned = await spawnedBundles(
@@ -421,7 +477,7 @@ void test('ps shows one process per scheduled host part and none for a client-on
       await host.close();
     }
   } finally {
-    await database.close();
+    await store.close();
   }
 });
 
@@ -542,13 +598,11 @@ const settledPid = async (
 };
 
 void test("Distribution on the public listener lists every staged bundle, and ReadArtifact answers the staged bytes of chat's client/index.js", {
-  skip: databaseCase,
   timeout: 120_000,
 }, async () => {
-  assert.ok(connectionString);
-  const database = await freshDatabase(connectionString);
+  const store = await freshStore();
   try {
-    const host = await startHostProcess({ DORIC_DATABASE_URL: database.url });
+    const host = await startHostProcess({ DORIC_STORAGE_PATH: store.path });
     try {
       const distribution = await callMethod(
         host.url,
@@ -586,16 +640,14 @@ void test("Distribution on the public listener lists every staged bundle, and Re
       await host.close();
     }
   } finally {
-    await database.close();
+    await store.close();
   }
 });
 
 void test('Disable of usage writes composition.overrides.json and stops it, ResetComposition brings it back, and a boot over the overrides starts it disabled', {
-  skip: databaseCase,
   timeout: 240_000,
 }, async () => {
-  assert.ok(connectionString);
-  const database = await freshDatabase(connectionString);
+  const store = await freshStore();
   // The shipped composition, copied so its overrides are written beside the
   // copy and never beside `app/backend/doric-host/composition.json`.
   const directory = await mkdtemp(
@@ -604,7 +656,7 @@ void test('Disable of usage writes composition.overrides.json and stops it, Rese
   const compositionPath = resolve(directory, 'composition.json');
   const overridesPath = join(directory, 'composition.overrides.json');
   const environment = {
-    DORIC_DATABASE_URL: database.url,
+    DORIC_STORAGE_PATH: store.path,
     DORIC_COMPOSITION: compositionPath,
   };
 
@@ -682,6 +734,6 @@ void test('Disable of usage writes composition.overrides.json and stops it, Rese
     }
   } finally {
     await rm(directory, { recursive: true, force: true });
-    await database.close();
+    await store.close();
   }
 });

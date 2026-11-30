@@ -1,12 +1,12 @@
 // The credential host-start step (S41c): `core` registers, in process and
 // as its own instance, a handler of `doric.app.hooks/v1` `onHostStartHook`
 // (a sequence). When the platform (`doric`) runs that hook through
-// `hooks/v1.Run`, the handler connects the storage backend, enters the
-// `credential_activation` startup stage, logs "Activating stored
+// `hooks/v1.Run`, the handler opens `storage/v2` (one `Register`, S84),
+// enters the `credential_activation` startup stage, logs "Activating stored
 // credentials" and loads the stored credentials, and any step's failure
 // fails the run (so the host's start), as today's `activateCredentials`
 // does. The platform's boot and `doric.startup/v1` come with S61; here
-// `doric.startup/v1` is the fake of `serveCore`.
+// `doric.startup/v1` is the fake of `serveCore`, and storage a test engine.
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -70,15 +70,18 @@ const rejectsWith = async (promise: Promise<unknown>, code: string) => {
   });
 };
 
-void test("doric's Run of onHostStartHook connects storage, enters credential_activation, logs, then loads the credentials once", async () => {
+void test("doric's Run of onHostStartHook opens storage/v2, enters credential_activation, logs, then loads the credentials once", async () => {
   await withCore(async (core) => {
+    // Activation made no storage call.
+    assert.deepEqual(core.storageCalls, []);
+
     await runHostStart(core);
 
     assert.deepEqual(core.timeline, [
-      'storage.backend:connect',
+      'storage:register',
       'startup:Stage:credential_activation',
       'startup:Log:Activating stored credentials',
-      'secrets.backend:list',
+      'storage:query',
     ]);
 
     const [log] = core.startupLogs;
@@ -89,14 +92,39 @@ void test("doric's Run of onHostStartHook connects storage, enters credential_ac
     assert.deepEqual(log?.fields, {});
 
     // The credentials are loaded: a later secrets call reads the cache and
-    // makes no second backend list.
+    // makes no second query, and storage is not registered again.
     const { credentials } = await core.client(SecretsService, 'doric').list({});
 
     assert.deepEqual(
       credentials.map(({ id }) => id),
       [STORED.id],
     );
-    assert.deepEqual(core.secretsBackendCalls, ['list']);
+    assert.deepEqual(core.storageCalls, ['register', 'query']);
+  });
+});
+
+void test('a refused Register fails the Run with its code before credential_activation', async () => {
+  await withCore(async (core) => {
+    core.failStorage.set(
+      'register',
+      new ContractError('not_owner', 'The type belongs to another namespace.'),
+    );
+
+    await rejectsWith(runHostStart(core), 'not_owner');
+
+    assert.deepEqual(core.startup, []);
+    assert.deepEqual(core.storageCalls, ['register']);
+
+    // The failed open is not kept: the next call registers again.
+    core.failStorage.delete('register');
+
+    const { credentials } = await core.client(SecretsService, 'doric').list({});
+
+    assert.deepEqual(
+      credentials.map(({ id }) => id),
+      [STORED.id],
+    );
+    assert.deepEqual(core.storageCalls, ['register', 'register', 'query']);
   });
 });
 
@@ -110,21 +138,21 @@ void test('a failing Stage fails the Run with its code, and no credential load f
     await rejectsWith(runHostStart(core), 'unavailable');
 
     assert.deepEqual(core.startup, ['Stage:credential_activation']);
-    assert.deepEqual(core.secretsBackendCalls, []);
+    assert.deepEqual(core.storageCalls, ['register']);
   });
 });
 
 void test('a failing credential load fails the Run with its code; the next secrets call loads again', async () => {
   await withCore(async (core) => {
-    core.failSecretsList = new ContractError(
-      'credential_key_required',
-      'DORIC_CREDENTIAL_KEY is required while a stored credential holds a secret.',
+    core.failStorage.set(
+      'query',
+      new ContractError('unavailable', 'The engine is restarting.'),
     );
 
-    await rejectsWith(runHostStart(core), 'credential_key_required');
-    assert.deepEqual(core.secretsBackendCalls, ['list']);
+    await rejectsWith(runHostStart(core), 'unavailable');
+    assert.deepEqual(core.storageCalls, ['register', 'query']);
 
-    core.failSecretsList = undefined;
+    core.failStorage.delete('query');
 
     const { credentials } = await core.client(SecretsService, 'doric').list({});
 
@@ -132,6 +160,6 @@ void test('a failing credential load fails the Run with its code; the next secre
       credentials.map(({ id }) => id),
       [STORED.id],
     );
-    assert.deepEqual(core.secretsBackendCalls, ['list', 'list']);
+    assert.deepEqual(core.storageCalls, ['register', 'query', 'query']);
   });
 });

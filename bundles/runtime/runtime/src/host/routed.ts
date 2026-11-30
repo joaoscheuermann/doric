@@ -15,14 +15,13 @@ import {
   SecretSchema,
   SecretsService,
 } from 'bundle/contracts/gen/doric/secrets/v1/secrets_pb.js';
-import { StorageService } from 'bundle/contracts/gen/doric/storage/v1/storage_pb.js';
 import type { HostContext } from 'bundle/host';
 import { doricConfigurationSchema } from 'host-config/contracts';
 import {
   DoricConfigurationSchema,
   HostConfigService,
 } from 'host-config/contracts/gen/doric/host_config/v1/host_config_pb.js';
-import { type StorageClient, storageClient } from 'storage/rpc';
+import { type JsonStorage, jsonStorage, openStorage } from 'storage';
 
 import { threadEventSink } from '../contracts/events.js';
 import {
@@ -38,7 +37,7 @@ import type { RuntimePorts } from './ports.js';
 import { routedSandbox } from './routed-sandbox.js';
 import { decode, encode } from './rpc/codec.js';
 import { routed } from './rpc/errors.js';
-import { runtimeStorageTypes } from './store/index.js';
+import { runtimeCodecs, runtimeStorageFiles } from './store/codecs.js';
 
 /** The contract runtime's observe hooks belong to. */
 const RUNTIME_HOOKS = 'runtime.hooks/v1';
@@ -78,7 +77,7 @@ const secretOf = (secret: SecretMessage) =>
  */
 export const routedPorts = (
   context: Pick<HostContext, 'services' | 'log' | 'registrations'>,
-  storage: StorageClient,
+  storage: JsonStorage,
   hooks: RuntimePorts['hooks'],
   executor: RuntimePorts['executor'],
 ): RuntimePorts => {
@@ -243,26 +242,24 @@ export const routedRuntimeHooks = (
 };
 
 /**
- * runtime's registrations over the router, each tracked for replay:
- * 1. `storage/v1.DefineType` for each of `runtimeStorageTypes`, through
- *    `storageClient(use(StorageService), {registrations})`, which is the
- *    answered `storage`;
+ * runtime's registrations over the router:
+ * 1. `storage/v2.Register` of `runtimeStorageFiles`, once
+ *    (`openStorage(context, runtimeStorageFiles)`); the answered `storage`
+ *    is `jsonStorage` over that client with `runtimeCodecs`;
  * 2. `events/v1.Register{type: 'runtime.prompt-finished/v1', messageType:
- *    PromptFinishedSchema.typeName}`;
+ *    PromptFinishedSchema.typeName}`, tracked for replay;
  * 3. `events/v1.Sink{scopeKeys: ['projectId','threadId','promptId'], stream:
  *    'runtime.thread.events/{threadId}', scopeDescription: 'a project, a
- *    Thread and a prompt'}` (today's `threadEventSink`).
- * Resolves once all settled and `storage.settled()` resolved. Rejects with
- * the first refusal, so `activate` fails as today on a refused type.
+ *    Thread and a prompt'}` (today's `threadEventSink`), tracked for replay;
+ *    its rows reach runtime's `EventSinkService`.
+ * Resolves once all three settled. Rejects with the first refusal, so
+ * `activate` fails on a refused `Register` with its code.
  */
 export const routedRegistrations = async (
   context: Pick<HostContext, 'services' | 'registrations'>,
-): Promise<{ readonly storage: StorageClient }> => {
-  const storage = storageClient(context.services.use(StorageService), {
-    registrations: context.registrations,
-  });
-  for (const type of runtimeStorageTypes) storage.defineType(type);
-  await Promise.all([
+): Promise<{ readonly storage: JsonStorage }> => {
+  const [opened] = await Promise.all([
+    openStorage(context, runtimeStorageFiles),
     context.registrations.track(EventsService, (client) =>
       routed(() =>
         client.register({
@@ -280,8 +277,7 @@ export const routedRegistrations = async (
         }),
       ),
     ),
-    storage.settled(),
   ]);
 
-  return { storage };
+  return { storage: jsonStorage(opened, runtimeCodecs) };
 };

@@ -1,7 +1,7 @@
 {
   "manifestVersion": 1,
   "id": "runtime",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "engines": {
     "doric": "^1.0.0"
   },
@@ -24,10 +24,9 @@
     "executor.session/v1@1.0.0"
   ],
   "requires": [
-    "storage/v1@^1.1.0",
-    "events/v1@^1.0.0",
+    "storage/v2@^2.0.0",
+    "events/v1@^1.2.0",
     "hooks/v1@^1.0.0",
-    "core.event-hooks/v1@^1.0.0",
     "log/v1@^1.0.0",
     "secrets/v1@^1.0.0",
     "models/v1@^1.0.0",

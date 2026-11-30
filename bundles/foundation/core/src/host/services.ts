@@ -1,13 +1,11 @@
 // `core`'s data services over the router (spec
-// `docs/designs/grpc-processes.md`, section 17, "Storage until phase 4"):
-// `storage/v1`, `settings/v1`, `secrets/v1` and `events/v1`, served as
-// generated services over `storage.backend/v1` and `secrets.backend/v1`.
-// Written beside the kernel entry (`./index.ts`), which the running host
-// keeps until slice S62; S41's `main.ts` lists these services in
+// `docs/designs/grpc-processes.md`): `settings/v1`, `secrets/v1`,
+// `events/v1` and the rest, served as generated services; settings and
+// credentials are stored through `storage/v2` (S84), and an event's row goes
+// to the sink's `EventSinkService`. S41's `main.ts` lists these services in
 // `runBundle`.
 
 import { create, type DescMethod, type Registry } from '@bufbuild/protobuf';
-import { anyPack } from '@bufbuild/protobuf/wkt';
 import {
   ConnectError,
   createContextValues,
@@ -35,25 +33,19 @@ import {
 } from 'bundle/contracts/gen/doric/secrets/v1/secrets_pb.js';
 import { SettingsService } from 'bundle/contracts/gen/doric/settings/v1/settings_pb.js';
 import { SkillsService } from 'bundle/contracts/gen/doric/skills/v1/skills_pb.js';
-import { StorageService } from 'bundle/contracts/gen/doric/storage/v1/storage_pb.js';
 import { ToolsService } from 'bundle/contracts/gen/doric/tools/v1/tools_pb.js';
 import type {
-  BundleInstance,
   HostContext,
-  HostInstances,
   LogBatchContext,
   LogSink,
   ServiceEntries,
 } from 'bundle/host';
-import { createHopCall, type SchemaValidators } from 'bundle/runtime';
-import { serveStorage } from 'storage/rpc';
+import { createHopCall } from 'bundle/runtime';
 
-import { OnEventAppendedHookInputSchema } from '../contracts/gen/doric/core/event_hooks/v1/event_hooks_pb.js';
 import { createCoreState } from '../shared/state.js';
 import { type CoreBinding, createBinding } from './binding.js';
 import { createEventsService } from './events/service.js';
 import {
-  CORE_EVENT_HOOKS,
   createHooksService,
   DEFAULT_HOOK_DEADLINE_MS,
 } from './hooks/service.js';
@@ -62,12 +54,10 @@ import { createModelsService } from './models/service.js';
 import { createSecretsService } from './secrets/service.js';
 import { createSettingsService } from './settings/service.js';
 import { createSkillsService } from './skills/service.js';
-import { createStorageFacade } from './storage/facade.js';
 import { createToolsService } from './tools/service.js';
 
 /** The services `createCoreServices` answers, in this order. */
 export type CoreDataServices = readonly [
-  typeof StorageService,
   typeof SettingsService,
   typeof SecretsService,
   typeof EventsService,
@@ -90,7 +80,7 @@ export interface CoreServicesOptions {
    * from the messages here whose file has `(doric.platform.v1.hooks).id`
    * equal to the contract. Each hook is a message with
    * `(doric.platform.v1.hook)`, and its name, kind and order come from that
-   * option. `core.event-hooks/v1` is always known, whether or not it is here.
+   * option. `doric.app.hooks/v1` is always known, whether or not it is here.
    * Read at every call.
    *
    * A function is called at every call that reads types, so a registry
@@ -98,12 +88,6 @@ export interface CoreServicesOptions {
    * seen from then on; a `Registry` is read as before.
    */
   readonly types: Registry | (() => Registry);
-  /**
-   * Compiles a `storage/v1.DefineType` JSON Schema into the rebuilt
-   * definition's check, as `serveStorage` requires (`ajvValidators()` of
-   * `bundle/host`).
-   */
-  readonly validators: SchemaValidators;
   /** The clock of `settings/v1` write times (epoch ms); `Date.now` by default. */
   readonly now?: () => number;
   /**
@@ -117,7 +101,6 @@ export interface CoreServicesOptions {
 
 /** Each service of `CoreDataServices` by name, for `main.ts`'s static list. */
 export interface CoreImplementations {
-  readonly storage: ServiceImpl<typeof StorageService>;
   readonly settings: ServiceImpl<typeof SettingsService>;
   readonly secrets: ServiceImpl<typeof SecretsService>;
   readonly events: ServiceImpl<typeof EventsService>;
@@ -131,8 +114,8 @@ export interface CoreImplementations {
 /** `core`'s data services and the step that binds them to the instance. */
 export interface CoreServices {
   /**
-   * `[StorageService, …]`, `[SettingsService, …]`, `[SecretsService, …]`,
-   * `[EventsService, …]`, for `runBundle`'s or
+   * `[SettingsService, …]`, `[SecretsService, …]`, `[EventsService, …]`
+   * and the rest, for `runBundle`'s or
    * `createTestRouter().activate`'s `services`. Each RPC keeps today's
    * semantics and errors of the matching facade method. A `ContractError`
    * reaches the caller with its code, message and details; any other throw
@@ -155,7 +138,7 @@ export interface CoreServices {
    * (`RegistrationTable`). Every registration belongs to the router-stamped
    * calling instance. A bundle's newest instance serves its keys, and the
    * registration ends with `Unregister` or that instance's `InstanceGone`.
-   * Unlike `storage/v1`, `settings/v1` and `events/v1`, these three are not
+   * Unlike `settings/v1` and `events/v1`, these three are not
    * partitioned by generation: every caller sees the serving registration of
    * every key.
    *
@@ -179,12 +162,13 @@ export interface CoreServices {
   readonly implementations: CoreImplementations;
   /**
    * Binds the services to `context`, from `BundleDefinition.activate`. From
-   * then on they call `storage.backend/v1` through
-   * `storageBackendClient(context.services.use(StorageBackendService))`,
-   * `secrets.backend/v1` through `secretsBackendClient(...)`,
-   * `doric.catalog/v1.Get` for `provides` and active providers, and each
-   * registrant's `ReferenceSourceService` (with `target` naming the
-   * registering instance). Credentials load on the first secrets call.
+   * then on they store settings and credentials through `storage/v2`
+   * (`openStorage(context, coreStorageFiles)`, opened on first use and
+   * retried after a failed open), call `doric.catalog/v1.Get` for
+   * `provides` and active providers, each registrant's
+   * `ReferenceSourceService` (with `target` naming the registering
+   * instance), and the sink's `EventSinkService` for each appended event.
+   * Credentials load on the first secrets call.
    *
    * It also gives `context.instances.onGone` the registrations of all four
    * services, so an `InstanceGone` disposes every registration of that
@@ -192,29 +176,23 @@ export interface CoreServices {
    * it wrote stay. It also drops the instance's tools, skills, hook
    * definitions and hook handlers.
    *
-   * `core` defines `core.event-hooks/v1` as its own instance
-   * (`context.instance`), in process and with no I/O. From then on, each
-   * committed `events/v1.Append` runs `onEventAppendedHook` with
-   * `OnEventAppendedHookInput{stream, type}`, without awaiting it; its
-   * failure never reaches the `Append`.
-   *
    * `core` registers, as its own instance and in process, a handler of
    * `doric.app.hooks/v1` `onHostStartHook` (sequence). When the host's
    * `hooks/v1.Run` of that hook reaches it, the handler, under the run's
    * call:
-   * 1. `storage.backend/v1.Connect`;
+   * 1. opens `storage/v2` (`Register` of `coreStorageFiles`), so a refused
+   *    `Register` fails the start;
    * 2. `doric.startup/v1.Stage{name: 'credential_activation'}`;
    * 3. `doric.startup/v1.Log{level: 'info', message: 'Activating stored
    *    credentials', fields: {}}`;
    * 4. loads the stored credentials into `secrets/v1`'s cache (one
-   *    `secrets.backend/v1.List`, none when already loaded).
+   *    `byName` query of `core.credential/v1`, none when already loaded).
    * Any step's failure fails the handler with its `ContractError`, so the
    * run (a sequence) and the host's start fail, as today. Registering does
    * no I/O.
    *
-   * Does no I/O. No backend and no catalog is reached until the first RPC
-   * that needs one, and `core`'s own storage types (`core.settings/v1`,
-   * `core.settings-generation/v1`) are defined on the first settings call.
+   * Does no I/O. Neither storage nor the catalog is reached until the first
+   * RPC or hook run that needs one.
    * Throws a `TypeError` when called a second time. Otherwise never throws.
    */
   activate(context: HostContext): void;
@@ -259,41 +237,12 @@ export const createCoreServices = (
     return binding;
   };
 
-  // `serveStorage` subscribes before the context exists: its handlers are
-  // handed to `context.instances.onGone` by `activate`.
-  const goneHandlers = new Set<(instance: BundleInstance) => void>();
-  const instances: HostInstances = {
-    onGone: (handler) => {
-      goneHandlers.add(handler);
-
-      return () => {
-        goneHandlers.delete(handler);
-      };
-    },
-  };
-
-  const storage = createStorageFacade(bind);
-  const settings = createSettingsService(state, bind, storage, typesOf);
+  const settings = createSettingsService(state, bind, typesOf);
   const secrets = createSecretsService(state, bind);
   const events = createEventsService(
     bind,
-    storage,
     (call) => secrets.redactions(call),
     typesOf,
-    async (input, call) => {
-      // Detached from the Append call: its end must not cancel the hook.
-      const detached = Object.create(bind().own(call), {
-        signal: { value: new AbortController().signal, enumerable: true },
-      }) as typeof call;
-      await hooks.runOwn(Object.freeze(detached), {
-        contract: CORE_EVENT_HOOKS,
-        hook: 'onEventAppendedHook',
-        input: anyPack(
-          OnEventAppendedHookInputSchema,
-          create(OnEventAppendedHookInputSchema, input),
-        ),
-      });
-    },
   );
   const tools = createToolsService(bind);
   const skills = createSkillsService(bind);
@@ -305,10 +254,6 @@ export const createCoreServices = (
   const log = createLogService(bind, (call) => secrets.redactions(call));
   const models = createModelsService(bind, secrets);
   const implementations: CoreImplementations = {
-    storage: serveStorage(storage, {
-      validators: options.validators,
-      instances,
-    }),
     settings: settings.implementation,
     secrets: secrets.implementation,
     events: events.implementation,
@@ -379,7 +324,6 @@ export const createCoreServices = (
 
   return {
     services: [
-      [StorageService, implementations.storage],
       [SettingsService, implementations.settings],
       [SecretsService, implementations.secrets],
       [EventsService, implementations.events],
@@ -397,7 +341,6 @@ export const createCoreServices = (
       }
 
       binding = createBinding(context);
-      hooks.defineOwn(context.instance, CORE_EVENT_HOOKS);
 
       const startup = context.services.use(StartupService);
 
@@ -405,7 +348,7 @@ export const createCoreServices = (
         context.instance,
         { contract: 'doric.app.hooks/v1', hook: 'onHostStartHook' },
         async (_input, call) => {
-          await bind().storageBackend.connect(call);
+          await bind().storage();
           try {
             await startup.stage(
               { name: 'credential_activation' },
@@ -430,10 +373,6 @@ export const createCoreServices = (
         },
       );
       context.instances.onGone((instance) => {
-        for (const handler of goneHandlers) {
-          handler(instance);
-        }
-
         settings.registrations.dropInstance(instance);
         secrets.registrations.dropInstance(instance);
         events.registrations.dropInstance(instance);

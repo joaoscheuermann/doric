@@ -118,30 +118,24 @@ describe('S62b: runtime.threads/v1 ThreadEvents stops before 3 MiB', () => {
     assert.equal(after.threadEventLog?.lastSequence, 3);
   });
 
-  test('13b: a single event above 3 MiB (below 4 MiB) is answered alone', async (t) => {
-    const { h, threadId } = await threadWith(t, [
-      'small',
-      'x'.repeat(3 * 1024 * 1024 + 256 * 1024),
-      'small',
-    ]);
+  // The engine stores an event of at most 3 MiB (S84), so no event exceeds
+  // a page; two events at that limit are answered one page each.
+  test('13b: an event at the engine limit of 3 MiB is answered alone, the next one on the next page', async (t) => {
+    const big = 'x'.repeat(3 * 1024 * 1024 - 512);
+    const { h, threadId } = await threadWith(t, [big, big]);
 
     const first = await h
       .threads()
       .threadEvents({ id: threadId, afterSequence: 0 });
-    const big = await h
+    const second = await h
       .threads()
       .threadEvents({ id: threadId, afterSequence: 1 });
-    const rest = await h
-      .threads()
-      .threadEvents({ id: threadId, afterSequence: 2 });
 
-    assert.deepEqual(sequencesOf(first), [1], 'the big event is not joined');
-    assert.equal(first.threadEventLog?.lastSequence, 3);
-    assert.deepEqual(sequencesOf(big), [2], 'the big event goes alone');
-    assert.equal(big.threadEventLog?.lastSequence, 3);
-    assert.ok(encodedBytes(big) >= threadEventsMaxBytes, 'above 3 MiB');
-    assert.deepEqual(sequencesOf(rest), [3]);
-    assert.equal(rest.threadEventLog?.lastSequence, 3);
+    assert.deepEqual(sequencesOf(first), [1], 'the first big event goes alone');
+    assert.equal(first.threadEventLog?.lastSequence, 2);
+    assert.ok(encodedBytes(first) < threadEventsMaxBytes, 'under 3 MiB');
+    assert.deepEqual(sequencesOf(second), [2], 'the second on the next page');
+    assert.equal(second.threadEventLog?.lastSequence, 2);
   });
 
   test('13c: an unknown Thread answers no threadEventLog', async (t) => {

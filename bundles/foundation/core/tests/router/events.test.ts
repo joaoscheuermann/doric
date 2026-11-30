@@ -2,10 +2,11 @@
 // `../events.test.ts` onto `createCoreServices` and `createTestRouter`
 // (without its static check of the shipped composition, which stays there).
 // Payloads are `google.protobuf.Any`s of the code-built test messages; the
-// stored body is the message's JSON (protobuf-es `toJson`: JSON names,
+// row's body is the message's JSON (protobuf-es `toJson`: JSON names,
 // fields at their default kept, `alwaysEmitImplicit: true`) after `type`.
-// `core.event-hooks/v1` firing on a committed append is proved through
-// `hooks/v1` in `./hooks.test.ts` (S40b).
+// Since S84 (`events/v1` 1.2.0, T4.17) `core` writes no row: `Append` calls
+// `EventSinkService.Append` on the instance that registered the sink, here
+// the fake of `serveCore`'s `handlers`, and answers when it answers.
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -17,8 +18,15 @@ import {
 } from '@bufbuild/protobuf';
 import { type Any, anyPack } from '@bufbuild/protobuf/wkt';
 import { type Client, ConnectError } from '@connectrpc/connect';
-import { type CallScope, fromConnectError } from 'bundle/contracts';
-import { EventsService } from 'bundle/contracts/gen/doric/events/v1/events_pb.js';
+import {
+  type CallScope,
+  ContractError,
+  fromConnectError,
+} from 'bundle/contracts';
+import {
+  type EventSinkServiceAppendRequest,
+  EventsService,
+} from 'bundle/contracts/gen/doric/events/v1/events_pb.js';
 import { SecretsService } from 'bundle/contracts/gen/doric/secrets/v1/secrets_pb.js';
 
 import {
@@ -58,11 +66,36 @@ const sinkSpec = {
 
 const notesProvides = ['notes.added/v1@1.0.0', 'notes.typed/v1@1.0.0'];
 
-const served = (options: ServeCoreOptions = {}): Promise<RoutedCore> =>
-  serveCore({
+/** The rows each world's fake sinks received, in order. */
+const sinkRows = new WeakMap<RoutedCore, EventSinkServiceAppendRequest[]>();
+
+/**
+ * The world, with a fake `EventSinkService` for the first instances of
+ * `notes` and `x` (`notes/1/1`, `x/1/1`) that records each row and answers.
+ */
+const served = async (options: ServeCoreOptions = {}): Promise<RoutedCore> => {
+  const core = await serveCore({
     bundles: { notes: notesProvides, other: [], x: ['x.sent/v1@1.0.0'] },
     ...options,
   });
+  const rows: EventSinkServiceAppendRequest[] = [];
+
+  for (const target of ['notes/1/1', 'x/1/1']) {
+    core.handlers.set(target, {
+      events: {
+        append: (request) => {
+          rows.push(request);
+
+          return {};
+        },
+      },
+    });
+  }
+
+  sinkRows.set(core, rows);
+
+  return core;
+};
 
 const rejectsWith = async (
   promise: Promise<unknown>,
@@ -96,7 +129,10 @@ const events = (
 /** `notes` with `notes.added/v1` registered and, unless `false`, its sink. */
 const registered = async (
   core: RoutedCore,
-  sink: typeof sinkSpec | { scopeKeys: string[]; stream: string } | false = sinkSpec,
+  sink:
+    | typeof sinkSpec
+    | { scopeKeys: string[]; stream: string }
+    | false = sinkSpec,
 ) => {
   const notes = events(core, 'notes');
 
@@ -109,14 +145,21 @@ const registered = async (
   return notes;
 };
 
-/** The platform's read of `stream`. */
-const readStream = (core: RoutedCore, stream: string) =>
-  core.storage('doric').read({ stream, afterSequence: 0, limit: 100 });
+/** The rows of `stream` the world's fake sinks received. */
+const readStream = async (core: RoutedCore, stream: string) => {
+  const entries = (sinkRows.get(core) ?? [])
+    .filter((request) => request.stream === stream)
+    .map(({ row }) => ({ value: row }));
 
-void test('an appended event lands in its sink stream, redacted and storable, byte for byte', async () => {
+  return { lastSequence: entries.length, entries };
+};
+
+void test('an appended event reaches its sink as one row, redacted and storable, byte for byte', async () => {
   const core = await served({
     secretsOptions: {
-      rows: [{ id: 'c-1', kind: 'API_TOKEN', name: 'key', secret: 'sk-stored' }],
+      rows: [
+        { id: 'c-1', kind: 'API_TOKEN', name: 'key', secret: 'sk-stored' },
+      ],
     },
   });
 
@@ -141,7 +184,6 @@ void test('an appended event lands in its sink stream, redacted and storable, by
     const [entry] = page.entries;
 
     assert.ok(entry);
-    assert.ok(!Number.isNaN(Date.parse(entry.createdAt)));
     // Scope keys in sink order, then the type and the redacted, storable
     // body, as today's facade writes it.
     assert.equal(
@@ -164,10 +206,7 @@ void test('an append needs every key of its sink in the call scope', async () =>
       payload: added({ noteId: 'x' }),
     };
     const namesScope = (message: string) => {
-      assert.ok(
-        message.includes('a project, a Thread and a prompt'),
-        message,
-      );
+      assert.ok(message.includes('a project, a Thread and a prompt'), message);
     };
 
     await rejectsWith(
@@ -427,7 +466,7 @@ void test('a sink whose owner segment is a placeholder writes only the streams o
   }
 });
 
-void test('after Unsink or Unregister an append is invalid_scope or unknown_event; another bundle\'s id is a no-op', async () => {
+void test("after Unsink or Unregister an append is invalid_scope or unknown_event; another bundle's id is a no-op", async () => {
   const core = await served();
 
   try {
@@ -476,6 +515,143 @@ void test("events follow the router's stamp: each generation registers its own, 
 
     await rejectsWith(second.register(event), 'registration_conflict');
     await first.register(event);
+  } finally {
+    await core.close();
+  }
+});
+
+void test("Append calls the sink instance's EventSinkService.Append once, makes no storage call and answers after it", async () => {
+  const core = await served();
+
+  try {
+    await registered(core);
+
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reached!: () => void;
+    const arrived = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+
+    // The redaction list loads the credentials once; the append itself
+    // reads and writes nothing.
+    await core.client(SecretsService, 'doric').redactions({});
+    const callsBefore = core.storageCalls.length;
+
+    core.handlers.set('notes/1/1', {
+      events: {
+        append: async () => {
+          reached();
+          await released;
+
+          return {};
+        },
+      },
+    });
+
+    let answered = false;
+    const appending = events(core, 'notes', scope)
+      .append({ type: 'notes.added/v1', payload: added({ noteId: 'n-1' }) })
+      .then(() => {
+        answered = true;
+      });
+
+    await arrived;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(answered, false, 'Append answered before its sink did');
+
+    release();
+    await appending;
+
+    const calls = core.handlerCalls.filter(({ method }) => method === 'append');
+
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]?.target, 'notes/1/1');
+
+    const request = calls[0]?.request as EventSinkServiceAppendRequest;
+
+    assert.equal(request.stream, 'notes.thread-events/t-1');
+    assert.equal(request.type, 'notes.added/v1');
+    assert.deepEqual(Object.keys(request.row ?? {}), [
+      'projectId',
+      'threadId',
+      'promptId',
+      'type',
+      'event',
+    ]);
+    assert.deepEqual(core.storageCalls.slice(callsBefore), []);
+  } finally {
+    await core.close();
+  }
+});
+
+void test('without a sink, or once the sink instance is gone, Append fails at once with invalid_scope and calls no handler', async () => {
+  const core = await served();
+
+  try {
+    // `notes` owns the event, `x` the sink, as `comments` and `runtime` do.
+    await registered(core, false);
+    const appended = () =>
+      events(core, 'notes', scope).append({
+        type: 'notes.added/v1',
+        payload: added({ noteId: 'n-1' }),
+      });
+
+    await rejectsWith(appended(), 'invalid_scope');
+
+    await events(core, 'x').sink({
+      scopeKeys: ['threadId'],
+      stream: 'x.thread-events/{threadId}',
+    });
+    await appended();
+    assert.equal(
+      (await readStream(core, 'x.thread-events/t-1')).lastSequence,
+      1,
+    );
+
+    core.instanceGone({ bundleId: 'x', generation: 1 });
+
+    await rejectsWith(appended(), 'invalid_scope');
+    assert.equal(
+      core.handlerCalls.filter(({ method }) => method === 'append').length,
+      1,
+    );
+  } finally {
+    await core.close();
+  }
+});
+
+void test("a sink's invalid_input reaches the appender with its code and message", async () => {
+  const core = await served();
+
+  try {
+    await registered(core);
+    core.handlers.set('notes/1/1', {
+      events: {
+        append: () => {
+          throw new ContractError(
+            'invalid_input',
+            'The row of notes.thread-events/t-1 carries no event object.',
+          );
+        },
+      },
+    });
+
+    await rejectsWith(
+      events(core, 'notes', scope).append({
+        type: 'notes.added/v1',
+        payload: added({ noteId: 'n-1' }),
+      }),
+      'invalid_input',
+      (message) => {
+        assert.equal(
+          message,
+          'The row of notes.thread-events/t-1 carries no event object.',
+        );
+      },
+    );
   } finally {
     await core.close();
   }

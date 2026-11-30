@@ -49,7 +49,6 @@ const ALLOWED_IMPORTS: readonly RegExp[] = [
   /^runtime\/contracts(\/gen\/.*)?$/u,
   /^default\/contracts(\/gen\/.*)?$/u,
   /^storage$/u,
-  /^storage\/rpc$/u,
   /^sandbox$/u,
   /^tool$/u,
   /^oauth$/u,
@@ -202,7 +201,7 @@ void test('B3: src/host reads no asset: no readFile, import.meta.url, createRequ
   assert.deepEqual(offending, []);
 });
 
-void test('B4: src/host imports only bundle/*, runtime and default contracts, storage, storage/rpc, sandbox, tool, oauth, the MCP SDK, protobuf, Connect, zod, node: and its own modules', async () => {
+void test('B4: src/host imports only bundle/*, runtime and default contracts, storage, sandbox, tool, oauth, the MCP SDK, protobuf, Connect, zod, node: and its own modules', async () => {
   const offending = (await hostSources()).flatMap(({ file, text }) =>
     [...text.matchAll(/\bfrom\s+'([^']+)'/gu)]
       .map((match) => match[1] ?? '')

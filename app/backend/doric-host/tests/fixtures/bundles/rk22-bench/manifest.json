@@ -9,5 +9,5 @@
     "rk22-bench.item/v1@1.0.0",
     "rk22-bench.appended/v1@1.0.0"
   ],
-  "requires": ["storage/v1@^1.1.0", "events/v1@^1.0.0"]
+  "requires": ["storage/v2@^2.0.0", "events/v1@^1.0.0"]
 }

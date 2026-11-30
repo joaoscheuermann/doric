@@ -25,13 +25,13 @@ How bundles are built, loaded and composed is in
 
 [`manifest.json`](manifest.json):
 
-- `manifestVersion` `1`, `id` `mcp`, `version` `1.3.0`, `engines.doric`
+- `manifestVersion` `1`, `id` `mcp`, `version` `1.4.0`, `engines.doric`
   `^1.0.0`.
 - `description`: `MCP servers per Project: their tools for the Project's
 prompts, with OAuth sign-in for remote servers.`
 - `provides`: `mcp/v1@1.3.0`, `mcp.server/v1@1.2.0`,
   `default.skill-sources/v1@1.1.0`.
-- `requires`: `tools/v1@^1.5.0`, `storage/v1@^1.1.0`, `secrets/v1@^1.3.0`,
+- `requires`: `tools/v1@^1.5.0`, `storage/v2@^2.0.0`, `secrets/v1@^1.3.0`,
   `hooks/v1@^1.1.0`, `log/v1@^1.0.0`, `runtime/v2@^2.1.0`,
   `runtime.hooks/v1@^1.3.0`, `runtime.lease/v1@^1.5.0`,
   `runtime.attachments/v1@^1.1.0`, `ui/v1@^1.0.0`,
@@ -379,7 +379,8 @@ imported from `default/contracts`; this bundle is one of its providers
 
 The storage type of the servers ([Data and persistence](#data-and-persistence)),
 defined with `defineStorageType` in [src/host/store.ts](src/host/store.ts)
-and registered through `storage/v1.defineType` on activation.
+and registered as `mcpStorageFiles` through `storage/v2.Register` on
+activation.
 
 ### `MCP_TOKEN` credential kind
 
@@ -399,7 +400,7 @@ OAuth sign-in stored ([src/host/credentials.ts](src/host/credentials.ts)).
 
 | Contract                                  | Part         | What for                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ----------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage/v1`                              | host         | Defines `mcp.server/v1`; `get`, `query`, `commit` of the documents ([src/host/store.ts](src/host/store.ts)). The process defines the type in `activate` and waits for `settled()` ([src/host/service.ts](src/host/service.ts)).                                                                                                                                                                                                                                                                                                           |
+| `storage/v2`                              | host         | Registers `mcp.server/v1` (`openStorage(context, mcpStorageFiles)` in `activate`, whose refusal rejects with its code); `get`, `query`, `commit` of the documents through `jsonStorage` with `mcpCodecs` ([src/host/store.ts](src/host/store.ts), [src/host/service.ts](src/host/service.ts)).                                                                                                                                                                                                                                            |
 | `secrets/v1`                              | host, client | Registers `MCP_TOKEN`; resolves entry credentials and checks their kind (`resolve`, `describe`); creates, updates, deletes and lists the OAuth credentials ([src/host/credentials.ts](src/host/credentials.ts)). The window lists credentials and creates `API_TOKEN` ones ([src/client/api.ts](src/client/api.ts)). The process registers `MCP_TOKEN` through `context.registrations` in `activate` and reaches the rest through `routedSecrets` ([src/host/service.ts](src/host/service.ts), [src/host/routed.ts](src/host/routed.ts)). |
 | `tools/v1`                                | host         | Registers and unregisters each server tool; reads `catalog()` to wait for a released name ([src/host/manager.ts](src/host/manager.ts)). The process goes through `routedTools` and answers calls as `ToolHandlerService` ([src/host/routed.ts](src/host/routed.ts), [src/host/main.ts](src/host/main.ts)).                                                                                                                                                                                                                                |
 | `hooks/v1`                                | host         | `hooks.register` of the runtime hooks in `activate` ([src/host/service.ts](src/host/service.ts)).                                                                                                                                                                                                                                                                                                                                                                                                                                         |
@@ -464,9 +465,9 @@ takes its Project's
 
 [src/host/store-codecs.ts](src/host/store-codecs.ts) holds `mcpStorageFiles`
 and `mcpCodecs`, the `storage/v2` form of `mcp.server/v1` (`jsonCodec` with no
-`nullFields`; an http transport's empty `scopes` is dropped on read). Nothing
-in `src` imports it yet: the bundle stores on `storage/v1` until the switch to
-`storage/v2` (slice S84 of [the spec](../../../docs/designs/grpc-processes.md)).
+`nullFields`; an http transport's empty `scopes` is dropped on read), with
+which the host part stores on `storage/v2` since S84
+([the spec](../../../docs/designs/grpc-processes.md)).
 
 ### OAuth credentials
 
@@ -875,9 +876,10 @@ npx nx run bundle-mcp:test
   authorization server ([tests/support/oauth-server.ts](tests/support/oauth-server.ts))
   and a fake sandbox ([tests/support/sandbox.ts](tests/support/sandbox.ts));
   `styles-cascade.test.ts` reads the built `dist/client/styles.css`.
-- The router cases run twice: first over the in-memory store, then with
-  `DORIC_TEST_STORAGE=sqlite` over `storage/v2`'s test engine
-  (`openTestStorage`) through `mcpCodecs`; `test` depends on `sqlite:compile`.
+- The router cases run once, on a real `sqlite` test engine: the harness
+  answers `storage/v2` with the raw client of `openTestEngine`
+  ([tests/support/router.ts](tests/support/router.ts)); `test` depends on
+  `sqlite:compile`.
   [tests/store-codecs.test.ts](tests/store-codecs.test.ts) checks the codecs.
 - [tests/client/](tests/client/): the client part in `happy-dom`.
 

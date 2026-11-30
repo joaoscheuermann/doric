@@ -57,8 +57,7 @@
           "rm -rf bundles/features/mcp/dist-tests",
           "tsc -p bundles/features/mcp/tsconfig.spec.json",
           "tsc -p bundles/features/mcp/tsconfig.client-spec.json",
-          "node --test --test-timeout=60000 bundles/features/mcp/dist-tests/tests/*.test.js bundles/features/mcp/dist-tests/tests/client/*.test.js",
-          "DORIC_TEST_STORAGE=sqlite node --test --test-timeout=60000 bundles/features/mcp/dist-tests/tests/*.test.js"
+          "node --test --test-timeout=60000 bundles/features/mcp/dist-tests/tests/*.test.js bundles/features/mcp/dist-tests/tests/client/*.test.js"
         ],
         "parallel": false
       }

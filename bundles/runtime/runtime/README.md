@@ -1,7 +1,7 @@
 # Runtime bundle
 
 `runtime` keeps Doric's work running. It owns Projects and their Threads, stores
-them on `storage/v1`, queues each prompt and runs it through `executor/v1`,
+them on `storage/v2`, queues each prompt and runs it through `executor/v1`,
 leases each Project's sandbox through `sandbox/v1`, lets a running prompt
 delegate to child Threads, archives finished Threads, and recovers its work after
 a host restart or a change of bundle generation. Its client part keeps a mirror
@@ -50,18 +50,18 @@ bundles.
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `manifestVersion` | `1`                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `id`              | `runtime`                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `version`         | `3.1.0`                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `version`         | `3.2.0`                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `engines.doric`   | `^1.0.0`                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `description`     | Project and Thread model, queue, recovery, delegation and lease coordination.                                                                                                                                                                                                                                                                                                                                                            |
 | `provides`        | `runtime/v2@2.1.0`, `runtime.threads/v1@1.11.0`, `runtime.workspace/v1@1.3.0`, `runtime.lease/v1@1.5.0`, `runtime.attachments/v1@1.1.0`, `runtime.hooks/v1@1.3.0`, `runtime.usage/v1@1.1.0`, `runtime.records/v1@1.0.0`, `runtime.prompt-finished/v1@1.1.0`, `runtime.project/v1@1.2.0`, `runtime.thread/v1@1.4.0`, `runtime.history/v1@1.1.0`, `runtime.migration/v1@1.1.0`, `runtime.attachment/v1@1.1.0`, `executor.session/v1@1.0.0` |
-| `requires`        | `storage/v1@^1.1.0`, `events/v1@^1.0.0`, `hooks/v1@^1.0.0`, `core.event-hooks/v1@^1.0.0`, `log/v1@^1.0.0`, `secrets/v1@^1.0.0`, `models/v1@^1.0.0`, `host-config/v1@^1.0.0`, `sandbox/v1@^1.1.0`                                                                                                                                                                                                                                         |
+| `requires`        | `storage/v2@^2.0.0`, `events/v1@^1.2.0`, `hooks/v1@^1.0.0`, `log/v1@^1.0.0`, `secrets/v1@^1.0.0`, `models/v1@^1.0.0`, `host-config/v1@^1.0.0`, `sandbox/v1@^1.1.0`                                                                                                                                                                                                                                                                       |
 | `optional`        | `executor/v1`                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `desktopScope`    | `runtime/v2`, `runtime.threads/v1`, `runtime.lease/v1` and `runtime.attachments/v1` each take `projectId`, `threadId` and `promptId` from a window's call scope                                                                                                                                                                                                                                                                          |
 
 Not every `provides` entry is a callable contract. `runtime.project/v1`,
 `runtime.thread/v1`, `runtime.history/v1`, `runtime.attachment/v1` and
 `runtime.migration/v1` are the storage types the bundle defines on
-`storage/v1` ([Data and storage](#data-and-storage)).
+`storage/v2` ([Data and storage](#data-and-storage)).
 `runtime.prompt-finished/v1` is an event it registers on `events/v1`
 ([`runtime.prompt-finished/v1`](#runtimeprompt-finishedv1)). `runtime.hooks/v1`
 is a hook set it defines through `hooks/v1` (`define`) and fires
@@ -98,19 +98,19 @@ configuration value types are re-exported from `host-config/contracts`,
 
 ## Parts and entry points
 
-| Part      | Entry                                              | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| --------- | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Host      | [`src/host/main.ts`](src/host/main.ts)             | The process entry: serves `runtime/v2`, `runtime.threads/v1`, `runtime.attachments/v1`, `runtime.usage/v1`, `runtime.lease/v1`, `runtime.workspace/v1` and `executor.session/v1` over the router ([`service.ts`](src/host/service.ts)). Activation defines the storage types, registers the `runtime.prompt-finished/v1` event and the Thread event sink ([`routed.ts`](src/host/routed.ts)), builds the stores and the domain ([`core.ts`](src/host/core.ts)), defines `runtime.hooks/v1`, registers its `core.event-hooks/v1` handler to fold the events other bundles append, and installs the start, stop and generation-handover hooks. |
-| Client    | [`src/client/index.ts`](src/client/index.ts)       | Provides `runtime.records/v1` in each desktop window over `runtime/v2`, `runtime.threads/v1` and `doric.connection/v1`. Activation calls no host method.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| Contracts | [`src/contracts/index.ts`](src/contracts/index.ts) | The contract refs, their zod schemas, the record types, and the pure rules shared with other bundles.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| Testing   | [`src/testing.ts`](src/testing.ts)                 | `createRecordsApi` and `createRecordsFake`, an in-memory `runtime.records/v1` for other bundles' tests.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Part      | Entry                                              | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| --------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Host      | [`src/host/main.ts`](src/host/main.ts)             | The process entry: serves `runtime/v2`, `runtime.threads/v1`, `runtime.attachments/v1`, `runtime.usage/v1`, `runtime.lease/v1`, `runtime.workspace/v1` and `executor.session/v1` over the router, and `events/v1`'s `EventSinkService`, which writes and folds the events other bundles append ([`service.ts`](src/host/service.ts), [`appends.ts`](src/host/appends.ts)). Activation registers the storage files on `storage/v2`, registers the `runtime.prompt-finished/v1` event and the Thread event sink ([`routed.ts`](src/host/routed.ts)), builds the stores and the domain ([`core.ts`](src/host/core.ts)), defines `runtime.hooks/v1`, and installs the start, stop and generation-handover hooks. |
+| Client    | [`src/client/index.ts`](src/client/index.ts)       | Provides `runtime.records/v1` in each desktop window over `runtime/v2`, `runtime.threads/v1` and `doric.connection/v1`. Activation calls no host method.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Contracts | [`src/contracts/index.ts`](src/contracts/index.ts) | The contract refs, their zod schemas, the record types, and the pure rules shared with other bundles.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Testing   | [`src/testing.ts`](src/testing.ts)                 | `createRecordsApi` and `createRecordsFake`, an in-memory `runtime.records/v1` for other bundles' tests.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 The host part is layered: [`service.ts`](src/host/service.ts) serves each
 contract over the router, one handler file per service under
 [`src/host/rpc/`](src/host/rpc/); `domain/` holds the service, the runner, the
 archiver, the lifecycle rules and the port types
 ([`src/host/domain/`](src/host/domain/)); `store/` holds the documents and
-streams on `storage/v1` ([`src/host/store/`](src/host/store/));
+streams on `storage/v2` ([`src/host/store/`](src/host/store/));
 [`routed.ts`](src/host/routed.ts) (`routedPorts`, `routedRuntimeHooks`) is the
 only file that reads `context.services` for the domain;
 [`core.ts`](src/host/core.ts) wires the stores and the domain;
@@ -131,7 +131,7 @@ is described under Process entry below.
 `runtime.usage/v1` over the router; every RPC answers `unavailable`
 before activate, and stop answers `shutting_down`. Activation registers the
 storage types, defines `runtime.hooks/v1`, folds events and runs the start
-step. Its ports (`storage/v1`, `host-config`, secrets, models catalog) go
+step. Its ports (`storage/v2`, `host-config`, secrets, models catalog) go
 through the router ([`routed.ts`](src/host/routed.ts)). Requests are
 re-parsed with the zod schemas, so `invalid_input` issues match; responses
 drop undeclared keys and an unknown oneof discriminator is `invalid_output`.
@@ -1561,18 +1561,17 @@ reason)` (409 `<kind>_<reason>`, "The <kind> cannot perform this
 
 ## Contracts it uses
 
-| Contract              | What the runtime uses it for                                                                                                                                                                                                                                   |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage/v1`          | Its documents, the Thread event streams and the attachment blobs; `health()` for the storage-pressure rule ([`src/host/store/`](src/host/store/), [`storage-pressure.ts`](src/host/domain/storage-pressure.ts)).                                               |
-| `events/v1`           | Registers `runtime.prompt-finished/v1` and the event sink that routes every event scoped to a Thread into that Thread's stream ([`routed.ts`](src/host/routed.ts)).                                                                                            |
-| `hooks/v1`            | Defines `runtime.hooks/v1`, and uses `doric.app.hooks/v1` (start, stop, generation change, peer signal) and `core.event-hooks/v1` ([`routed.ts`](src/host/routed.ts), [`lifecycle.ts`](src/host/lifecycle.ts), [`rpc/handover.ts`](src/host/rpc/handover.ts)). |
-| `core.event-hooks/v1` | `onEventAppendedHook({ stream, type })`: folds an event another bundle appended into its Thread ([`appends.ts`](src/host/appends.ts), [`service.ts`](src/host/service.ts)).                                                                                    |
-| `log/v1`              | Every log line of the host part ([`routed.ts`](src/host/routed.ts)).                                                                                                                                                                                           |
-| `secrets/v1`          | `resolve`, `resolveByKind` and `redactions`: the Git identity and GitHub token, and the redaction list ([`routed.ts`](src/host/routed.ts)).                                                                                                                    |
-| `models/v1`           | `resolve` validates an execution and reads the catalog's context window; `kind` names the secret fields of each provider kind ([`routed.ts`](src/host/routed.ts)).                                                                                             |
-| `host-config/v1`      | `current()`: the configuration in force ([`routed.ts`](src/host/routed.ts)).                                                                                                                                                                                   |
-| `executor/v1`         | Runs, checkpoints, rewinds and compacts each prompt, bound to the prompt's scope ([`runner.ts`](src/host/domain/runner.ts)).                                                                                                                                   |
-| `sandbox/v1`          | `acquire` and `discard` of each Project's sandbox ([`service.ts`](src/host/domain/service.ts)).                                                                                                                                                                |
+| Contract         | What the runtime uses it for                                                                                                                                                                                                                                                                                                             |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage/v2`     | Its documents, the Thread event streams and the attachment blobs, through `jsonStorage(await openStorage(context, runtimeStorageFiles), runtimeCodecs)`; `Health` for the storage-pressure rule ([`routed.ts`](src/host/routed.ts), [`src/host/store/`](src/host/store/), [`storage-pressure.ts`](src/host/domain/storage-pressure.ts)). |
+| `events/v1`      | Registers `runtime.prompt-finished/v1` and the event sink that routes every event scoped to a Thread into that Thread's stream; since 1.2.0 `Append` hands each such row to runtime's `EventSinkService` ([`routed.ts`](src/host/routed.ts), [`appends.ts`](src/host/appends.ts)).                                                       |
+| `hooks/v1`       | Defines `runtime.hooks/v1`, and uses `doric.app.hooks/v1` (start, stop, generation change, peer signal) ([`routed.ts`](src/host/routed.ts), [`lifecycle.ts`](src/host/lifecycle.ts), [`rpc/handover.ts`](src/host/rpc/handover.ts)).                                                                                                     |
+| `log/v1`         | Every log line of the host part ([`routed.ts`](src/host/routed.ts)).                                                                                                                                                                                                                                                                     |
+| `secrets/v1`     | `resolve`, `resolveByKind` and `redactions`: the Git identity and GitHub token, and the redaction list ([`routed.ts`](src/host/routed.ts)).                                                                                                                                                                                              |
+| `models/v1`      | `resolve` validates an execution and reads the catalog's context window; `kind` names the secret fields of each provider kind ([`routed.ts`](src/host/routed.ts)).                                                                                                                                                                       |
+| `host-config/v1` | `current()`: the configuration in force ([`routed.ts`](src/host/routed.ts)).                                                                                                                                                                                                                                                             |
+| `executor/v1`    | Runs, checkpoints, rewinds and compacts each prompt, bound to the prompt's scope ([`runner.ts`](src/host/domain/runner.ts)).                                                                                                                                                                                                             |
+| `sandbox/v1`     | `acquire` and `discard` of each Project's sandbox ([`service.ts`](src/host/domain/service.ts)).                                                                                                                                                                                                                                          |
 
 Platform contracts, which need no declaration: `doric.generation/v1`
 (`describe`, `hold`, `signal`), `doric.startup/v1` (`stage`, `log`) and, in the
@@ -1675,7 +1674,7 @@ storable and never reads it ([`store/history.ts`](src/host/store/history.ts)).
 One image a Thread attached; id `<threadId>:<attachment id>`. Fields:
 `{ projectId, threadId, id, name, mediaType, size, createdAt }`. Indexes:
 `byProject` (`projectId`, `id`), `byThread` (`threadId`), `byBlob` (`id`). The
-bytes are one `storage/v1` blob, shared by every record that names the same
+bytes are one `storage/v2` blob, shared by every record that names the same
 hash; deleting a Thread or a Project deletes its records in the same commit, and
 then deletes each blob no record names any more. Attaches and collects of one
 blob run one at a time ([`store/attachments.ts`](src/host/store/attachments.ts)).
@@ -1703,9 +1702,13 @@ that stream, with the keys in that order ([`events.ts`](src/contracts/events.ts)
 An event append commits the entries together with the Thread document's
 `lastSequence`, `queuePaused`, usage fold, `lastStarted` and `pending`
 projection ([`store/threads.ts`](src/host/store/threads.ts)). When another
-bundle appended through `events/v1`, the document lags the stream: the runtime
-folds those entries in when `onEventAppendedHook` fires, or on a
-`sequence_conflict` retry of its own commit, and publishes them once.
+bundle appends through `events/v1`, `core` hands the row to runtime's
+`EventSinkService.Append`, which commits it to the stream and folds it into
+the Thread before it answers, so the Thread shows the event when the
+appender's call returns; a stream other than `runtime.thread.events/<threadId>`
+or a row without an event object is `invalid_input`, and nothing is appended
+([`appends.ts`](src/host/appends.ts)). A `sequence_conflict` retry of the
+runtime's own commit also folds entries it has not seen.
 
 Events the runtime itself writes ([`runner.ts`](src/host/domain/runner.ts),
 [`session.ts`](src/host/domain/session.ts),
@@ -2101,7 +2104,7 @@ occurrence becomes `[REDACTED]`; values become cycle-safe JSON
 ([`storage-pressure.ts`](src/host/domain/storage-pressure.ts),
 [`storage-pause.ts`](src/host/domain/storage-pause.ts))
 
-- Storage is low when `storage/v1.health()` reports no disk, no blocks, or
+- Storage is low when `storage/v2`'s `Health` reports no disk, no blocks, or
   available blocks at or below 10 % of the total, or when the check fails. A
   run checks before it starts and every 3 s while it runs; an error that carries
   `ENOSPC`, PostgreSQL `53100` or "no space left on device" counts too.
@@ -2323,8 +2326,8 @@ The Nx project is `bundle-runtime` ([`project.json`](project.json)):
 The store tests ([`tests/store/store.conformance.test.ts`](tests/store/store.conformance.test.ts))
 run every case on the memory backend, on `sqlite` (`jsonStorage` over
 `openTestEngine` with the codecs of
-[`src/host/store/codecs.ts`](src/host/store/codecs.ts), which nothing in `src`
-wires before the switch to `storage/v2`; the target depends on
+[`src/host/store/codecs.ts`](src/host/store/codecs.ts), the codecs the host
+part opens `storage/v2` with; the target depends on
 `sqlite:compile`), and on PostgreSQL too when
 `DORIC_TEST_DATABASE_URL` names a database: each case creates a fresh schema,
 applies the migrations of `bundles/foundation/postgres/prisma/migrations` and

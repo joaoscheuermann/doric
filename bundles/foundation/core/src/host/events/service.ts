@@ -1,9 +1,9 @@
 // The core's `events/v1` over the router: the rules of `createEvents`
 // (`./facade.ts`) with `google.protobuf.Any` payloads, the router's stamp for
-// the generation view and `core`'s storage facade reached in process.
+// the generation view, and each row handed to the sink's `EventSinkService`.
 
-import type { DescMessage, Registry } from '@bufbuild/protobuf';
-import type { ServiceImpl } from '@connectrpc/connect';
+import type { DescMessage, JsonObject, Registry } from '@bufbuild/protobuf';
+import { ConnectError, type ServiceImpl } from '@connectrpc/connect';
 import {
   type Call,
   ContractError,
@@ -12,11 +12,14 @@ import {
   type EventDefinition,
   type EventSinkSpec,
   eventsMethods,
+  fromConnectError,
 } from 'bundle/contracts';
-import type { EventsService } from 'bundle/contracts/gen/doric/events/v1/events_pb.js';
+import {
+  EventSinkService,
+  type EventsService,
+} from 'bundle/contracts/gen/doric/events/v1/events_pb.js';
 import { stampedCallerOf } from 'bundle/host';
 import { parseStreamId } from 'storage';
-import type { StorageFacade } from 'storage/rpc';
 import { z } from 'zod';
 
 import { describeIssues } from '../../shared/issues.js';
@@ -26,30 +29,23 @@ import { assertDefinitionOwnerIn, PLATFORM } from '../../shared/state.js';
 import type { CoreBinding } from '../binding.js';
 import { jsonOfAny, optionMessage } from '../messages.js';
 import { createRegistrations, type Registrations } from '../registrations.js';
-
 import { createEventRegistry } from './registry.js';
 import { createEventSinks, streamOf } from './sinks.js';
-
-/** Told once after each committed `Append`; not awaited, its failure ignored. */
-export type EventAppended = (
-  input: { readonly stream: string; readonly type: string },
-  call: Call,
-) => void | Promise<void>;
 
 /**
  * `events/v1` as `createCoreServices` serves it. `Register` looks up
  * `messageType` in `types()` with the `event` option; `Sink` keeps today's
- * owner check and one sink per provider; `Append` validates its `Any`,
- * redacts `{ type, ...json }` with `redactions(call)`, commits the row
- * through `storage` as `core`, then calls `onAppended({ stream, type },
- * call)` without awaiting it or letting it fail the append.
+ * owner check and one sink per provider, and records the calling instance;
+ * `Append` validates its `Any`, redacts `{ type, ...json }` with
+ * `redactions(call)`, then calls `EventSinkService.Append({ stream, type,
+ * row })` on the sink's instance with the call's signal and answers once it
+ * answers; its failure reaches the caller with its Doric code. `core` makes
+ * no storage call.
  */
 export const createEventsService = (
   bind: () => CoreBinding,
-  storage: StorageFacade,
   redactions: (call: Call) => Promise<readonly string[]>,
   types: () => Registry,
-  onAppended: EventAppended,
 ): {
   readonly implementation: ServiceImpl<typeof EventsService>;
   readonly registrations: Registrations;
@@ -151,7 +147,12 @@ export const createEventsService = (
         );
       }
 
-      const disposable = sinks.register(spec, caller, await viewOf(call));
+      const disposable = sinks.register(
+        spec,
+        caller,
+        stampedCallerOf(context),
+        await viewOf(call),
+      );
 
       return {
         registrationId: registrations.add(stampedCallerOf(context), disposable),
@@ -205,19 +206,23 @@ export const createEventsService = (
       const desc = messages.get(entry.definition);
 
       if (desc === undefined) {
-        throw new ContractError('unknown_event', `Event ${type} is not registered.`, {
-          type,
-        });
+        throw new ContractError(
+          'unknown_event',
+          `Event ${type} is not registered.`,
+          {
+            type,
+          },
+        );
       }
 
       const json = jsonOfAny(payload, desc, types(), 'payload');
       const event = redactJson(
         { type, ...(json as object) },
         await redactions(call),
-      ) as Record<string, unknown>;
+      ) as JsonObject;
 
       // The scope keys of the sink, in its order, then the type and body.
-      const row: Record<string, unknown> = {};
+      const row: JsonObject = {};
 
       for (const key of scopeKeys) {
         row[key] = scope[key];
@@ -226,21 +231,12 @@ export const createEventsService = (
       row.type = type;
       row.event = event;
 
-      await storage.commit(
-        { append: [{ stream, events: [row] }] },
-        bind().own(call),
-      );
-
-      // After the commit, never failing it: the sink's owner reads the
-      // stream itself, so the callback names only where the row went.
-      if (onAppended !== undefined) {
-        try {
-          void Promise.resolve(onAppended({ stream, type }, call)).catch(
-            () => undefined,
-          );
-        } catch {
-          // A throwing callback is its own problem.
-        }
+      try {
+        await bind()
+          .handler(EventSinkService, sink.instance)
+          .append({ stream, type, row }, { signal: call.signal });
+      } catch (error) {
+        throw error instanceof ConnectError ? fromConnectError(error) : error;
       }
 
       return {};

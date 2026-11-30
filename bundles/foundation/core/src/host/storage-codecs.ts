@@ -13,8 +13,7 @@ import {
 
 /*
  * `core`'s stored types over `storage/v2`, as the JSON its stores read and
- * write (spec T4.29). Nothing in `src` imports this module until S84 wires
- * it.
+ * write (spec T4.29).
  */
 
 /**

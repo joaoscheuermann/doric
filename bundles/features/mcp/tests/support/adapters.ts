@@ -3,7 +3,7 @@
 // (over an in-memory map), `tools/v1` (`Register`, `Unregister`, `List`),
 // `runtime.lease/v1` (`Describe`, and `Start` driven by the test),
 // `runtime.attachments/v1` (`Attach`), `runtime/v2` (`Watch`, driven by the
-// test) and `storage/v1` (`Get`). The bundle serves `ToolHandlerService`
+// test) and `storage/v2` (`Register`, `Get`). The bundle serves `ToolHandlerService`
 // from one `createToolHandlers()` table, in which the harness also registers
 // a `probe` tool: `within(scope, run)` executes it, so `run` runs inside a
 // handler's call (its scope, deadline and signal), as a bundle's handler
@@ -35,7 +35,7 @@ import {
   type CredentialDescriptionSchema,
   SecretsService,
 } from 'bundle/contracts/gen/doric/secrets/v1/secrets_pb.js';
-import { StorageService } from 'bundle/contracts/gen/doric/storage/v1/storage_pb.js';
+import { StorageService } from 'bundle/contracts/gen/doric/storage/v2/storage_pb.js';
 import {
   type RegisteredToolSchema,
   RegisterRequestSchema,
@@ -556,6 +556,11 @@ export const adapterWorld = (): AdapterWorld => {
   });
 
   const storageFake = fakeOf(StorageService, {
+    register: (_request, context) => {
+      record('storage.register', {}, context);
+
+      return {};
+    },
     get: async function* (request, context) {
       record('storage.get', { type: request.type, id: request.id }, context);
       // No stored document: the stream ends with no item.

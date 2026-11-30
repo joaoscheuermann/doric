@@ -310,6 +310,7 @@ export const startHostPlatform = async (
       },
     },
     startup,
+    platformKeys: true,
     ...(options.env === undefined ? {} : { env: options.env }),
     ...(options.exit === undefined ? {} : { exit: options.exit }),
     writeLog: ({ level, message, fields, traceId, ...origin }, call) => {

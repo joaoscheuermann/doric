@@ -14,8 +14,8 @@
  * The router and the client import the control protocol from
  * `bundle/contracts/gen`: run `npx nx run bundle:build` first (which runs
  * `bundle:generate-proto`).
- * Today's host needs `npx nx build doric-host`, `DORIC_DATABASE_URL` and the
- * migrations applied (`npx nx run doric-host:migrate`).
+ * Today's host needs `npx nx build doric-host`; the spike runs the store's
+ * `init` (`storage-migrate.mjs init`) on a new directory before it starts it.
  *
  * Exits 1 when an executable fails to build or does not say Hello within the
  * timeout. RK1's rule is reported, not enforced: the owner decides on it.
@@ -367,11 +367,29 @@ const measureToday = async () => {
     return {
       error: `${relative(root, main)} is missing: run npx nx build doric-host`,
     };
-  if (!process.env.DORIC_DATABASE_URL)
-    return { error: 'DORIC_DATABASE_URL is not set' };
 
   const state = mkdtempSync(join(tmpdir(), 'doric-spike-today-'));
   const log = join(state, 'doric.log');
+  const storage = join(state, 'storage');
+  mkdirSync(storage);
+  const init = spawnSync(
+    process.execPath,
+    [
+      join(root, 'app', 'backend', 'doric-host', 'dist', 'storage-migrate.mjs'),
+      'init',
+    ],
+    {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, DORIC_STORAGE_PATH: storage },
+    },
+  );
+  if (init.status !== 0) {
+    rmSync(state, { recursive: true, force: true });
+    return {
+      error: `init exited ${init.status}: ${init.stderr || init.stdout}`,
+    };
+  }
   const host = spawn(process.execPath, [main], {
     cwd: root,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -380,7 +398,7 @@ const measureToday = async () => {
       DORIC_HOST: '127.0.0.1',
       DORIC_PORT: String(await freePort()),
       DORIC_LOG_FILE: log,
-      DORIC_STORAGE_PATH: join(state, 'storage'),
+      DORIC_STORAGE_PATH: storage,
       DORIC_CREDENTIAL_KEY:
         process.env.DORIC_CREDENTIAL_KEY ?? randomBytes(32).toString('base64'),
     },

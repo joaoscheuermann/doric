@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { defaultConfig } from 'host-config/testing';
 
 import { callApi } from './helpers/api.js';
-import { freshDatabase, startHostProcess } from './helpers/host.js';
+import { freshStore, startHostProcess } from './helpers/host.js';
 
 // No log line may carry a resolved secret: not the host's own lines, not the
 // platform's, and not a record a bundle process writes, through `log/v1` or
@@ -16,7 +16,6 @@ import { freshDatabase, startHostProcess } from './helpers/host.js';
 // scanned. That a bundle's own careless `log/v1` record is redacted is the
 // core's rule, tested in bundles/foundation/core (log-redaction).
 
-const connectionString = process.env.DORIC_TEST_DATABASE_URL;
 const sandboxed = process.env.DORIC_TEST_SANDBOX === 'true';
 
 const providerSecret = 'sk_provider_secret_7f3a';
@@ -58,15 +57,13 @@ const catalog = async () => {
 };
 
 void test('no host, platform or bundle process log line carries a stored or applied secret', {
-  skip: connectionString === undefined,
   timeout: 300_000,
 }, async () => {
-  assert.ok(connectionString);
-  const database = await freshDatabase(connectionString);
+  const store = await freshStore();
   const models = await catalog();
   let output = '';
   try {
-    const host = await startHostProcess({ DORIC_DATABASE_URL: database.url });
+    const host = await startHostProcess({ DORIC_STORAGE_PATH: store.path });
     try {
       const api = <T = Record<string, unknown>>(
         procedure: string,
@@ -166,7 +163,7 @@ void test('no host, platform or bundle process log line carries a stored or appl
     }
   } finally {
     await models.close();
-    await database.close();
+    await store.close();
   }
 
   // The secrets were resolved and used: the catalog saw the provider key.

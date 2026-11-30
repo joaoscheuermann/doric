@@ -3,24 +3,25 @@
 // serves `rk22-bench/v1.Run` and times, inside its own process, the storage
 // calls of the four operations RK22 measures, one call at a time:
 //
-// - `append`: a `storage/v1.Commit` of one 1 KiB entry appended to the
-//   bundle's own stream `rk22-bench.events/<run>`, through `storageClient`,
+// - `append`: a `storage/v2.Commit` of one 1 KiB entry appended to the
+//   bundle's own stream `rk22-bench.events/<run>`, through `openStorage`,
 //   the path of a Thread event append by `runtime`;
 // - `event`: an `events/v1.Append` of `rk22-bench.appended/v1` with a 1 KiB
-//   body, the path of an event append by `comments`. At S83 `core` holds one
-//   event sink per generation, `runtime`'s, so the row is written to
-//   `runtime.thread.events/<threadId>` of a scope this part makes up, as a
-//   `comments` event is; from S84 the bundle's own `EventSinkService`;
-// - `put`: a `storage/v1.Commit` of one 1 KiB `rk22-bench.item/v1` document
+//   body, the path of an event append by `comments`. `core` holds one event
+//   sink per generation, `runtime`'s, so the row reaches `runtime`'s
+//   `EventSinkService`, which writes it to `runtime.thread.events/<threadId>`
+//   of a scope this part makes up, as a `comments` event is;
+// - `put`: a `storage/v2.Commit` of one 1 KiB `rk22-bench.item/v1` document
 //   with a new id and a new `name` under its unique index `byName`;
-// - `query`: a `storage/v1.Query` of a page of 100 documents by `byName`.
+// - `query`: a `storage/v2.Query` of a page of 100 documents by `byName`.
 //
 // The harness (`app/backend/doric-host/tests/bench/rk22.ts`) stages this
 // part's compiled `main.js` with a `command.json` of
 // `[node, main.js, <staged descriptors.binpb>]`: the descriptors the harness
 // built from the fixture's `.proto` files, read here for the service and
-// message descriptors, so the fixture holds no generated code. `bundle`,
-// `storage` and `zod` resolve from the workspace's `node_modules`.
+// message descriptors, and for the files `openStorage` registers, so the
+// fixture holds no generated code. `bundle`, `storage` and `zod` resolve from
+// the workspace's `node_modules`.
 
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -37,11 +38,10 @@ import {
   toJson,
 } from '@bufbuild/protobuf';
 import { anyPack, FileDescriptorSetSchema } from '@bufbuild/protobuf/wkt';
-import { ContractError, defineStorageType } from 'bundle/contracts';
+import { ContractError } from 'bundle/contracts';
 import { EventsService } from 'bundle/contracts/gen/doric/events/v1/events_pb.js';
-import { StorageService } from 'bundle/contracts/gen/doric/storage/v1/storage_pb.js';
 import { contractErrorOf, type HostContext, runBundle } from 'bundle/host';
-import { type StorageClient, storageClient } from 'storage/rpc';
+import { openStorage, type Storage } from 'storage';
 import { z } from 'zod';
 
 const descriptorsPath = process.argv[2];
@@ -90,6 +90,8 @@ const RunResponseSchema = messageOf('doric.rk22_bench.v1.RunResponse');
 const AppendedSchema = messageOf(
   'doric.rk22_bench.appended.v1.Rk22BenchAppended',
 );
+const ItemSchema = messageOf('doric.rk22_bench.item.v1.Item');
+const EntrySchema = messageOf('doric.rk22_bench.v1.Rk22BenchEntry');
 
 /** The bytes of every entry, document and event the operations write. */
 const valueBytes = 1024;
@@ -97,11 +99,7 @@ const valueBytes = 1024;
 /** The page `query` reads. */
 const pageSize = 100;
 
-const itemType = defineStorageType({
-  type: 'rk22-bench.item/v1',
-  schema: z.object({ name: z.string(), body: z.string() }).strict(),
-  indexes: [{ name: 'byName', fields: ['name'], unique: true }],
-});
+const itemType = 'rk22-bench.item/v1';
 
 const appendedType = 'rk22-bench.appended/v1';
 
@@ -132,7 +130,7 @@ type Operation = (index: number) => Promise<unknown>;
  * conflict.
  */
 const operationsOf = (
-  storage: StorageClient,
+  storage: Storage,
   context: Pick<HostContext, 'services'>,
 ): ReadonlyMap<string, Operation> => {
   const events = context.services.use(EventsService, {
@@ -149,7 +147,9 @@ const operationsOf = (
     if (index === 0) stream = `rk22-bench.events/${randomUUID()}`;
 
     await storage.commit({
-      append: [{ stream, events: [padded({ index })] }],
+      append: [
+        { stream, events: [fromJson(EntrySchema, padded({ index }))] },
+      ],
     });
   };
   const event: Operation = (index) =>
@@ -166,12 +166,18 @@ const operationsOf = (
     const id = `${randomUUID()}-${String(puts)}`;
 
     await storage.commit({
-      put: [{ type: itemType.type, id, value: padded({ name: id }) }],
+      put: [
+        {
+          type: itemType,
+          id,
+          value: fromJson(ItemSchema, padded({ name: id })),
+        },
+      ],
     });
   };
   const query: Operation = async () => {
     const page = await storage.query({
-      type: itemType.type,
+      type: itemType,
       index: 'byName',
       equals: [],
       limit: pageSize,
@@ -239,19 +245,14 @@ const run = async (message: Message): Promise<Message> => {
 runBundle({
   services: [[BenchService, { run }]],
   activate: async (context) => {
-    const storage = storageClient(context.services.use(StorageService), {
-      registrations: context.registrations,
-    });
-
-    storage.defineType(itemType);
-    await Promise.all([
+    const [storage] = await Promise.all([
+      openStorage(context, [ItemSchema.file, EntrySchema.file]),
       context.registrations.track(EventsService, (client) =>
         client.register({
           type: appendedType,
           messageType: AppendedSchema.typeName,
         }),
       ),
-      storage.settled(),
     ]);
     operations = operationsOf(storage, context);
   },

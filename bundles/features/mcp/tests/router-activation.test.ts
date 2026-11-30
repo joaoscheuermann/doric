@@ -11,6 +11,7 @@ import test from 'node:test';
 
 import { ContractError } from 'bundle/contracts';
 
+import { mcpStorageFiles } from '../src/host/store-codecs.js';
 import {
   failureOf,
   inputMessage,
@@ -58,7 +59,7 @@ const everyMethod = async (
 
 const NOT_ACTIVE = { code: 'unavailable', message: 'mcp is not active.' };
 
-void test('A1: activate defines mcp.server/v1, registers MCP_TOKEN and the three runtime hooks, in that order, then opens runtime/v2.Watch; no tools, lease or attachments call', async (t) => {
+void test('A1: activate registers mcp.server/v1 through storage/v2.Register once, registers MCP_TOKEN and the three runtime hooks, in that order, then opens runtime/v2.Watch; no tools, lease or attachments call', async (t) => {
   const world = routerWorld();
   t.after(() => world.stop());
 
@@ -70,19 +71,16 @@ void test('A1: activate defines mcp.server/v1, registers MCP_TOKEN and the three
   );
 
   assert.deepEqual(world.timeline, [
-    'storage.defineType',
+    'storage.register',
     'secrets.registerKind',
     'hooks.register',
     'hooks.register',
     'hooks.register',
     'runtime.watch',
   ]);
-  assert.deepEqual(world.defineTypes, [
-    {
-      type: 'mcp.server/v1',
-      indexes: [{ name: 'byProject', fields: ['projectId', 'createdKey'] }],
-    },
-  ]);
+  assert.equal(world.registers.length, 1);
+  for (const file of mcpStorageFiles)
+    assert.ok(world.registers[0]?.includes(file.proto.name), file.proto.name);
   assert.deepEqual(world.kindRegisters, [
     { id: 'MCP_TOKEN', required: ['secret'], optional: [], label: 'MCP token' },
   ]);
@@ -100,20 +98,17 @@ void test('A1: activate defines mcp.server/v1, registers MCP_TOKEN and the three
   assert.deepEqual(world.sandbox.started, []);
 });
 
-void test('A2: a refused DefineType rejects activate with it, and every method then answers unavailable', async (t) => {
+void test('A2: a refused Register rejects activate with its code, and every method then answers unavailable', async (t) => {
   const world = routerWorld();
   t.after(() => world.stop());
   world.failures.set(
-    'storage.defineType',
-    new ContractError(
-      'registration_conflict',
-      'mcp.server/v1 is defined by another bundle.',
-    ),
+    'storage.register',
+    new ContractError('not_owner', 'mcp.server/v1 belongs to another bundle.'),
   );
 
   const failure = await failureOf(() => world.activate());
 
-  assert.equal(failure.code, 'registration_conflict', failure.message);
+  assert.equal(failure.code, 'not_owner', failure.message);
   assert.deepEqual(
     (await everyMethod(world)).map(({ code }) => code),
     Array.from({ length: 10 }, () => 'unavailable'),

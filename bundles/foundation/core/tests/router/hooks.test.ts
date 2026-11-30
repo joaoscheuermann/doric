@@ -2,8 +2,7 @@
 // defined by their providers from the `.proto` options in `types`, handlers
 // registered by any instance under D4's key rule, and `Run` relayed to each
 // handler instance's `HookHandlerService` with today's semantics per kind.
-// Also `core.event-hooks/v1`, which `core` defines at `activate` and runs
-// after each committed `events/v1.Append`. A registering "instance" is a
+// `core.event-hooks/v1` is gone since S84. A registering "instance" is a
 // router client caller (incarnation 1); its handler service is the
 // per-target fake of `serveCore` (`handlers`, `handlerCalls`), and the
 // diagnostics it causes land in the `doric.diagnostics/v1` fake (`reports`).
@@ -24,19 +23,13 @@ import {
   ValueSchema,
 } from '@bufbuild/protobuf/wkt';
 import { type Client, ConnectError } from '@connectrpc/connect';
-import {
-  type CallScope,
-  ContractError,
-  fromConnectError,
-} from 'bundle/contracts';
-import { EventsService } from 'bundle/contracts/gen/doric/events/v1/events_pb.js';
+import { ContractError, fromConnectError } from 'bundle/contracts';
 import {
   type HookHandlerServiceHandleRequest,
   type HookHandlerServiceHandleResponseSchema,
   HooksService,
 } from 'bundle/contracts/gen/doric/hooks/v1/hooks_pb.js';
 
-import { OnEventAppendedHookInputSchema } from '../../src/contracts/gen/doric/core/event_hooks/v1/event_hooks_pb.js';
 import {
   type RoutedCore,
   type ServeCoreOptions,
@@ -59,7 +52,6 @@ const ShapeInput = messageOf('notes.hooks.ShapeInput');
 const AllowInput = messageOf('notes.hooks.AllowInput');
 const StepInput = messageOf('notes.hooks.StepInput');
 const UnwindInput = messageOf('notes.hooks.UnwindInput');
-const Added = messageOf('notes.Added');
 
 const pack = (desc: DescMessage, text: string): Any =>
   anyPack(desc, create(desc, { text } as MessageInitShape<typeof desc>));
@@ -80,18 +72,13 @@ const PROVIDES_HOOKS = `${NOTES_HOOKS}@1.0.0`;
 
 /**
  * The catalog of every test: `notes` and `alt` provide `notes.hooks/v1`,
- * `notes` also `notes.ghost/v1` (which no file defines) and the events of
- * the event-hooks test. The catalog order is `core`, then the bundles in
+ * `notes` also `notes.ghost/v1` (which no file defines). The catalog order is `core`, then the bundles in
  * this order.
  */
 const served = (options: ServeCoreOptions = {}): Promise<RoutedCore> =>
   serveCore({
     bundles: {
-      notes: [
-        PROVIDES_HOOKS,
-        'notes.ghost/v1@1.0.0',
-        'notes.added/v1@1.0.0',
-      ],
+      notes: [PROVIDES_HOOKS, 'notes.ghost/v1@1.0.0'],
       a: [],
       b: [],
       c: [],
@@ -203,26 +190,13 @@ const registered = async (
 const run = (core: RoutedCore, hook: string, input: Any) =>
   hooks(core, 'notes').run({ contract: NOTES_HOOKS, hook, input });
 
-/** Waits until `ready` holds or 2 s passed, polling every millisecond. */
-const until = async (ready: () => boolean) => {
-  const deadline = Date.now() + 2000;
-
-  while (!ready() && Date.now() < deadline) {
-    await new Promise((done) => setTimeout(done, 1));
-  }
-};
-
-const sleep = (ms: number) =>
-  new Promise((done) => setTimeout(done, ms));
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /** The next item of `items`, failing the test after 2 s. */
 const nextOf = async <T>(items: AsyncIterator<T>): Promise<T> => {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error('no item within 2 s')),
-      2000,
-    );
+    timer = setTimeout(() => reject(new Error('no item within 2 s')), 2000);
   });
 
   try {
@@ -603,7 +577,7 @@ void test('handler registrations follow D4: the same instance keeps its id with 
   });
 });
 
-void test('core.event-hooks/v1 is available after activate, and each committed append runs onEventAppendedHook at the registered instance without awaiting it', async () => {
+void test('core.event-hooks/v1 is not defined after activate (S84: rows reach the sink through EventSinkService)', async () => {
   await withCore(async (core) => {
     const stop = new AbortController();
     const watched = hooks(core, 'runtime')
@@ -614,60 +588,10 @@ void test('core.event-hooks/v1 is available after activate, and each committed a
       [Symbol.asyncIterator]();
 
     try {
-      assert.equal((await nextOf(watched)).available, true);
+      assert.equal((await nextOf(watched)).available, false);
     } finally {
       stop.abort();
       await watched.return?.().catch(() => undefined);
     }
-
-    serveHandler(core, 'runtime/1/1', () => {
-      throw new ContractError('unavailable', 'the observer is down');
-    });
-    await hooks(core, 'runtime').register({
-      contract: 'core.event-hooks/v1',
-      hook: 'onEventAppendedHook',
-    });
-
-    const scope: CallScope = { projectId: 'p-1', threadId: 't-1' };
-    const notes = core.client(EventsService, 'notes', { scope });
-
-    await notes.register({ type: 'notes.added/v1', messageType: 'notes.Added' });
-    await notes.sink({
-      scopeKeys: ['projectId', 'threadId'],
-      stream: 'notes.thread-events/{threadId}',
-    });
-
-    await rejectsWith(
-      notes.append({
-        type: 'notes.added/v1',
-        payload: anyPack(Added, create(Added, { noteId: '' } as never)),
-      }),
-      'invalid_input',
-    );
-    // A throwing handler does not fail the append.
-    await notes.append({
-      type: 'notes.added/v1',
-      payload: anyPack(Added, create(Added, { noteId: 'n-1' } as never)),
-    });
-
-    await until(() => handled(core).length > 0);
-    await sleep(20);
-
-    assert.deepEqual(handled(core), ['runtime/1/1']);
-
-    const request = core.handlerCalls[0]?.request as
-      | HookHandlerServiceHandleRequest
-      | undefined;
-
-    assert.equal(request?.contract, 'core.event-hooks/v1');
-    assert.equal(request?.hook, 'onEventAppendedHook');
-    assert.ok(request?.input !== undefined);
-
-    const input = anyUnpack(request.input, OnEventAppendedHookInputSchema);
-
-    assert.deepEqual(
-      { stream: input?.stream, type: input?.type },
-      { stream: 'notes.thread-events/t-1', type: 'notes.added/v1' },
-    );
   });
 });

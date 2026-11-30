@@ -92,8 +92,12 @@ ten methods, `Register`, `Get`, `Query`, `Read`, `Commit`, `Health`, `PutBlob`,
 `GetBlob`, `DeleteBlob` and `Watch`; `RegisterRequest` carries a descriptor set of at most 2 MiB,
 `QueryPage` has `optional string next_cursor`, and the other messages are
 copied from `storage/v1`; a basic host contract since S77a1, whose `Register`
-`sqlite` serves since S77a2, `Commit` and `Get` since S77a3a, `Query` since S77a3b, `Read` and `Commit`'s stream items since S78a, `Health`, `PutBlob`, `GetBlob` and `DeleteBlob` since S78b and `Watch` since S78c, so all ten, beside `storage/v1`, which `core`
-serves until S84), and the
+`sqlite` serves since S77a2, `Commit` and `Get` since S77a3a, `Query` since S77a3b, `Read` and `Commit`'s stream items since S78a, `Health`, `PutBlob`, `GetBlob` and `DeleteBlob` since S78b and `Watch` since S78c, so all ten; `storage/v1`, which `core` served until
+S84, has no provider in the shipped composition since then), `events/v1`
+1.2.0 (`doric/events/v1/events.proto`), whose handler service
+`EventSinkService` (`Append` of `{ stream, type, row }`) the instance that
+calls `Sink` implements and `core`'s `Append` calls with each row, answering
+once it answered, and the
 conformance suite's `doric/conformance/v1/conformance.proto`), with `buf/validate` and `google/rpc`, as `bundle/contracts/gen/<path>_pb.js`, resolved like the
 code entries. The `generate-proto` target writes it into `src/contracts/gen/`,
 which Git ignores, and `build` and `typecheck` depend on it; another project's
@@ -1073,28 +1077,28 @@ function isBasicContract(id: string): id is BasicContractId;
 function basicContractSpec(id: string): BasicContractSpec | undefined;
 ```
 
-| Contract             | Ref                | Environments            | Cardinality | Optional methods     | Source                                               |
-| -------------------- | ------------------ | ----------------------- | ----------- | -------------------- | ---------------------------------------------------- |
-| `hooks/v1`           | `HooksV1`          | all                     | one         |                      | [`hooks.ts`](src/contracts/basic/hooks.ts)           |
-| `log/v1`             | `LogV1`            | all                     | one         |                      | [`log.ts`](src/contracts/basic/log.ts)               |
-| `tools/v1`           | `ToolsV1`          | `host`                  | one         |                      | [`tools.ts`](src/contracts/basic/tools.ts)           |
-| `skills/v1`          | `SkillsV1`         | `host`                  | one         |                      | [`skills.ts`](src/contracts/basic/skills.ts)         |
-| `settings/v1`        | `SettingsV1`       | `host`, `desktopMain`   | one         |                      | [`settings.ts`](src/contracts/basic/settings.ts)     |
-| `secrets/v1`         | `SecretsV1`        | `host`                  | one         |                      | [`secrets.ts`](src/contracts/basic/secrets.ts)       |
-| `secrets.backend/v1` | `SecretsBackendV1` | `host`                  | one         |                      | [`secrets.ts`](src/contracts/basic/secrets.ts)       |
-| `storage/v1`         | `StorageV1`        | `host`                  | one         |                      | [`storage.ts`](src/contracts/basic/storage.ts)       |
-| `storage.backend/v1` | `StorageBackendV1` | `host`                  | one         |                      | [`storage.ts`](src/contracts/basic/storage.ts)       |
-| `storage.kv/v1`      |                    | `host`                  | one         |                      | gRPC only (`KvService`), no envelope methods         |
-| `storage/v2`         |                    | `host`                  | one         |                      | gRPC only (`StorageService`), no envelope methods    |
-| `events/v1`          | `EventsV1`         | `host`                  | one         |                      | [`events.ts`](src/contracts/basic/events.ts)         |
-| `models/v1`          | `ModelsV1`         | `host`                  | one         |                      | [`models.ts`](src/contracts/basic/models.ts)         |
-| `models.provider/v1` | `ModelsProviderV1` | `host`                  | many        |                      | [`models.ts`](src/contracts/basic/models.ts)         |
-| `commands/v1`        | `CommandsV1`       | `desktopMain`, `client` | one         |                      | [`commands.ts`](src/contracts/basic/commands.ts)     |
-| `ui/v1`              | `UiV1`             | `client`                | one         |                      | [`ui.ts`](src/contracts/basic/ui.ts)                 |
-| `navigation/v1`      | `NavigationV1`     | `client`                | one         | `forward`, `history` | [`navigation.ts`](src/contracts/basic/navigation.ts) |
-| `regions/v1`         | `RegionsV1`        | `client`                | one         |                      | [`regions.ts`](src/contracts/basic/regions.ts)       |
-| `windows/v1`         | `WindowsV1`        | `desktopMain`           | one         |                      | [`windows.ts`](src/contracts/basic/windows.ts)       |
-| `menus/v1`           | `MenusV1`          | `desktopMain`           | one         |                      | [`menus.ts`](src/contracts/basic/menus.ts)           |
+| Contract             | Ref                | Environments            | Cardinality | Optional methods     | Source                                                                                          |
+| -------------------- | ------------------ | ----------------------- | ----------- | -------------------- | ----------------------------------------------------------------------------------------------- |
+| `hooks/v1`           | `HooksV1`          | all                     | one         |                      | [`hooks.ts`](src/contracts/basic/hooks.ts)                                                      |
+| `log/v1`             | `LogV1`            | all                     | one         |                      | [`log.ts`](src/contracts/basic/log.ts)                                                          |
+| `tools/v1`           | `ToolsV1`          | `host`                  | one         |                      | [`tools.ts`](src/contracts/basic/tools.ts)                                                      |
+| `skills/v1`          | `SkillsV1`         | `host`                  | one         |                      | [`skills.ts`](src/contracts/basic/skills.ts)                                                    |
+| `settings/v1`        | `SettingsV1`       | `host`, `desktopMain`   | one         |                      | [`settings.ts`](src/contracts/basic/settings.ts)                                                |
+| `secrets/v1`         | `SecretsV1`        | `host`                  | one         |                      | [`secrets.ts`](src/contracts/basic/secrets.ts)                                                  |
+| `secrets.backend/v1` | `SecretsBackendV1` | `host`                  | one         |                      | [`secrets.ts`](src/contracts/basic/secrets.ts)                                                  |
+| `storage/v1`         | `StorageV1`        | `host`                  | one         |                      | [`storage.ts`](src/contracts/basic/storage.ts)                                                  |
+| `storage.backend/v1` | `StorageBackendV1` | `host`                  | one         |                      | [`storage.ts`](src/contracts/basic/storage.ts)                                                  |
+| `storage.kv/v1`      |                    | `host`                  | one         |                      | gRPC only (`KvService`), no envelope methods                                                    |
+| `storage/v2`         |                    | `host`                  | one         |                      | gRPC only (`StorageService`), no envelope methods                                               |
+| `events/v1`          | `EventsV1`         | `host`                  | one         |                      | [`events.ts`](src/contracts/basic/events.ts); 1.2.0 adds the handler service `EventSinkService` |
+| `models/v1`          | `ModelsV1`         | `host`                  | one         |                      | [`models.ts`](src/contracts/basic/models.ts)                                                    |
+| `models.provider/v1` | `ModelsProviderV1` | `host`                  | many        |                      | [`models.ts`](src/contracts/basic/models.ts)                                                    |
+| `commands/v1`        | `CommandsV1`       | `desktopMain`, `client` | one         |                      | [`commands.ts`](src/contracts/basic/commands.ts)                                                |
+| `ui/v1`              | `UiV1`             | `client`                | one         |                      | [`ui.ts`](src/contracts/basic/ui.ts)                                                            |
+| `navigation/v1`      | `NavigationV1`     | `client`                | one         | `forward`, `history` | [`navigation.ts`](src/contracts/basic/navigation.ts)                                            |
+| `regions/v1`         | `RegionsV1`        | `client`                | one         |                      | [`regions.ts`](src/contracts/basic/regions.ts)                                                  |
+| `windows/v1`         | `WindowsV1`        | `desktopMain`           | one         |                      | [`windows.ts`](src/contracts/basic/windows.ts)                                                  |
+| `menus/v1`           | `MenusV1`          | `desktopMain`           | one         |                      | [`menus.ts`](src/contracts/basic/menus.ts)                                                      |
 
 Each source file also exports the contract's types and zod schemas, listed in
 [Exports per source file](#exports-per-source-file). The exported helpers
@@ -3120,7 +3124,7 @@ The host side of the platform ([`src/platform/index.ts`](src/platform/index.ts))
 function startPlatform(options: PlatformOptions): Promise<Platform>;
 interface PlatformOptions {
   // ... routerAddress, publicAddress, index, resolved, commandOf, ...
-  readonly startup?: StartupSink; // sink of doric.startup/v1; also hears stage('database_client')
+  readonly startup?: StartupSink; // sink of doric.startup/v1; also hears stage('database_client'), unless platformKeys
   readonly composition?: PlatformCompositionOptions; // { overridesPath, read, resolve }; undefined: Disable and ResetComposition answer UNIMPLEMENTED
   readonly hostPart?: (bundleId: string) => boolean; // undefined: every bundle has one
   readonly beforeListen?: (doric: DoricCaller) => Promise<void>;

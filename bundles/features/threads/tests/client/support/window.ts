@@ -88,8 +88,7 @@ const hostCandidate: CatalogCandidate = {
     version: '1.0.0',
     engines: { doric: '^1.0.0' },
     provides: [
-      'storage.backend/v1@1.0.0',
-      'secrets.backend/v1@1.0.0',
+      'storage/v2@2.0.0',
       'runtime.threads/v1@1.8.0',
       'host-config/v1@1.1.0',
       'runtime.attachments/v1@1.0.0',
@@ -102,8 +101,7 @@ const hostCandidate: CatalogCandidate = {
     descriptorVersion: 1,
     bundle: { id: 'host', version: '1.0.0' },
     contracts: [
-      ['storage.backend/v1', '1.0.0'],
-      ['secrets.backend/v1', '1.0.0'],
+      ['storage/v2', '2.0.0'],
       ['runtime.threads/v1', '1.8.0'],
       ['host-config/v1', '1.1.0'],
       ['runtime.attachments/v1', '1.0.0'],

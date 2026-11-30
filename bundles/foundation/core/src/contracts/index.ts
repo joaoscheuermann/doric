@@ -19,12 +19,7 @@ export {
   OpenSettingsCommandV1,
   openSettingsInput,
 } from './commands.js';
-export {
-  CoreEventHooksV1,
-  CoreHooksV1,
-  onBeforeOpenWindowHook,
-  onEventAppendedHook,
-} from './hooks.js';
+export { CoreHooksV1, onBeforeOpenWindowHook } from './hooks.js';
 export {
   settingsGenerationId,
   settingsGenerationType,

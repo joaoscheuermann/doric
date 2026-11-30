@@ -1,5 +1,5 @@
 // The real bundles as the host would distribute them: their built dist files
-// (desktop and client parts, contracts, schemas), plus the real postgres
+// (desktop and client parts, contracts, schemas), plus the real sqlite
 // foundation that satisfies the core's backends.
 
 import { createHash } from 'node:crypto';
@@ -40,27 +40,32 @@ export const THREADS_DIST = resolve('bundles/features/threads/dist');
 export const DEFAULT_DIST = resolve('bundles/runtime/default/dist');
 /** The real host-config bundle: only its manifest, descriptor and schemas. */
 const HOST_CONFIG_DIST = resolve('bundles/foundation/host-config/dist');
-/** The real foundation bundle: its manifest names the backends it serves. */
-export const POSTGRES_DIST = resolve('bundles/foundation/postgres/dist');
+/** The real storage engine bundle's source manifest (it has no `dist` build of TypeScript). */
+export const SQLITE_MANIFEST = resolve(
+  'bundles/foundation/sqlite/manifest.json',
+);
 
 /**
- * The host-only foundation that satisfies the core's backends: the `.backend/v1`
- * contracts the real `postgres` bundle provides, in the manifest's order, cut
+ * The host-only foundation that satisfies the core's storage (S84): the
+ * contracts the real `sqlite` bundle provides, in the manifest's order, cut
  * to the synthetic descriptors' shape (no host part; the host answers the
  * calls).
  */
-export const postgresFoundation = async (): Promise<FixtureBundle> => {
-  const manifest = JSON.parse(
-    await readFile(join(POSTGRES_DIST, 'manifest.json'), 'utf8'),
-  ) as { readonly id: string; readonly provides: readonly string[] };
+export const sqliteFoundation = async (): Promise<FixtureBundle> => {
+  const manifest = JSON.parse(await readFile(SQLITE_MANIFEST, 'utf8')) as {
+    readonly id: string;
+    readonly provides: readonly string[];
+  };
 
   return {
     id: manifest.id,
     phase: 'foundation',
-    provides: manifest.provides
-      .map((entry) => entry.slice(0, entry.indexOf('@')))
-      .filter((id) => id.endsWith('.backend/v1'))
-      .map((id) => ({ id, environment: 'host' as const, local: true })),
+    provides: manifest.provides.map((entry) => ({
+      id: entry.slice(0, entry.indexOf('@')),
+      version: entry.slice(entry.indexOf('@') + 1),
+      environment: 'host' as const,
+      local: true,
+    })),
   };
 };
 
@@ -258,7 +263,7 @@ const builtDistribution = async (input: {
 }> => {
   const fixture = fixtureDistribution({
     core: input.core ?? 'core',
-    bundles: [await postgresFoundation(), ...(input.bundles ?? [])],
+    bundles: [await sqliteFoundation(), ...(input.bundles ?? [])],
     ...(input.generation === undefined ? {} : { generation: input.generation }),
     ...(input.hostBoot === undefined ? {} : { hostBoot: input.hostBoot }),
   });
@@ -350,7 +355,7 @@ const HOST_ONLY_KEPT: Readonly<Record<string, readonly string[]>> = {
 
 /**
  * The workspace distribution: the real core, layout, resources, git, files,
- * chat, usage, settings, workspace and account, the postgres foundation, and host-only cuts of the runtime,
+ * chat, usage, settings, workspace and account, the sqlite foundation, and host-only cuts of the runtime,
  * comments and host-config bundles that provide the host contracts those
  * bundles `require` and none of them provides (`runtime/v2`,
  * `runtime.threads/v1`, `runtime.records/v1` with the runtime's client part,

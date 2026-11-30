@@ -29,7 +29,7 @@ import {
   startHostPlatform,
 } from '../src/lib/bundles/boot.js';
 import { firstStreamItem } from './helpers/api.js';
-import { freshDatabase } from './helpers/host.js';
+import { freshStore } from './helpers/host.js';
 import {
   baseEnvironment,
   credentialKey,
@@ -46,25 +46,16 @@ import {
 // Build doric first: these tests boot the bundles the host stages in
 // dist/bundles (`stage --dev`) with the composition it ships, through
 // `startHostPlatform`, as `src/index.ts` does. Each host part runs in its own
-// process, a direct child of this test process. A boot that reaches the
-// storage identity needs PostgreSQL (`DORIC_TEST_DATABASE_URL`); a boot that
-// ends with a structural fault reads no database, so those cases run without.
+// process, a direct child of this test process. Every boot runs on an
+// initialised `sqlite` store (`freshStore`, S84): the host reads the
+// platform's keys once the backends are up, before any structural check.
 
 /** The built bundles the host stages, and the composition it ships. */
 const bundlesPath = 'app/backend/doric-host/dist/bundles';
 const compositionPath = 'app/backend/doric-host/composition.json';
 
-/** The options of a case that boots over a database. */
-const needsDatabase = {
-  skip:
-    process.env.DORIC_TEST_DATABASE_URL === undefined
-      ? 'Requires DORIC_TEST_DATABASE_URL'
-      : false,
-  timeout: 180_000,
-} as const;
-
-/** The case boots without a database: the boot ends before the identity read. */
-const noDatabase = { timeout: 180_000 } as const;
+/** The options of a case that boots over an initialised store. */
+const needsStore = { timeout: 180_000 } as const;
 
 /** A startup sink that keeps the stages and the lines it is told. */
 const startupRecord = () => {
@@ -121,25 +112,19 @@ const boot = async (
   });
 };
 
-/** Boots over a fresh database and shuts the host down after `run`. */
+/** Boots over a fresh, initialised store and shuts the host down after `run`. */
 const withHost = async (
   run: (host: HostPlatform) => Promise<void>,
   options: Omit<Parameters<typeof boot>[0] & object, 'env'> = {},
 ): Promise<void> => {
-  const connectionString = process.env.DORIC_TEST_DATABASE_URL;
-  assert.ok(connectionString);
-  const database = await freshDatabase(connectionString);
-  const storage = await mkdtemp(
-    join('app/backend/doric-host/dist-tests', 'storage-'),
-  );
+  const store = await freshStore();
 
   try {
     const host = await boot({
       ...options,
       env: baseEnvironment({
-        DORIC_DATABASE_URL: database.url,
         DORIC_CREDENTIAL_KEY: credentialKey,
-        DORIC_STORAGE_PATH: storage,
+        DORIC_STORAGE_PATH: store.path,
       }),
     });
 
@@ -149,8 +134,7 @@ const withHost = async (
       await host.platform.shutdown();
     }
   } finally {
-    await database.close();
-    await rm(storage, { recursive: true, force: true });
+    await store.close();
   }
 };
 
@@ -196,6 +180,7 @@ const assertRecovery = async (
   const directory = await mkdtemp(
     join('app/backend/doric-host/dist-tests', 'composition-'),
   );
+  const store = await freshStore();
   const { lines, logger } = recorded();
 
   try {
@@ -206,6 +191,7 @@ const assertRecovery = async (
         composition: path,
         variables: { DORIC_COMPOSITION: path },
         logger,
+        env: baseEnvironment({ DORIC_STORAGE_PATH: store.path }),
       }),
       (error: unknown) =>
         error instanceof BundleRecoveryError &&
@@ -226,6 +212,7 @@ const assertRecovery = async (
     assert.deepEqual(await childProcesses(process.pid), []);
   } finally {
     await rm(directory, { recursive: true, force: true });
+    await store.close();
   }
 };
 
@@ -277,7 +264,7 @@ void test('the bundles root and composition come from the environment or the hos
 
 void test(
   'a contract the composition requires that no provider serves refuses the boot with Bundle recovery mode',
-  noDatabase,
+  needsStore,
   async () => {
     await assertRecovery(
       (composition) => ({
@@ -294,7 +281,7 @@ void test(
 
 void test(
   'a composition without the runtime has no structural provider and the boot refuses it',
-  noDatabase,
+  needsStore,
   async () => {
     await assertRecovery(
       (composition) => ({
@@ -328,7 +315,7 @@ void test('hostReady logs a failing onHostReadyHook at warn and never throws', a
 
 void test(
   'every enabled bundle is active, one process per host part, and the client-only bundles are never spawned',
-  needsDatabase,
+  needsStore,
   async () => {
     await withHost(async (host) => {
       const states = Object.fromEntries(
@@ -339,7 +326,7 @@ void test(
         assert.equal(states[id], 'active', id);
       // `firecracker` is staged beside `docker` but not enabled (D10-9).
       assert.notEqual(states.firecracker, 'active');
-      assert.deepEqual(host.resolved.order.slice(0, 2), ['postgres', 'core']);
+      assert.deepEqual(host.resolved.order.slice(0, 2), ['sqlite', 'core']);
 
       const spawned = await spawnedBundles(
         bundlesPath,
@@ -350,9 +337,37 @@ void test(
   },
 );
 
+void test('the shipped composition names no postgres and gives storage/v2 to sqlite (AC4.21)', async () => {
+  const shipped = JSON.parse(await readFile(compositionPath, 'utf8')) as {
+    readonly enabled: readonly string[];
+    readonly providers?: Readonly<Record<string, string>>;
+  };
+
+  assert.ok(shipped.enabled.includes('sqlite'));
+  assert.ok(!JSON.stringify(shipped).includes('postgres'));
+  assert.deepEqual(shipped.providers, { 'storage/v2': 'sqlite' });
+
+  // The enabled bundles' manifests name none of phase 3's storage contracts
+  // (Q7: the `postgres` bundle itself goes with S85b).
+  const removed = [
+    'storage/v1',
+    'storage.backend/v1',
+    'secrets.backend/v1',
+    'core.event-hooks/v1',
+  ];
+  for (const id of shipped.enabled) {
+    const manifest = JSON.parse(
+      await readFile(join(bundlesPath, id, 'manifest.json'), 'utf8'),
+    ) as Record<string, unknown>;
+    const named = JSON.stringify(manifest);
+    for (const contract of removed)
+      assert.ok(!named.includes(`"${contract}@`), `${id} names ${contract}`);
+  }
+});
+
 void test(
   "tools/v1.List as doric names today's tools in their order",
-  needsDatabase,
+  needsStore,
   async () => {
     await withHost(async (host) => {
       assert.deepEqual(await listedTools(host), todaysTools);
@@ -362,7 +377,7 @@ void test(
 
 void test(
   'api.status/v1 answers on the public listener',
-  needsDatabase,
+  needsStore,
   async () => {
     await withHost(async (host) => {
       assert.ok(host.platform.publicPort);
@@ -378,7 +393,7 @@ void test(
 
 void test(
   'a quarantined optional bundle leaves the host up and the others serving',
-  needsDatabase,
+  needsStore,
   async () => {
     const root = await stagedCopy();
     const exits: number[] = [];
@@ -471,7 +486,7 @@ const stagedService = async (
 
 void test(
   'secrets/v1.Kinds as doric lists API_TOKEN, USERNAME_PASSWORD, GIT and MCP_TOKEN with the git and mcp definitions',
-  needsDatabase,
+  needsStore,
   async () => {
     await withHost(async (host) => {
       const { kinds } = await host.platform.client(SecretsService).kinds({});
@@ -512,7 +527,7 @@ void test(
 // fixtures; a definition's schemas are JSON text in `tools/v1`, parsed here.
 void test(
   'tools/v1.List and skills/v1.List as doric keep the stage-1 definitions, settings, records and availability flags',
-  needsDatabase,
+  needsStore,
   async () => {
     await withHost(async (host) => {
       const tools = (await host.platform.client(ToolsService).list({})).tools;
@@ -571,7 +586,7 @@ void test(
 // (SK-1).
 void test(
   'skills/v1.List as doric names the bundle that registers each own skill, and keeps cross-bundle allowedTools as given',
-  needsDatabase,
+  needsStore,
   async () => {
     await withHost(async (host) => {
       const skills = (await host.platform.client(SkillsService).list({}))
@@ -617,7 +632,7 @@ void test(
 // its next incarnation registers it again, once.
 void test(
   'a killed web process: its next incarnation lists web-research again, from web, exactly once',
-  needsDatabase,
+  needsStore,
   async () => {
     await withHost(async (host) => {
       const owners = async (): Promise<string[]> =>
@@ -665,7 +680,7 @@ void test(
 // D25).
 void test(
   'B14: the default host has no ask, papercraft_preview or papercraft-preview, has openui and papercraft, and serves neither threads.ask/v1, openui.setting/v1 nor the openui.generative-ui/v1 space',
-  needsDatabase,
+  needsStore,
   async () => {
     await withHost(async (host) => {
       const tools = await listedTools(host);
@@ -695,7 +710,7 @@ void test(
 
 void test(
   'DORIC_SANDBOX_PROVIDER=firecracker boots the shipped composition with firecracker active, docker disabled and firecracker the only sandbox/v1 provider',
-  needsDatabase,
+  needsStore,
   async () => {
     // `withHost` resolves only once the boot passed the structural check.
     await withHost(
@@ -815,7 +830,7 @@ const upgradeEcho = (
 // listener (contracts `s62d.md` §5 test 15).
 void test(
   'T3.2: a token exposed through screen.relay/v1 proxies HTTP and a WebSocket upgrade on the public listener, and an unknown token answers 404',
-  needsDatabase,
+  needsStore,
   async () => {
     const upstream = await screenUpstream();
 
@@ -878,7 +893,7 @@ const descriptionOf = (text: string): string | undefined =>
 // needs a Project sandbox, so it is the end-to-end test's (Q8).
 void test(
   "T3.11: openui's and papercraft's skills and default's built-in agents are read through context.assets under stage --dev",
-  needsDatabase,
+  needsStore,
   async () => {
     await withHost(async (host) => {
       const skills = (await host.platform.client(SkillsService).list({}))

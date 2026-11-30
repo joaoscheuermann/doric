@@ -13,7 +13,7 @@ import {
   startHostPlatform,
 } from '../src/lib/bundles/boot.js';
 import { callApi, openStream } from './helpers/api.js';
-import { freshDatabase } from './helpers/host.js';
+import { freshStore } from './helpers/host.js';
 import {
   papercraftPrompts,
   scriptedEndpoint,
@@ -101,8 +101,8 @@ const nodelessRoot = async (): Promise<string> => {
  * `composition.json`, then `startHostPlatform`), with `enabled` naming
  * `nodeless-sandbox` in `docker`'s place, the public listener on
  * 127.0.0.1:0, and `env` as the instances' base environment (this process's
- * without `DORIC_*`, plus `DORIC_DATABASE_URL`, `DORIC_CREDENTIAL_KEY`,
- * `DORIC_STORAGE_PATH`). Rejects as `startHostPlatform` does
+ * without `DORIC_*`, plus `DORIC_CREDENTIAL_KEY` and `DORIC_STORAGE_PATH`, an
+ * initialised store). Rejects as `startHostPlatform` does
  * (`BundleRecoveryError` when `sandbox/v1` has no provider). The caller
  * shuts the platform down.
  */
@@ -151,34 +151,23 @@ interface ThreadItem {
 }
 
 void test('PC23: a papercraft skill load read from the log brings the library instruct at the second prompt start', {
-  skip:
-    process.env.DORIC_TEST_DATABASE_URL === undefined
-      ? 'Requires DORIC_TEST_DATABASE_URL'
-      : false,
   timeout: 180_000,
 }, async (t) => {
-  const connectionString = process.env.DORIC_TEST_DATABASE_URL;
-  assert.ok(connectionString);
   const cleanup = cleanupStack();
   t.after(() => cleanup.close());
 
   const model = await scriptedEndpoint();
   cleanup.defer(model.close);
-  const database = await freshDatabase(connectionString);
-  cleanup.defer(database.close);
+  const store = await freshStore();
+  cleanup.defer(store.close);
   const root = await nodelessRoot();
   cleanup.defer(() => rm(root, { recursive: true, force: true }));
-  const storage = await mkdtemp(
-    join('app/backend/doric-host/dist-tests', 'storage-'),
-  );
-  cleanup.defer(() => rm(storage, { recursive: true, force: true }));
   const { lines, logger } = recorded();
   const host = await bootNodeless(
     root,
     baseEnvironment({
-      DORIC_DATABASE_URL: database.url,
       DORIC_CREDENTIAL_KEY: credentialKey,
-      DORIC_STORAGE_PATH: storage,
+      DORIC_STORAGE_PATH: store.path,
     }),
     logger,
   );

@@ -3,10 +3,10 @@
 // `runtime.threads/v1` and the generation handover.
 
 import type { ServiceImpl } from '@connectrpc/connect';
-import { ContractError } from 'bundle/contracts';
+import { ContractError, callOf } from 'bundle/contracts';
+import type { EventSinkService } from 'bundle/contracts/gen/doric/events/v1/events_pb.js';
 import { OnHostStopHookInputSchema } from 'bundle/contracts/gen/doric/platform/app/hooks/v1/hooks_pb.js';
 import { type HookHandlers, type HostContext, onHostStart } from 'bundle/host';
-import { OnEventAppendedHookInputSchema } from 'core/contracts/gen/doric/core/event_hooks/v1/event_hooks_pb.js';
 
 import type { SessionService } from '../contracts/gen/doric/executor/session/v1/session_pb.js';
 import type { AttachmentsService } from '../contracts/gen/doric/runtime/attachments/v1/attachments_pb.js';
@@ -15,7 +15,7 @@ import type { ThreadsService } from '../contracts/gen/doric/runtime/threads/v1/t
 import type { UsageService } from '../contracts/gen/doric/runtime/usage/v1/usage_pb.js';
 import type { RuntimeService } from '../contracts/gen/doric/runtime/v2/runtime_pb.js';
 import type { WorkspaceService } from '../contracts/gen/doric/runtime/workspace/v1/workspace_pb.js';
-import { onEventAppended } from './appends.js';
+import { appendThreadEvent } from './appends.js';
 import { createRuntimeCore, type RuntimeCore, runtimeStores } from './core.js';
 import type { ArchiveSchedule } from './domain/archiver.js';
 import type { Bindings } from './domain/bindings.js';
@@ -28,7 +28,7 @@ import {
 } from './routed.js';
 import { routedExecutor } from './routed-executor.js';
 import { routedAttachmentsService } from './rpc/attachments.js';
-import { detached, SHUTTING_DOWN } from './rpc/errors.js';
+import { detached, routed, SHUTTING_DOWN } from './rpc/errors.js';
 import { installRoutedHandover } from './rpc/handover.js';
 import { routedLeaseService } from './rpc/lease.js';
 import { routedRuntimeService } from './rpc/runtime.js';
@@ -54,6 +54,12 @@ export interface RuntimeImplementations {
   readonly workspace: ServiceImpl<typeof WorkspaceService>;
   /** `executor.session/v1` (S48). */
   readonly session: ServiceImpl<typeof SessionService>;
+  /**
+   * `events/v1`'s `EventSinkService` (S84): the rows other bundles append
+   * to a Thread's log, through `appendThreadEvent` over the activated
+   * storage and Thread store. `unavailable` before `activate` resolved.
+   */
+  readonly eventSink: ServiceImpl<typeof EventSinkService>;
 }
 
 export interface RuntimeServicesOptions {
@@ -86,9 +92,10 @@ export interface RuntimeServices {
    * 2. `routedRuntimeHooks(context)`; `defined` is not awaited, and a failure
    *    is logged at `warn`.
    * 3. `routedPorts`, `runtimeStores(storage, ports,
-   *    notices.publisher.event)`, then `createRuntimeCore`.
-   * 4. `hooks.register(context, OnEventAppendedHookInputSchema, ({stream,
-   *    type}) => onEventAppended(threads)({stream, type}))`.
+   *    notices.publisher.event)`, then `createRuntimeCore`; from then on
+   *    `eventSink` serves `appendThreadEvent(storage, threads)`.
+   * 4. (No hook: since S84 the rows other bundles append arrive through
+   *    `EventSinkService`, which `core` calls.)
    * 5. `onHostStart(hooks, context, step)`. The step, under the run's call,
    *    does `stage('workspace_reconciliation')`, `log('info', 'Reconciling
    *    persisted projects and threads')`, `lifecycle.recover()`, then
@@ -100,7 +107,7 @@ export interface RuntimeServices {
    *    every session the same way first (S47b).
    * 8. `context.instances.onGone((instance) =>
    *    sessions.dropInstance(instance))` (S47b).
-   * The RPCs are served once steps 1–3 are done. Steps 4–6 are awaited too;
+   * The RPCs are served once steps 1–3 are done. Steps 5–6 are awaited too;
    * a refusal rejects `activate`. Throws a `TypeError` on a second call.
    */
   activate(context: HostContext, hooks: HookHandlers): Promise<void>;
@@ -129,6 +136,8 @@ export const createRuntimeServices = (
   const sessions = createThreadSessions();
   /** The executor sessions of running `executor/v1` calls (S48b). */
   const executorSessions = createExecutorSessions();
+  /** `appendThreadEvent` over the activated stores; set in step 3. */
+  let append: ReturnType<typeof appendThreadEvent> | undefined;
   const core = (): RuntimeCore => {
     if (bound === undefined)
       throw new ContractError('unavailable', 'runtime is not activated.');
@@ -149,6 +158,20 @@ export const createRuntimeServices = (
       lease: routedLeaseService(core, sessions),
       workspace: routedWorkspaceService(core, sessions, () => log),
       session: routedSessionService(executorSessions),
+      eventSink: {
+        append: (request, context) =>
+          routed(async () => {
+            const sink = append;
+            if (sink === undefined)
+              throw new ContractError(
+                'unavailable',
+                'runtime is not activated.',
+              );
+            const call = callOf(context);
+            await detached(() => sink(request, call));
+            return {};
+          }),
+      },
     },
     activate: async (context, hooks) => {
       if (activated) throw new TypeError('runtime is already activated.');
@@ -188,17 +211,7 @@ export const createRuntimeServices = (
           : { archiveSchedule: options.archiveSchedule }),
       });
       bound = runtime;
-
-      // What other bundles append to a Thread's log through `events/v1` is
-      // folded into the Thread the moment it is committed.
-      const appended = onEventAppended(stores.threads);
-      await hooks.register(
-        context,
-        OnEventAppendedHookInputSchema,
-        async ({ stream, type }) => {
-          await detached(() => appended({ stream, type }));
-        },
-      );
+      append = appendThreadEvent(storage, stores.threads);
       await onHostStart(hooks, context, async (startup) => {
         await startup.stage('workspace_reconciliation');
         await startup.log('info', 'Reconciling persisted projects and threads');

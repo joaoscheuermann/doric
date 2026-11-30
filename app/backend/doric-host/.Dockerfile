@@ -37,6 +37,10 @@ ENV CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup RUSTUP_TOOLCHAIN=1
 # installation: npm materializes workspace links and TypeScript follows project
 # references across package boundaries while compiling Doric and its bundles.
 COPY package.json package-lock.json nx.json tsconfig.json tsconfig.base.json ./
+# Nx reads `.gitignore` to leave build outputs out of the project graph: without
+# it, the bundles `build-bundles` stages under `dist/` add dependencies, and the
+# TypeScript sync check of `build-storage-scripts` fails.
+COPY .gitignore ./
 COPY patches ./patches
 # The Cargo workspace: its members are crates under `bundles/` and `packages/`,
 # copied below, and the SEA spike's stub.

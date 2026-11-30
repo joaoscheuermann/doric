@@ -71,6 +71,8 @@ const hostContractVersions: Readonly<Record<string, string>> = {
   // The configuration that carries the optional profile (DORIC-86) and the
   // auto-archive policy (thread-archive §9).
   'host-config/v1': '1.4.0',
+  // `core`'s storage since S84.
+  'storage/v2': '2.0.0',
   // The icons of providers and models (model icons).
   'models/v1': '1.3.0',
   // `setThreadExecution` (per-thread model).
@@ -92,8 +94,7 @@ const hostCandidateWithout = (
     version: '1.0.0',
     engines: { doric: '^1.0.0' },
     provides: [
-      'storage.backend/v1@1.0.0',
-      'secrets.backend/v1@1.0.0',
+      `storage/v2@${hostContractVersion('storage/v2')}`,
       `host-config/v1@${hostContractVersion('host-config/v1')}`,
       `runtime.threads/v1@${hostContractVersion('runtime.threads/v1')}`,
     ].filter((entry) => !absent.has(entry.split('@')[0] ?? '')),
@@ -102,12 +103,7 @@ const hostCandidateWithout = (
   descriptor: {
     descriptorVersion: 1,
     bundle: { id: 'host', version: '1.0.0' },
-    contracts: [
-      'storage.backend/v1',
-      'secrets.backend/v1',
-      'host-config/v1',
-      'runtime.threads/v1',
-    ]
+    contracts: ['storage/v2', 'host-config/v1', 'runtime.threads/v1']
       .filter((id) => !absent.has(id))
       .map((id) => ({
         id,

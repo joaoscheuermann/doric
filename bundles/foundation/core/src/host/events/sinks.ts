@@ -3,21 +3,34 @@ import {
   type Disposable,
   type EventSinkSpec,
 } from 'bundle/contracts';
+import type { StampedCaller } from 'bundle/host';
 
 import { collidesIn, seenBy, type View } from '../../shared/partition.js';
 import { once } from '../../shared/state.js';
 
-/** The sink of the events/v1 provider and the bundle that registered it. */
+/**
+ * The sink of the events/v1 provider, the bundle that registered it and the
+ * instance whose `EventSinkService` takes its rows.
+ */
 export interface EventSinkEntry {
   readonly spec: EventSinkSpec;
   readonly owner: string;
+  readonly instance: StampedCaller;
 }
 
 export interface EventSinks {
   /** The sink as `view` sees it, or `invalid_scope` when none is registered. */
   require(type: string, view: View): EventSinkEntry;
-  /** Registers the sink for its owner in the partition of `view`. */
-  register(spec: EventSinkSpec, owner: string, view: View): Disposable;
+  /**
+   * Registers the sink for its owner, served by `instance`, in the partition
+   * of `view`.
+   */
+  register(
+    spec: EventSinkSpec,
+    owner: string,
+    instance: StampedCaller,
+    view: View,
+  ): Disposable;
 }
 
 interface Slot {
@@ -48,7 +61,7 @@ export const createEventSinks = (): EventSinks => {
 
       return entry;
     },
-    register: (spec, owner, view) => {
+    register: (spec, owner, instance, view) => {
       const current = slots.find((slot) => collidesIn(slot.generation, view));
 
       if (current !== undefined) {
@@ -60,7 +73,7 @@ export const createEventSinks = (): EventSinks => {
       }
 
       const slot: Slot = {
-        entry: { spec, owner },
+        entry: { spec, owner, instance },
         generation: view.generation,
       };
 

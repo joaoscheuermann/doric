@@ -178,8 +178,9 @@ void test('the manifest provides and requires exactly the stage 5 contracts', as
   // terminal contract leave with the nine lease reads, so the bundle is the
   // major 3.0.0 and no longer watches terminal/v1 or resources/v1. The
   // provider-less configuration (runtime.threads/v1 1.11.0) is a contract
-  // minor, so the bundle is 3.1.0.
-  assert.equal(manifest.version, '3.1.0');
+  // minor, so the bundle is 3.1.0. S84: `storage/v2` and `EventSinkService`,
+  // a minor, so 3.2.0.
+  assert.equal(manifest.version, '3.2.0');
   // S62c (§2.3): the runtime calls the agent through executor/v1 when an
   // executor is there, and serves it executor.session/v1, so the runtime no
   // longer requires the executor that requires it back.
@@ -232,12 +233,11 @@ void test('the manifest provides and requires exactly the stage 5 contracts', as
     'executor.session/v1@1.0.0',
   ]);
   assert.deepEqual(manifest.requires, [
-    // 1.1.0: putBlob and getBlob, which hold the attachments' bytes.
-    'storage/v1@^1.1.0',
-    'events/v1@^1.0.0',
+    // S84: runtime's records on `storage/v2`, served by `sqlite`.
+    'storage/v2@^2.0.0',
+    // 1.2.0: runtime's `EventSinkService` takes the rows other bundles append.
+    'events/v1@^1.2.0',
     'hooks/v1@^1.0.0',
-    // The core's hooks: an append another bundle made reaches the runtime.
-    'core.event-hooks/v1@^1.0.0',
     'log/v1@^1.0.0',
     'secrets/v1@^1.0.0',
     'models/v1@^1.0.0',

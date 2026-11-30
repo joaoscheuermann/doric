@@ -11,7 +11,7 @@ import {
   reasonOf,
 } from '../../doric-host/tests/helpers/api.js';
 import {
-  freshDatabase,
+  freshStore,
   startHostProcess,
 } from '../../doric-host/tests/helpers/host.js';
 import {
@@ -30,17 +30,16 @@ import { cleanupStack } from '../../doric-host/tests/helpers/persistence-fixture
 import { bundlePid } from '../../doric-host/tests/helpers/processes.js';
 
 // The full host: the compiled platform host with its staged bundles, each a
-// process of its own, PostgreSQL and a real Docker sandbox. Only the model
+// process of its own, a `sqlite` store and a real Docker sandbox. Only the model
 // endpoint is scripted; tools, storage, the transport and the sandbox are
 // real. A client reaches the host as any client outside it does: the public
 // `doric.api.*` services, Connect JSON over `fetch` (AC3.2, T3.1). Build
 // doric-host first.
 
-const connectionString = process.env.DORIC_TEST_DATABASE_URL;
-const enabled = connectionString && process.env.DORIC_TEST_SANDBOX === 'true';
-const skip = enabled
-  ? false
-  : 'Requires DORIC_TEST_DATABASE_URL and DORIC_TEST_SANDBOX=true';
+const skip =
+  process.env.DORIC_TEST_SANDBOX === 'true'
+    ? false
+    : 'Requires DORIC_TEST_SANDBOX=true';
 const bundlesPath = 'app/backend/doric-host/dist/bundles';
 
 interface Project {
@@ -326,17 +325,16 @@ const refusal = async (call: Promise<unknown>): Promise<ApiError> => {
   return assert.fail('the call was answered');
 };
 
-/** A fresh database, the scripted model and the host process on them. */
+/** A fresh store, the scripted model and the host process on them. */
 const startFixture = async (t: TestContext) => {
-  assert.ok(connectionString);
   const cleanup = cleanupStack();
   t.after(() => cleanup.close());
-  const database = await freshDatabase(connectionString);
-  cleanup.defer(database.close);
+  const store = await freshStore();
+  cleanup.defer(store.close);
   const model = await scriptedEndpoint();
   cleanup.defer(model.close);
   const host = await startHostProcess(
-    { DORIC_DATABASE_URL: database.url },
+    { DORIC_STORAGE_PATH: store.path },
     { timeoutMs: 120_000 },
   );
   cleanup.defer(host.close);

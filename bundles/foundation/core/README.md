@@ -24,9 +24,9 @@ feature docs, which state each contract at the level the feature needs:
   `models/v1.resolve`.
 - [Usage](../../../docs/features/usage.md): `models/v1.contextWindow`.
 - [Attachments](../../../docs/features/attachments.md): the blobs of
-  `storage/v1` and `models/v1.inputModalities`.
+  `storage/v2` and `models/v1.inputModalities`.
 - [Projects and Threads](../../../docs/features/projects-and-threads.md):
-  `storage/v1`, `events/v1` and `core.event-hooks/v1`.
+  `storage/v2` and `events/v1`.
 - [Skills](../../../docs/features/skills.md),
   [coding workflow](../../../docs/features/coding-workflow.md) and
   [web research](../../../docs/features/web-research.md): `skills/v1` and
@@ -58,10 +58,10 @@ feature docs, which state each contract at the level the feature needs:
 | ----------------- | ---------------------------------------------------------- |
 | `manifestVersion` | `1`                                                        |
 | `id`              | `core`                                                     |
-| `version`         | `1.17.1`                                                   |
+| `version`         | `1.18.0`                                                   |
 | `engines`         | `doric: ^1.0.0`                                            |
 | `description`     | Default provider of the basic Doric services.              |
-| `requires`        | `storage.backend/v1@^1.0.0`, `secrets.backend/v1@^1.0.0`   |
+| `requires`        | `storage/v2@^2.0.0`                                        |
 | `optional`        | `models.provider/v1`                                       |
 | Other fields      | none (`desktopScope`, slots and the like are not declared) |
 
@@ -75,13 +75,11 @@ feature docs, which state each contract at the level the feature needs:
 | `skills/v1@1.3.0`                   | service |  ✓   |             |               |
 | `settings/v1@1.1.0`                 | service |  ✓   |      ✓      |               |
 | `secrets/v1@1.3.0`                  | service |  ✓   |             |               |
-| `storage/v1@1.1.0`                  | service |  ✓   |             |               |
-| `events/v1@1.1.0`                   | service |  ✓   |             |               |
+| `events/v1@1.2.0`                   | service |  ✓   |             |               |
 | `models/v1@1.5.0`                   | service |  ✓   |             |               |
 | `core.settings/v1@1.1.0`            | storage |  ✓   |             |               |
 | `core.settings-generation/v1@1.1.0` | storage |  ✓   |             |               |
 | `core.credential/v1@1.0.0`          | storage |  ✓   |             |               |
-| `core.event-hooks/v1@1.1.0`         | hooks   |  ✓   |             |               |
 | `commands/v1@1.0.0`                 | service |      |      ✓      |       ✓       |
 | `core.commands/v1@1.0.0`            | service |      |      ✓      |               |
 | `windows/v1@1.1.0`                  | service |      |      ✓      |               |
@@ -130,8 +128,8 @@ the core implements that specification.
   environment activates its bundles in three phases: the foundation, then the
   core, then every other bundle. The foundation is the set of providers the
   composition chooses under `providers` for a contract the core provides or
-  requires in that environment (`postgres`, for `storage.backend/v1` and
-  `secrets.backend/v1`, in the shipped host); the backends come first
+  requires in that environment (`sqlite`, for `storage/v2`, in the shipped
+  host); the backends come first
   ([`catalog.ts`](../../../packages/bundle/src/runtime/catalog.ts)).
 - The environment enters recovery mode, and activates no further bundle, when
   the core is not installed, not enabled or quarantined; when a contract of
@@ -156,42 +154,36 @@ the core implements that specification.
   ([`src/host/services.ts`](src/host/services.ts),
   [`src/desktop/index.ts`](src/desktop/index.ts),
   [`src/client/index.ts`](src/client/index.ts)).
-- Activation does no I/O: a storage type is declared to the backend on the
-  first operation on it, the catalog is read on the first call that needs it,
+- Activation does no I/O: `storage/v2` is opened
+  (`openStorage(context, coreStorageFiles)`) on the first call that needs it,
+  and retried after a failed open, the catalog is read on the first call that needs it,
   and the credentials are read on the first `secrets/v1` call
   ([`src/shared/state.ts`](src/shared/state.ts),
-  [`src/host/storage/facade.ts`](src/host/storage/facade.ts),
-  [`src/host/secrets/facade.ts`](src/host/secrets/facade.ts)).
+  [`src/host/binding.ts`](src/host/binding.ts)).
 - The host part registers a start step on `doric.app.hooks/v1`
-  `onHostStartHook`: it calls `connect` on the active `storage.backend/v1`
-  provider, enters the startup stage `credential_activation` of
+  `onHostStartHook`: it opens `storage/v2` (`Register` of
+  `coreStorageFiles`), enters the startup stage `credential_activation` of
   `doric.startup/v1`, logs `Activating stored credentials` through
-  `doric.startup/v1.log`, and calls `list` on the active `secrets/v1`
-  provider, which reads the stored credentials
+  `doric.startup/v1.log`, and loads the stored credentials, one `byName`
+  query of `core.credential/v1` records
   ([`src/host/services.ts`](src/host/services.ts)). A
-  storage that cannot connect, or a credential key that is missing or
+  refused `Register`, or a credential key that is missing or
   unusable, rejects the step, and the host's start fails: the host logs
   `Doric failed to start` at level `fatal` with `{ stage }` naming the last
   stage set, without the error, and exits with code 1
   ([host README](../../../app/backend/doric-host/README.md#startup-and-failures)).
   In the process entry, core registers this handler itself at `activate`;
   `Stage` and `Log` of `doric.startup/v1` are required.
-- On the host, the core defines `core.event-hooks/v1` during activation. If
-  that `define` fails for any reason (a host with no catalog, such as a unit
-  test, is one), the failure is ignored and appends fire no hook
-  ([`src/host/services.ts`](src/host/services.ts)).
 
 ## Contracts it uses
 
 | Contract                                | Where               | What for                                                                                                                                                                                                                                                                                                                                 |
 | --------------------------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage.backend/v1`                    | host                | Every `storage/v1` operation, the backend's limits (`capabilities`) and the connection at start ([`src/host/storage/facade.ts`](src/host/storage/facade.ts), [`src/host/services.ts`](src/host/services.ts))                                                                                                                             |
-| `secrets.backend/v1`                    | host                | Loading, writing and deleting stored credentials ([`src/host/secrets/facade.ts`](src/host/secrets/facade.ts))                                                                                                                                                                                                                            |
 | `models.provider/v1` (many)             | host                | The model kinds `models/v1` lists and builds, aggregated with `services.whenAvailable` ([`src/host/models/service.ts`](src/host/models/service.ts))                                                                                                                                                                                      |
-| `storage/v1`                            | host                | Storing settings and appending events, and declaring the core's two storage types, through the active provider ([`src/host/settings/service.ts`](src/host/settings/service.ts), [`src/host/events/service.ts`](src/host/events/service.ts))                                                                                              |
+| `storage/v2`                            | host                | Settings documents and `core.credential/v1` credential records, through `openStorage(context, coreStorageFiles)` and `core`'s codecs ([`src/host/binding.ts`](src/host/binding.ts), [`src/host/storage-codecs.ts`](src/host/storage-codecs.ts), [`src/host/secrets/records.ts`](src/host/secrets/records.ts))                            |
 | `secrets/v1`                            | host                | The redaction list of events, the secret a model kind reads, the start step's `list` ([`src/host/events/service.ts`](src/host/events/service.ts), [`src/host/models/service.ts`](src/host/models/service.ts), [`src/host/services.ts`](src/host/services.ts)); the redaction list of `log/v1` ([`src/shared/log.ts`](src/shared/log.ts)) |
 | `secrets/v1`                            | `desktopMain`       | The redaction list of `log/v1`, which has no provider there, so records are not redacted ([`src/shared/log.ts`](src/shared/log.ts))                                                                                                                                                                                                      |
-| `hooks/v1`                              | host                | Defining `core.event-hooks/v1` and registering the start step ([`src/host/services.ts`](src/host/services.ts))                                                                                                                                                                                                                           |
+| `hooks/v1`                              | host                | Registering the start step ([`src/host/services.ts`](src/host/services.ts))                                                                                                                                                                                                                                                              |
 | `hooks/v1`                              | `desktopMain`       | Defining `core.hooks/v1` and registering the app-ready and app-activate steps ([`src/desktop/index.ts`](src/desktop/index.ts), [`src/desktop/windows.ts`](src/desktop/windows.ts))                                                                                                                                                       |
 | `log/v1`                                | host                | `Model catalog could not be read` ([`src/host/models/service.ts`](src/host/models/service.ts))                                                                                                                                                                                                                                           |
 | `log/v1`                                | `desktopMain`       | `Selection migration did not run` ([`src/desktop/migrations.ts`](src/desktop/migrations.ts))                                                                                                                                                                                                                                             |
@@ -236,7 +228,7 @@ declared in [`platform.ts`](../../../packages/bundle/src/contracts/platform.ts).
   therefore never collide, and disposing one never removes the other's
   ([`src/shared/partition.ts`](src/shared/partition.ts)). Hook definitions
   follow their own rule, stated under `hooks/v1`.
-- **Definition ownership.** `storage/v1.defineType`, `settings/v1.register`
+- **Definition ownership.** `settings/v1.register`
   and `events/v1.register` accept an id only from the bundle named by its
   namespace (its first segment before `.` or `/`), else `not_owner`, and only
   when that bundle lists the id under `provides`, else `undeclared_provide`.
@@ -385,7 +377,7 @@ Behavior of the core's provider ([`src/shared/hooks.ts`](src/shared/hooks.ts)):
   (generation 0) only for a kernel definition. A `doric.*` contract has one
   partition, so its callbacks always run. On the host, a bundle in a
   generation process therefore never sees through `whenAvailable` a contract
-  the kernel defines, such as `core.event-hooks/v1`; it registers with `use`,
+  the kernel defines, such as `doric.app.hooks/v1`; it registers with `use`,
   and a kernel `execute` sees those handlers while their generation is
   active. The callback runs at once, synchronously, when the contract is
   defined in that partition, and again at each later definition. When the
@@ -527,7 +519,7 @@ the core's host contracts, these are `secrets/v1.registerReferences` and
 
 In a host process, `createCoreServices({ types, validators, now?, hookDeadlineMs? })`
 ([`services.ts`](src/host/services.ts)) answers `{ services, activate(context) }`
-and serves `storage/v1`, `settings/v1`, `secrets/v1`, `events/v1`, `tools/v1`, `skills/v1`, `hooks/v1`, `log/v1` and `models/v1` over the router; calls before `activate` fail `unavailable`. Storage views are
+and serves `settings/v1`, `secrets/v1`, `events/v1`, `tools/v1`, `skills/v1`, `hooks/v1`, `log/v1` and `models/v1` over the router; calls before `activate` fail `unavailable`. Storage views are
 partitioned by the router-stamped caller generation, and types are released on
 `InstanceGone` (data kept). Settings values are protobuf messages (`Any`)
 validated with protovalidate; reads ignore fields the message lacks, and a
@@ -540,8 +532,7 @@ removing nothing; `List` answers after every write queued before it; `WatchRedac
 every open stream before a write answers; `AddRedaction` refuses an empty
 secret. Events: `Register` refuses a payload message with a field named `type`;
 `Sink` binds an events stream; `Append` stores `{ type, ...payload JSON }`
-(implicit, default-valued fields kept: `alwaysEmitImplicit: true`), redacted, committed through the storage facade as core, then
-runs `core.event-hooks/v1` (defined by core at `activate`) detached from the call.
+(implicit, default-valued fields kept: `alwaysEmitImplicit: true`), redacted, and handed to the sink's `EventSinkService.Append` (`events/v1` 1.2.0); it answers once the sink answered, with the sink's error if it fails, and `core` makes no storage call.
 Tools are keyed by name and Project: a registration in an overlapping Project by
 another bundle fails `duplicate_tool`; the newest instance of a bundle serves its
 keys. `List` and `Catalog` answer the unscoped tools plus the call's Project's,
@@ -627,64 +618,9 @@ order.
 
 ### `storage/v1`
 
-Shape ([`storage.ts`](../../../packages/bundle/src/contracts/basic/storage.ts)):
-
-| Method                                   | Input                                                                                                                                         | Output                                                                                                      |
-| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `defineType(definition)`                 | a storage type made with `defineStorageType` (`type`, zod `schema`, `indexes: { name, fields, unique? }[]`)                                   | `Disposable`                                                                                                |
-| `get({ type, id })`                      | a document key                                                                                                                                | `{ type, id, revision, value } \| undefined`                                                                |
-| `query(query)`                           | `{ type, index, equals: (string\|number\|boolean\|null)[], range?: { gt?, gte?, lt?, lte? }, order?: 'asc'\|'desc', limit: 1–1000, cursor? }` | `{ items: StoredDocument[], cursor? }`                                                                      |
-| `read({ stream, afterSequence, limit })` | a stream id, a sequence ≥ 0, a positive limit                                                                                                 | `{ entries: { sequence, value, createdAt }[], lastSequence, truncations: { afterSequence, atSequence }[] }` |
-| `commit(batch)`                          | `{ expect?, put?, delete?, truncate?, append?, dropStreams? }`                                                                                | `{ position }`                                                                                              |
-| `health()`                               | none                                                                                                                                          | `{ status: 'ok'\|'unavailable', writable, reason?, disk?: { blocks, availableBlocks } }`                    |
-| `putBlob(bytes)`                         | base64 text                                                                                                                                   | `{ hash }` (`sha256:<hex>`)                                                                                 |
-| `getBlob(hash)`                          | a hash                                                                                                                                        | base64 text or `undefined`                                                                                  |
-| `deleteBlob(hash)`                       | a hash                                                                                                                                        | nothing; an unknown hash is a no-op                                                                         |
-
-A batch holds `expect: { type, id, revision }[]` (revision 0: must not
-exist), `put: { type, id, value }[]`, `delete: { type, id }[]`,
-`truncate: { stream, afterSequence }`, `append: { stream, expectedSequence?,
-events: unknown[] (at least one) }[]` and `dropStreams: string[]`; it applies
-in the order expect, delete, put, dropStreams, truncate, append, or not at
-all. A stream id is `<owner>.<family>/<key>`
-([`streams.ts`](../../../packages/storage/src/streams.ts)).
-
-Behavior ([`src/host/storage/facade.ts`](src/host/storage/facade.ts)), over the
-chosen `storage.backend/v1`:
-
-- `defineType` applies the definition ownership rule, checks that index names
-  are unique and that every dotted index field names a place the schema can
-  hold (`invalid_input` otherwise), and registers the type
-  ([`src/host/storage/validate.ts`](src/host/storage/validate.ts)). The same
-  owner may define the same type again in the same generation with the same
-  JSON Schema and indexes and gets another handle; the type leaves when every
-  handle is disposed. Any other second definition is `registration_conflict`
-  ([`src/host/storage/registry.ts`](src/host/storage/registry.ts)).
-- A type is declared to the backend (`declareType` with its indexes) once, on
-  the first `get`, `query` or `commit` that touches it; a failed declaration is
-  retried by the next operation.
-- `get` and `query` of an undefined type are `unknown_type`, and of another
-  bundle's type `not_owner`; the platform reads any type, even an undefined one.
-- `read` is allowed to the stream's owner (the first segment of its id) and
-  the platform, else `not_owner`; a malformed id is `invalid_stream`.
-- `commit` checks the owner of every type in `expect`, `delete` and `put`;
-  parses every `put` value with the type's schema (`invalid_input`) and writes
-  the parsed output; allows `dropStreams`, `truncate` and `append` only on the
-  caller's own streams, or on any stream when the caller is the active
-  `events/v1` provider or the platform; refuses an empty batch
-  (`invalid_input`) and a batch over the backend's `capabilities()`
-  (`limit_exceeded`: more items than `maxBatch`, counting each appended event;
-  a `put` value over `maxDocumentBytes`; an event over `maxAppendBytes`) before
-  anything is sent ([`batch.ts`](../../../packages/storage/src/batch.ts)); and
-  then declares the touched types and sends the batch. The backend's
-  capabilities are read once and kept; a failed read is retried.
-- `health`, `putBlob`, `getBlob` and `deleteBlob` go to the backend unchanged.
-  A blob is shared by every bundle: who may read one is the caller's own
-  record of it.
-
-The backend's own errors (`revision_conflict`, `sequence_conflict`,
-`unique_conflict`, `invalid_index_value`) reach the caller unchanged; they are
-listed in [`storage.ts`](../../../packages/bundle/src/contracts/basic/storage.ts).
+No longer provided since 1.18.0 (S84): bundles open `storage/v2` themselves
+(`openStorage` of [`storage`](../../../packages/storage/README.md)), and the
+core stores its own documents there.
 
 ### `settings/v1`
 
@@ -713,7 +649,7 @@ Behavior on the host ([`src/host/settings/service.ts`](src/host/settings/service
   ([`src/shared/settings-registry.ts`](src/shared/settings-registry.ts)).
 - `get`, `entry`, `set` and `subscribe` take any registered space the call's
   generation sees, else `unknown_settings`; they check no owner.
-- A read loads the space's `core.settings/v1` document through `storage/v1`
+- A read loads the space's `core.settings/v1` document through `storage/v2`
   once and keeps it; a failed load is retried. A space never written answers
   its schema's parse of `{}` at revision 0, generation 0 and `updatedAt`
   `1970-01-01T00:00:00.000Z`, or `settings_missing` when the schema refuses
@@ -786,7 +722,8 @@ Behavior ([`src/host/secrets/facade.ts`](src/host/secrets/facade.ts),
   (`credential_invalid`,
   `A <id> credential requires <required> and carries no other field.`, or
   `… and may also carry <optional>.` when the kind has optional fields),
-  writes the row with a new UUID through `secrets.backend/v1.put`, and saves
+  writes a `core.credential/v1` record with a new UUID, its secret sealed
+  with `DORIC_CREDENTIAL_KEY` ([`src/host/secrets/records.ts`](src/host/secrets/records.ts)), and saves
   it in the cache. `update` refuses a missing id (`credential_missing`) and a
   change of kind (`credential_kind_immutable`,
   `Credential <id> is a <kind> credential; its kind cannot change.`), merges
@@ -851,9 +788,12 @@ Behavior ([`src/host/events/service.ts`](src/host/events/service.ts)):
   placeholder with the call's scope value: the sink's scope keys in order,
   then `type`, then `event`, which is `{ type, ...payload }` redacted with
   `secrets/v1.redactions()` and made storable
-  ([`src/shared/redact.ts`](src/shared/redact.ts)). After the commit it fires
-  `core.event-hooks/v1.onEventAppendedHook` with `{ stream, type }` without
-  waiting for it.
+  ([`src/shared/redact.ts`](src/shared/redact.ts)). It hands
+  `{ stream, type, row }` to `EventSinkService.Append` on the instance that
+  called `Sink`, with the call's signal, and answers once that answers; the
+  sink's error, such as `invalid_input`, reaches the caller with its Doric
+  code. The sink's bundle writes the row; `core` makes no storage call
+  ([`src/host/events/service.ts`](src/host/events/service.ts)).
 - A value that JSON cannot hold is stored as a marker: `[NaN]`, `[Infinity]`,
   `[Undefined]`, `[BigInt: n]`, `[Symbol: …]`, `[Function: name]`,
   `[Circular: path]`, `[RegExp: …]`, `[Invalid Date]`, or `[<Class>: …]` for an
@@ -938,18 +878,12 @@ configuration, models?: { name }[] }`) and builds every provider, one at a
 
 ### `core.event-hooks/v1`
 
-A hooks contract the host part owns ([`src/contracts/hooks.ts`](src/contracts/hooks.ts)):
-
-| Hook                  | Kind    | Input                              | When                                                |
-| --------------------- | ------- | ---------------------------------- | --------------------------------------------------- |
-| `onEventAppendedHook` | observe | `{ stream: string, type: string }` | After `events/v1.append` commits a row; not awaited |
-
-The hook names only where the row went: an observer reads the row from the
-stream itself.
+No longer provided since 1.18.0 (S84): the sink's `EventSinkService` takes
+each appended row instead.
 
 ### `core.settings/v1` and `core.settings-generation/v1`
 
-Storage types the host part defines through the active `storage/v1`
+Storage types the host part stores through `storage/v2`
 ([`src/contracts/storage.ts`](src/contracts/storage.ts)):
 
 | Type                          | Document id     | Value                                       | Indexes |
@@ -1265,12 +1199,10 @@ holds:
 
 - **Host storage:** the documents of `core.settings/v1` and
   `core.settings-generation/v1`; the rows `events/v1.append` writes to the
-  sink's streams; credentials through `secrets.backend/v1`. `core.credential/v1`
-  is provided for the switch (S84): `src/host/secrets/records.ts` and
-  `src/host/secrets/envelope.ts`, credential documents sealed with a copy of
-  `postgres`' envelope, are not wired until then, nor is
-  `src/host/storage-codecs.ts`, the storage files and the codecs of the two
-  settings types (`coreStorageFiles`, `coreCodecs`). Everything else
+  sink's bundle writes for `events/v1.append`; the credentials as
+  `core.credential/v1` records (`src/host/secrets/records.ts`, sealed by
+  `src/host/secrets/envelope.ts`), all on `storage/v2` through
+  `src/host/storage-codecs.ts` (`coreStorageFiles`, `coreCodecs`). Everything else
   the core keeps (registries, the credential cache, the settings cache, the
   provider sets) is in memory and starts empty in each process.
 - **Desktop file:** `settings.json` in the core's `doric.cache/v1` directory,
@@ -1294,14 +1226,13 @@ holds:
 The core reads no environment variable and no setting of its own; a credential
 key that the backend needs is the backend's configuration.
 
-| Limit                              | Value                          | Where                                                                   |
-| ---------------------------------- | ------------------------------ | ----------------------------------------------------------------------- |
-| Hook handler deadline              | 10 000 ms                      | [`src/shared/hooks.ts`](src/shared/hooks.ts)                            |
-| Provider `icons` deadline          | 1000 ms                        | [`src/host/models/icons.ts`](src/host/models/icons.ts)                  |
-| `storage/v1.query` `limit`         | 1 to 1000                      | [`storage.ts`](../../../packages/bundle/src/contracts/basic/storage.ts) |
-| Batch, document and event size     | the backend's `capabilities()` | [`batch.ts`](../../../packages/storage/src/batch.ts)                    |
-| Event sink keys and stream         | 1–16 keys, 256 characters      | [`events.ts`](../../../packages/bundle/src/contracts/basic/events.ts)   |
-| Icon requests, models, names, SVGs | 64, 1000, 512, 16 384          | [`models.ts`](../../../packages/bundle/src/contracts/basic/models.ts)   |
+| Limit                              | Value                          | Where                                                                 |
+| ---------------------------------- | ------------------------------ | --------------------------------------------------------------------- |
+| Hook handler deadline              | 10 000 ms                      | [`src/shared/hooks.ts`](src/shared/hooks.ts)                          |
+| Provider `icons` deadline          | 1000 ms                        | [`src/host/models/icons.ts`](src/host/models/icons.ts)                |
+| Batch, document and event size     | the backend's `capabilities()` | [`batch.ts`](../../../packages/storage/src/batch.ts)                  |
+| Event sink keys and stream         | 1–16 keys, 256 characters      | [`events.ts`](../../../packages/bundle/src/contracts/basic/events.ts) |
+| Icon requests, models, names, SVGs | 64, 1000, 512, 16 384          | [`models.ts`](../../../packages/bundle/src/contracts/basic/models.ts) |
 
 The main process part's `createActivate` takes a hook deadline (0 or less:
 none) and a clock for settings write times; the host part's

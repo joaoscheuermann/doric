@@ -112,15 +112,15 @@ const foundation: DesktopBundle = {
     id: 'memory',
     version: '1.0.0',
     engines: { doric: '^1.0.0' },
-    provides: ['storage.backend/v1@1.0.0', 'secrets.backend/v1@1.0.0'],
+    provides: ['storage/v2@2.0.0'],
     requires: [],
   },
   descriptor: {
     descriptorVersion: 1,
     bundle: { id: 'memory', version: '1.0.0' },
-    contracts: ['storage.backend/v1', 'secrets.backend/v1'].map((id) => ({
+    contracts: ['storage/v2'].map((id) => ({
       id,
-      version: '1.0.0',
+      version: '2.0.0',
       kind: 'service' as const,
       environment: 'host' as const,
       cardinality: 'one' as const,

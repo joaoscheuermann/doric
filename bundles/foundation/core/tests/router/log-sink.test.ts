@@ -20,7 +20,7 @@ import {
   LogService,
 } from 'bundle/contracts/gen/doric/log/v1/log_pb.js';
 import { SecretsService } from 'bundle/contracts/gen/doric/secrets/v1/secrets_pb.js';
-import { ajvValidators, type HostContext, type LogSink } from 'bundle/host';
+import type { HostContext, LogSink } from 'bundle/host';
 import { createTestRouter } from 'bundle/testing';
 
 import { createCoreServices } from '../../src/host/services.js';
@@ -37,7 +37,9 @@ const withCore = async (run: (core: RoutedCore) => Promise<void>) => {
   const core = await serveCore({
     bundles: { notes: [] },
     secretsOptions: {
-      rows: [{ id: 'c-1', kind: 'API_TOKEN', name: 'key', secret: 'sk-stored' }],
+      rows: [
+        { id: 'c-1', kind: 'API_TOKEN', name: 'key', secret: 'sk-stored' },
+      ],
     },
   });
 
@@ -139,7 +141,6 @@ void test("writeBatch writes to doric.log/v1 as core's instance, with the batch'
 void test('before activate, writeBatch rejects and watchRedactions fails with unavailable', async () => {
   const core = createCoreServices({
     types: testMessages(),
-    validators: ajvValidators(),
   });
   const router = createTestRouter({ instance: CORE_INSTANCE });
   const contexts: HostContext[] = [];

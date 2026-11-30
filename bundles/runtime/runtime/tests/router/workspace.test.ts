@@ -314,7 +314,7 @@ const workspaceHarness = async (
 describe('runtime.workspace/v1', () => {
   test('23: before activate resolved, OpenThread fails UNAVAILABLE, code unavailable', async (t) => {
     const held = gate();
-    const h = harness({ defineTypeGate: held.promise });
+    const h = harness({ registerGate: held.promise });
     t.after(() => h.stop());
     const activation = h.activate();
     await settle();

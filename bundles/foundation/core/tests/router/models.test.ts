@@ -30,7 +30,6 @@ import {
 } from 'bundle/contracts/gen/doric/models/provider/v1/provider_pb.js';
 import { ModelsService } from 'bundle/contracts/gen/doric/models/v1/models_pb.js';
 import { SecretsService } from 'bundle/contracts/gen/doric/secrets/v1/secrets_pb.js';
-import { ajvValidators } from 'bundle/host';
 import { createTestRouter } from 'bundle/testing';
 import { modelIconSvg } from 'llms';
 
@@ -1180,7 +1179,6 @@ void test('Icons asks the kind bundle with a draft configuration or a configured
 void test('every models/v1 RPC fails with unavailable until activate ran', async () => {
   const core = createCoreServices({
     types: testMessages(),
-    validators: ajvValidators(),
   });
   const router = createTestRouter();
 

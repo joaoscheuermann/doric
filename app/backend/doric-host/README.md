@@ -125,20 +125,17 @@ Run from this directory, Compose reads `.env` on its own and names the project
 `doric-sandbox`. From the repository root, `npm run doric:docker:build` runs the
 same `up` with `--build`, `--env-file app/backend/doric-host/.env` and the
 project name `doric` ([`package.json`](../../../package.json)). The project
-name prefixes the volumes, so the two commands keep separate databases (and
+name prefixes the volumes, so the two commands keep separate stores (and
 separate `firecracker-state` and `firecracker-cache` volumes); use one of them
 consistently.
 
 Compose defines these services ([`compose.yaml`](compose.yaml)):
 
-- `postgres`: PostgreSQL 18.4 (`postgres:18.4-alpine3.24`, pinned by digest).
-  Its volume `postgres-data` is mounted at `/var/lib/postgresql`, its port is
-  published on `127.0.0.1:${DORIC_POSTGRES_PORT:-5432}`, and a `pg_isready`
-  health check runs every 2 s, up to 30 times.
-- `migrate`: a one-shot
-  `npx prisma migrate deploy --config app/backend/doric-host/prisma.config.ts`,
-  built from the `agent-runtime` target of [`.Dockerfile`](.Dockerfile). It
-  starts once `postgres` is healthy and is never restarted.
+- `migrate`: a one-shot `node app/backend/doric-host/dist/storage-migrate.mjs init`,
+  built from the `agent-runtime` target of [`.Dockerfile`](.Dockerfile), with
+  the volume `doric-data` mounted at `/var/lib/doric/data` and
+  `DORIC_STORAGE_PATH` set to it. It prepares the store once, exits 0 on a
+  store it already prepared, and is never restarted.
 - `docker`, profile `docker`: the host, built from the `docker-runtime`
   target, with `DORIC_SANDBOX_PROVIDER=docker`, the host network, the
   `NET_ADMIN` capability and the host's `/var/run/docker.sock`.
@@ -148,11 +145,11 @@ Compose defines these services ([`compose.yaml`](compose.yaml)):
   mode, `/dev/kvm`, `/dev/net/tun`, the cgroup filesystem read-write and the
   volumes `firecracker-state` and `firecracker-cache`.
 
-Either host service starts only after `postgres` is healthy and `migrate` has
-completed successfully. Both reach PostgreSQL at
-`127.0.0.1:${DORIC_POSTGRES_PORT:-5432}` with the `.env` credentials, bind
-`0.0.0.0`, mount `postgres-data` read-only at `/var/lib/doric/postgresql` and
-set `DORIC_STORAGE_PATH` to it, default `DORIC_SANDBOX_SSH` to `true`, and pass
+Either host service starts only after `migrate` has completed successfully.
+Both bind `0.0.0.0`, mount `doric-data` read-write at `/var/lib/doric/data` and
+set `DORIC_STORAGE_PATH` to it, so the `sqlite` bundle keeps its store at
+`/var/lib/doric/data/doric.sqlite3`
+([`sqlite`](../../../bundles/foundation/sqlite/README.md#the-file)), default `DORIC_SANDBOX_SSH` to `true`, and pass
 `DORIC_CREDENTIAL_KEY` on. The `docker` service also passes
 `DORIC_SANDBOX_IMAGE` (default `doric-sandbox:local`),
 `DORIC_SANDBOX_DOCKER_SOCKET` (default `false`), `DORIC_SANDBOX_CPUS` and
@@ -165,11 +162,12 @@ and skill counts, then `Doric listening`) and from `GET /projects`.
 
 ### Natively
 
-Run PostgreSQL yourself (or only the Compose `postgres` service), point
-`DORIC_DATABASE_URL` at it, apply the migrations, and serve the host:
+Point `DORIC_STORAGE_PATH` at an existing directory, prepare the store, and
+serve the host:
 
 ```sh
-export DORIC_DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/DB
+export DORIC_STORAGE_PATH="$HOME/.doric/data"
+mkdir -p "$DORIC_STORAGE_PATH"
 npx nx run doric-host:migrate
 npx nx serve doric-host
 ```
@@ -189,18 +187,20 @@ dist/storage-migrate.mjs init` writes a fresh identity and layout marker into
   (`DORIC_BUNDLES_PATH`, or `bundles/` beside the script). It exits 0 when the
   marker is already there or once it wrote it, and 2, writing nothing, when the
   store holds keys without a marker or `DORIC_POSTGRES_USER` or
-  `DORIC_DATABASE_URL` is set; it never clears a store. Compose and `migrate`
-  do not run it yet: the host moves to this store in slice S84.
-- `migrate` runs `prisma migrate deploy` with
-  [`prisma.config.ts`](prisma.config.ts), whose schema and migrations are the
-  `postgres` bundle's, against `DORIC_DATABASE_URL`, or
-  `postgresql://doric:doric@127.0.0.1:5432/doric` when it is unset.
+  `DORIC_DATABASE_URL` is set; it never clears a store. A host started on a
+  store without the marker logs `Bundle recovery mode` with the reason
+  `Storage is not migrated: run storage-migrate.mjs` and exits 1.
+- `migrate` runs `node app/backend/doric-host/dist/storage-migrate.mjs init`
+  after `build`, and is never cached. Since S84 the host boots on the `sqlite`
+  store; `prisma migrate deploy` with [`prisma.config.ts`](prisma.config.ts)
+  only prepares the 1.x PostgreSQL database the migration's tests read (CI
+  runs it directly).
 - `serve` and `run` build, then run
   `node app/backend/doric-host/dist/src/index.js`.
 - `test` compiles the host and its tests into `dist-tests/` and runs them with
   `node --test`; see [Validation](#validation).
 
-Startup never applies migrations.
+Startup never prepares the store.
 
 Run natively, the host process is also the sandbox provider's host, so it
 needs what that provider needs. The sandbox package checks these when it
@@ -2335,9 +2335,10 @@ lacks `debugfs`, `ip`, `mkfs.ext4`, `mount`, `skopeo`, `ssh`, `ssh-keygen`,
 [`firecracker-sandbox/src/lib/firecracker.ts`](../../../packages/firecracker-sandbox/src/lib/firecracker.ts),
 [`firecracker-sandbox` README](../../../packages/firecracker-sandbox/README.md)).
 That profile is a privileged harness for development and e2e runs, not a
-production isolation boundary. Both host services mount the `postgres-data`
-volume read-only at `/var/lib/doric/postgresql` and set `DORIC_STORAGE_PATH`
-to it, so the host measures the database's filesystem
+production isolation boundary. Both host services mount the `doric-data`
+volume read-write at `/var/lib/doric/data` and set `DORIC_STORAGE_PATH` to it,
+so the `sqlite` bundle keeps its store there and the host measures that
+filesystem
 ([Storage protection](#storage-protection)).
 
 ### The sandbox image
@@ -2425,24 +2426,6 @@ Two traps break the image build or the deployed catalog:
   `Missing: <package> from lock file`; regenerate it with
   `npx npm@11 install --package-lock-only`.
 
-### Rotating the PostgreSQL password
-
-To replace the PostgreSQL password of a deployment without losing data, alter
-the role inside the `postgres` container over its loopback address, which the
-PostgreSQL image trusts, instead of recreating the volume. The container is
-`<project>-postgres-1`, where the Compose project is `doric-sandbox`, or
-`doric` when started with `npm run doric:docker:build`; the role and database
-are your `DORIC_POSTGRES_USER` and `DORIC_POSTGRES_DB`:
-
-```sh
-docker exec -it doric-sandbox-postgres-1 \
-  psql -U doric -h 127.0.0.1 -d doric -c "ALTER ROLE doric WITH PASSWORD 'NEW'"
-```
-
-Then set `DORIC_POSTGRES_PASSWORD` in `app/backend/doric-host/.env` and
-recreate the host service: `migrate` and both host services build
-`DORIC_DATABASE_URL` from it ([`compose.yaml`](compose.yaml)).
-
 ## Provider kinds
 
 The provider kinds are the ones the provider bundles of the default
@@ -2475,7 +2458,14 @@ applying this migration.` and no later migration is applied
 
 ### Database
 
-PostgreSQL holds everything durable. The `postgres` bundle reaches it: it
+Since S84 the host boots on the `sqlite` bundle's store at
+`DORIC_STORAGE_PATH` (`composition.json` maps `storage/v2` to `sqlite`), and
+`npx nx run doric-host:migrate` and the Compose `migrate` service run
+`storage-migrate.mjs init` ([Natively](#natively)). The rest of this section
+describes the 1.x PostgreSQL database, which the shipped composition no longer
+enables.
+
+In 1.x, PostgreSQL held everything durable. The `postgres` bundle reaches it: it
 provides `storage.backend/v1`, on which the core builds `storage/v1`, and
 `secrets.backend/v1`, on which the core builds `secrets/v1`, and the shipped
 [`composition.json`](composition.json) chooses it for both
@@ -2888,12 +2878,10 @@ unset, and makes no database round trip
   `resumeQueue` in [`domain/runner.ts`](../../../bundles/runtime/runtime/src/host/domain/runner.ts);
   [prompt control](../../../docs/features/prompt-control.md)).
 
-Compose sets `DORIC_STORAGE_PATH=/var/lib/doric/postgresql` and mounts its
-PostgreSQL volume there read-only ([`compose.yaml`](compose.yaml)). A native
-run measures the current directory unless the variable points at the
-database's filesystem, and a local path does not measure a remote PostgreSQL
-server: a remote deployment needs a mount of that filesystem for proactive
-protection.
+Compose sets `DORIC_STORAGE_PATH=/var/lib/doric/data` and mounts its
+`doric-data` volume there read-write ([`compose.yaml`](compose.yaml)); the
+`sqlite` bundle measures the filesystem of `DORIC_STORAGE_PATH` with `statvfs`
+([`health.rs`](../../../bundles/foundation/sqlite/storage/src/health.rs)).
 
 When the disk is already full, the pause keeps the unsaved provider history
 and the pause events in memory, and a resume first writes them; until they

@@ -221,10 +221,9 @@ describe('runtime/v2', () => {
     const controller = new AbortController();
     t.after(() => controller.abort());
     const items = collect(
-      h.runtime().watchProject(
-        { projectId: project.id },
-        { signal: controller.signal },
-      ),
+      h
+        .runtime()
+        .watchProject({ projectId: project.id }, { signal: controller.signal }),
     );
 
     await items.waitFor(1, 'the snapshot');
@@ -246,6 +245,8 @@ describe('runtime/v2', () => {
         ),
       'threadUpdated of the Thread',
     );
+    // The termination is persisted before a delete can find it idle.
+    await projectState(h, project.id, 'cancelled');
 
     assert.equal(
       (await h.runtime().deleteProject({ id: project.id })).deleteResult,
@@ -330,4 +331,3 @@ describe('runtime/v2', () => {
     );
   });
 });
-

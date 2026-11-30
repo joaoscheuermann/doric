@@ -7,9 +7,8 @@
 // `nx run doric-host:bench-rk22` runs it with node, never in CI. It only
 // reports; it exits 1 only when something throws.
 //
-// At S83's HEAD it measures today's path, `storage/v1` through `core` to
-// `postgres`: it creates an empty, migrated PostgreSQL database on the
-// server of `DORIC_DATABASE_URL` (else `DORIC_TEST_DATABASE_URL`), copies
+// It measures S84's path, `storage/v2` straight to `sqlite`: it initialises
+// an empty store in a temporary directory (`DORIC_STORAGE_PATH`), copies
 // `app/backend/doric-host/dist/bundles` to a temporary directory, stages the
 // fixture bundle `rk22-bench` beside them
 // (`app/backend/doric-host/tests/fixtures/bundles/rk22-bench/`: its
@@ -19,24 +18,21 @@
 // `rk22-bench/v1.Run` through the public listener: per operation 100 calls
 // to warm up, then 1,000 measured calls one at a time, each timed inside
 // the fixture's process. It prints one JSON line per operation, after an
-// environment line. S84 points it at the new store; S90 adds RK4's (f) and
-// RK19's slowest health answers.
+// environment line. S90 adds RK4's (f) and RK19's slowest health answers.
 
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import {
-  cp,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  writeFile,
-} from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { availableParallelism, cpus, tmpdir, totalmem } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { create, type DescFile, fromBinary, toBinary } from '@bufbuild/protobuf';
+import {
+  create,
+  type DescFile,
+  fromBinary,
+  toBinary,
+} from '@bufbuild/protobuf';
 import { FileDescriptorSetSchema } from '@bufbuild/protobuf/wkt';
 import { readComposition } from 'bundle';
 import { file_doric_platform_v1_options } from 'bundle/contracts/gen/doric/platform/v1/options_pb.js';
@@ -48,7 +44,7 @@ import {
   startHostPlatform,
 } from '../../src/lib/bundles/boot.js';
 import { callApi } from '../helpers/api.js';
-import { databaseFixture } from '../helpers/persistence-fixture.js';
+import { freshStore } from '../helpers/host.js';
 import { childProcesses } from '../helpers/processes.js';
 
 /** The repository's root, from `dist-tests/tests/bench`. */
@@ -79,8 +75,8 @@ const fixtureMain = join(
 
 const fixtureId = 'rk22-bench';
 
-/** The store this commit measures; S84 changes it. */
-const store = 'postgres';
+/** The store this commit measures. */
+const store = 'sqlite';
 
 const operations = ['append', 'event', 'put', 'query'] as const;
 
@@ -147,7 +143,8 @@ const closure = (files: readonly DescFile[]): DescFile[] => {
  */
 const fixtureDescriptors = (): Uint8Array => {
   // Relative to the repository's root, as `buf` wants a module's path.
-  const proto = 'app/backend/doric-host/tests/fixtures/bundles/rk22-bench/proto';
+  const proto =
+    'app/backend/doric-host/tests/fixtures/bundles/rk22-bench/proto';
   const config = JSON.stringify({
     version: 'v2',
     modules: [{ path: proto }, { path: 'packages/bundle/proto' }],
@@ -233,15 +230,6 @@ const stageFixture = async (bundles: string): Promise<void> => {
 };
 
 const main = async (): Promise<void> => {
-  const server =
-    process.env.DORIC_DATABASE_URL ?? process.env.DORIC_TEST_DATABASE_URL;
-
-  if (server === undefined) {
-    throw new Error(
-      'Set DORIC_DATABASE_URL (or DORIC_TEST_DATABASE_URL) to a PostgreSQL server: RK22 creates a fresh database on it.',
-    );
-  }
-
   for (const path of [builtBundles, fixtureMain]) {
     if (!existsSync(path)) {
       throw new Error(
@@ -250,7 +238,7 @@ const main = async (): Promise<void> => {
     }
   }
 
-  const database = await databaseFixture(server);
+  const storage = await freshStore();
   const directory = await mkdtemp(join(tmpdir(), 'doric-rk22-'));
 
   try {
@@ -267,7 +255,7 @@ const main = async (): Promise<void> => {
       `${JSON.stringify({ ...shipped, enabled: [...shipped.enabled, fixtureId] }, null, 2)}\n`,
     );
 
-    const env = { ...process.env, DORIC_DATABASE_URL: database.url };
+    const env = { ...process.env, DORIC_STORAGE_PATH: storage.path };
     const { composition, required } = await hostComposition(
       env,
       compositionPath,
@@ -337,7 +325,7 @@ const main = async (): Promise<void> => {
     }
   } finally {
     await rm(directory, { recursive: true, force: true });
-    await database.close();
+    await storage.close();
   }
 };
 

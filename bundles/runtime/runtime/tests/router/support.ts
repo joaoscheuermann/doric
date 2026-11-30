@@ -4,8 +4,9 @@
 // (`createRuntimeServices`) and the hook handler table, as `main.ts` will list
 // them (S48). Its dependencies are fakes that record what they receive, in one
 // shared order:
-// - `storage/v1` served by `serveStorage` over the memory backend, as core's
-//   facade serves it;
+// - `storage/v2`: the bundle's `use(StorageService)` answers the raw client
+//   of a `sqlite` test engine stamped as `runtime` (S84, Q2), opened on the
+//   first call (`engineBackend`); `register` and `commit` are recorded;
 // - `events/v1`, `hooks/v1`, `secrets/v1`, `models/v1`, `host-config/v1`,
 //   `doric.startup/v1` and `doric.generation/v1`, recording fakes.
 // - `sandbox/v1` (S47a), a fake provider by lease id (`./sandbox.ts`) over
@@ -22,11 +23,17 @@ import type { TestContext } from 'node:test';
 import {
   create,
   type DescService,
+  fromBinary,
   fromJson,
   type JsonValue,
   toJson,
 } from '@bufbuild/protobuf';
-import { type Any, anyPack, ValueSchema } from '@bufbuild/protobuf/wkt';
+import {
+  type Any,
+  anyPack,
+  FileDescriptorSetSchema,
+  ValueSchema,
+} from '@bufbuild/protobuf/wkt';
 import {
   type Client,
   ConnectError,
@@ -38,8 +45,12 @@ import {
   ContractError,
   fromConnectError,
   isContractError,
+  type Storage,
+  toConnectError,
 } from 'bundle/contracts';
 import {
+  EventSinkService,
+  type EventSinkServiceAppendRequest,
   RegisterRequestSchema as EventsRegisterRequestSchema,
   EventsService,
   SinkRequestSchema,
@@ -62,21 +73,23 @@ import {
   StartupService,
 } from 'bundle/contracts/gen/doric/platform/startup/v1/startup_pb.js';
 import { SecretsService } from 'bundle/contracts/gen/doric/secrets/v1/secrets_pb.js';
-import { StorageService } from 'bundle/contracts/gen/doric/storage/v1/storage_pb.js';
 import {
-  ajvValidators,
+  type CommitRequest,
+  StorageService,
+} from 'bundle/contracts/gen/doric/storage/v2/storage_pb.js';
+import {
   type BundleInstance,
   createHookHandlers,
   type HostContext,
   type ServiceEntry,
 } from 'bundle/host';
 import { createTestRouter } from 'bundle/testing';
-import { OnEventAppendedHookInputSchema } from 'core/contracts/gen/doric/core/event_hooks/v1/event_hooks_pb.js';
 import {
   DoricConfigurationSchema,
   HostConfigService,
 } from 'host-config/contracts/gen/doric/host_config/v1/host_config_pb.js';
-import { serveStorage } from 'storage/rpc';
+import { jsonStorage } from 'storage';
+import { openTestEngine, type TestEngine } from 'storage/testing';
 
 import type { DoricConfiguration } from '../../src/contracts/configuration.js';
 import type { Executor } from '../../src/contracts/executor.js';
@@ -91,13 +104,12 @@ import { WorkspaceService } from '../../src/contracts/gen/doric/runtime/workspac
 import { SandboxService } from '../../src/contracts/gen/doric/sandbox/v1/sandbox_pb.js';
 import { historyType, threadType } from '../../src/contracts/storage.js';
 import { createRuntimeServices } from '../../src/host/service.js';
-import { defaultConfiguration, epoch } from '../domain/support/harness.js';
 import {
-  type Backend,
-  memoryBackend,
-  snapshot,
-  stores,
-} from '../store/support.js';
+  runtimeCodecs,
+  runtimeStorageFiles,
+} from '../../src/host/store/codecs.js';
+import { defaultConfiguration, epoch } from '../domain/support/harness.js';
+import { snapshot, stores } from '../store/support.js';
 import { testExecution } from '../support/execution.js';
 import type { Script } from '../support/executor.js';
 import {
@@ -281,14 +293,14 @@ export interface SecretJson {
 }
 
 export interface HarnessOptions {
-  /** The memory backend under `storage/v1`; a fresh one by default. */
-  readonly backend?: Backend;
+  /** The engine under `storage/v2`; a fresh one (`engineBackend()`) by default. */
+  readonly backend?: RouterBackend;
   /** The configuration `host-config/v1.Current` answers. */
   readonly configuration?: () => DoricConfiguration;
-  /** Awaited by every `storage/v1.DefineType` before it is served. */
-  readonly defineTypeGate?: Promise<void>;
-  /** The error of the `DefineType` of `type`, if any. */
-  readonly defineTypeError?: (type: string) => ContractError | undefined;
+  /** Awaited by the bundle's `storage/v2.Register` before it is sent. */
+  readonly registerGate?: Promise<void>;
+  /** The error the bundle's `storage/v2.Register` fails with, if any. */
+  readonly registerError?: ContractError;
   /** The error every `hooks/v1.Run` fails with, if any. */
   readonly runError?: ContractError;
   /** The secrets `secrets/v1.Resolve` knows, by id. */
@@ -364,30 +376,191 @@ interface Tracked {
     | undefined;
 }
 
-/**
- * A memory backend whose storage rejects the calls `fails` picks (method
- * name and first argument), as a failing database write would.
- */
-export const failingBackend = (
-  fails: (method: string, input: unknown) => boolean,
-): Backend => {
-  const base = memoryBackend();
-  const storage = new Proxy(base.storage, {
-    get(target, property, receiver) {
-      const value = Reflect.get(target, property, receiver) as unknown;
-      if (typeof value !== 'function') return value;
-      return (...args: unknown[]) => {
-        if (fails(String(property), args[0]))
-          return Promise.reject(new Error('The storage write failed.'));
-        return (value as (...input: unknown[]) => unknown).apply(target, args);
-      };
-    },
-  });
+/** One raw `storage/v2` call the bundle made, as `engineBackend` sees it. */
+export type StorageCall = (method: string, input: unknown) => boolean;
 
-  return { ...base, name: base.name, storage, close: () => base.close() };
+/**
+ * The runtime's storage on a `sqlite` test engine, opened on first use (the
+ * harness is synchronous): `raw(generation)` is the bundle's `storage/v2`
+ * client, stamped `{ runtime, generation }`; `storage` and `second()` are
+ * runtime's records in today's JSON shape (`jsonStorage` with
+ * `runtimeCodecs`, `defineType` doing nothing), as another process of
+ * `runtime` reads and writes them.
+ */
+export interface RouterBackend {
+  readonly name: string;
+  readonly storage: Storage;
+  second(): Storage;
+  raw(generation: number): Client<typeof StorageService>;
+  engine(): Promise<TestEngine>;
+  close(): Promise<void>;
+}
+
+type Method = (...args: unknown[]) => unknown;
+
+/** The method `name` of `target`, bound, once `target` resolved. */
+const methodOf = async (
+  target: Promise<object>,
+  name: string,
+): Promise<Method> => {
+  const resolved = (await target) as Record<string, Method>;
+  const method = resolved[name];
+
+  if (method === undefined) throw new Error(`No method ${name}.`);
+
+  return method.bind(resolved);
 };
 
-/** Whether `batch` (a `storage.commit` argument) puts a document of `type` matching `value`. */
+/** The JSON value of each put of a raw commit, decoded with `runtimeCodecs`. */
+const batchOf = (items: readonly CommitRequest[]) => {
+  const put: { type: string; id: string; value: unknown }[] = [];
+  let current: { type: string; id: string; chunks: Uint8Array[] } | undefined;
+  const flush = () => {
+    if (current === undefined) return;
+    const codec = runtimeCodecs.types[current.type];
+    const bytes = Buffer.concat(current.chunks);
+
+    put.push({
+      type: current.type,
+      id: current.id,
+      value:
+        codec === undefined
+          ? undefined
+          : codec.fromMessage(fromBinary(codec.schema, bytes)),
+    });
+    current = undefined;
+  };
+
+  for (const { item } of items) {
+    if (item.case === 'chunk' && current !== undefined) {
+      current.chunks.push(item.value);
+      continue;
+    }
+    flush();
+    if (item.case === 'put')
+      current = { type: item.value.type, id: item.value.id, chunks: [] };
+  }
+  flush();
+
+  return { put };
+};
+
+/**
+ * `RouterBackend` over a new engine. A raw call for which `fails(method,
+ * input)` holds rejects with `unavailable` ('The storage write failed.')
+ * before it reaches the engine; `input` is the request, but for `commit`,
+ * whose input is `{ put: [{ type, id, value }] }` with each value as JSON.
+ */
+export const engineBackend = (fails?: StorageCall): RouterBackend => {
+  let opened: Promise<TestEngine> | undefined;
+  let closed = false;
+  const engine = (): Promise<TestEngine> => {
+    if (closed)
+      return Promise.reject(
+        new ContractError('unavailable', 'The test engine is closed.'),
+      );
+    opened ??= openTestEngine();
+
+    return opened;
+  };
+  const json = (): Storage => {
+    let opening: Promise<object> | undefined;
+    const ready = (): Promise<object> => {
+      opening ??= engine().then(async (open) =>
+        jsonStorage(
+          await open.storage('runtime', runtimeStorageFiles),
+          runtimeCodecs,
+        ),
+      );
+
+      return opening;
+    };
+
+    return new Proxy({} as Storage, {
+      get: (_, property) =>
+        typeof property !== 'string' || property === 'then'
+          ? undefined
+          : property === 'defineType'
+            ? () => ({ dispose: () => undefined })
+            : async (...args: unknown[]) =>
+                (await methodOf(ready(), property))(...args),
+    });
+  };
+  const failed = () =>
+    toConnectError(
+      new ContractError('unavailable', 'The storage write failed.'),
+    );
+  const raw = (generation: number): Client<typeof StorageService> => {
+    let opening: Promise<object> | undefined;
+    const client = (): Promise<object> => {
+      opening ??= engine().then((open) => open.raw('runtime', generation));
+
+      return opening;
+    };
+
+    return Object.fromEntries(
+      StorageService.methods.map((method) => {
+        const name = method.localName;
+
+        if (method.methodKind === 'server_streaming')
+          return [
+            name,
+            async function* (...args: unknown[]) {
+              if (fails?.(name, args[0]) === true) throw failed();
+              yield* (await methodOf(client(), name))(
+                ...args,
+              ) as AsyncIterable<unknown>;
+            },
+          ];
+
+        if (name === 'commit')
+          return [
+            name,
+            async (input: AsyncIterable<CommitRequest>, ...rest: unknown[]) => {
+              const items: CommitRequest[] = [];
+              for await (const item of input) items.push(item);
+              if (fails?.(name, batchOf(items)) === true) throw failed();
+
+              return (await methodOf(client(), name))(
+                (async function* () {
+                  yield* items;
+                })(),
+                ...rest,
+              );
+            },
+          ];
+
+        return [
+          name,
+          async (...args: unknown[]) => {
+            if (fails?.(name, args[0]) === true) throw failed();
+
+            return (await methodOf(client(), name))(...args);
+          },
+        ];
+      }),
+    ) as unknown as Client<typeof StorageService>;
+  };
+  const storage = json();
+
+  return {
+    name: 'sqlite',
+    storage,
+    second: json,
+    raw,
+    engine,
+    close: async () => {
+      closed = true;
+      await (await opened)?.close();
+    },
+  };
+};
+
+/** `engineBackend(fails)`: a backend whose raw calls `fails` picks reject. */
+export const failingBackend = (fails: StorageCall): RouterBackend =>
+  engineBackend(fails);
+
+/** Whether `batch` (a raw commit, as `engineBackend` decodes it) puts a document of `type` matching `value`. */
 export const putsOf = (
   batch: unknown,
   type: string,
@@ -406,10 +579,104 @@ export const storageTypes = {
   history: historyType.type,
 };
 
-/** The recording fakes of the bundle's dependencies, `storage/v1` included. */
+/**
+ * `storage/v2` served from `backend.raw(1)`: each call is forwarded, and
+ * `Register` (with the names of the files of its descriptor set, after
+ * `registerGate`, failing with `registerError`) and `Commit` (with the cases
+ * of its items) are recorded.
+ */
+const storageFake = (
+  options: HarnessOptions,
+  backend: RouterBackend,
+  record: (method: string, request: JsonValue) => void,
+): ServiceEntry => {
+  const raw = backend.raw(1) as unknown as Record<string, Method>;
+  // The engine's `ConnectError` crosses the fake as its `ContractError`, so
+  // the router answers its code and details (a fake's other throws are
+  // `internal`).
+  const contract = (error: unknown) =>
+    error instanceof ConnectError ? fromConnectError(error) : error;
+  const forward =
+    (name: string): Method =>
+    (...args) => {
+      const method = raw[name];
+
+      if (method === undefined) throw new Error(`No storage method ${name}.`);
+
+      return method(...args);
+    };
+  const unary = (name: string) => async (request: unknown) => {
+    try {
+      return await forward(name)(request);
+    } catch (error) {
+      throw contract(error);
+    }
+  };
+
+  return partial(
+    StorageService,
+    Object.fromEntries(
+      StorageService.methods.map((method) => {
+        const name = method.localName;
+
+        if (method.methodKind === 'server_streaming')
+          return [
+            name,
+            async function* (request: unknown) {
+              try {
+                yield* forward(name)(request) as AsyncIterable<unknown>;
+              } catch (error) {
+                throw contract(error);
+              }
+            },
+          ];
+
+        if (name === 'register')
+          return [
+            name,
+            async (request: { readonly descriptorSet: Uint8Array }) => {
+              record('storage.register', {
+                files: fromBinary(
+                  FileDescriptorSetSchema,
+                  request.descriptorSet,
+                ).file.map(({ name: file }) => file),
+              });
+              await options.registerGate;
+              if (options.registerError !== undefined)
+                throw options.registerError;
+
+              return unary(name)(request);
+            },
+          ];
+
+        if (name === 'commit')
+          return [
+            name,
+            async (requests: AsyncIterable<CommitRequest>) => {
+              const items: CommitRequest[] = [];
+              for await (const item of requests) items.push(item);
+              record('storage.commit', {
+                items: items.map(({ item }) => item.case ?? ''),
+              });
+
+              return unary(name)(
+                (async function* () {
+                  yield* items;
+                })(),
+              );
+            },
+          ];
+
+        return [name, unary(name)];
+      }),
+    ) as Partial<ServiceImpl<typeof StorageService>>,
+  );
+};
+
+/** The recording fakes of the bundle's dependencies, `storage/v2` included. */
 const fakesOf = (
   options: HarnessOptions,
-  backend: Backend,
+  backend: RouterBackend,
   session: () => Client<typeof SessionService>,
 ) => {
   const calls: Recorded[] = [];
@@ -449,9 +716,6 @@ const fakesOf = (
       revision: 1,
       updatedAt: epoch,
     }));
-  const storage = serveStorage(backend.storage, {
-    validators: ajvValidators(),
-  });
   const kinds = options.kinds ?? {
     openrouter: llmsKind('openrouter'),
     openai: llmsKind('openai'),
@@ -488,26 +752,7 @@ const fakesOf = (
         };
       },
     }),
-    partial(StorageService, {
-      ...storage,
-      // A measured disk with room to spare, as the kernel harness answers:
-      // the memory backend measures none, which reads as storage low.
-      health: () => ({
-        storageHealth: {
-          status: 'ok',
-          writable: true,
-          disk: { blocks: 100, availableBlocks: 50 },
-        },
-      }),
-      defineType: async (request, context) => {
-        record('storage.defineType', { type: request.type });
-        await options.defineTypeGate;
-        const error = options.defineTypeError?.(request.type);
-        if (error !== undefined) throw error;
-
-        return await storage.defineType(request, context);
-      },
-    }),
+    storageFake(options, backend, record),
     partial(EventsService, {
       register: (request) => {
         record('events.register', toJson(EventsRegisterRequestSchema, request));
@@ -662,7 +907,7 @@ const fakesOf = (
  * will list them, with recording fakes for its dependencies.
  */
 export const harness = (options: HarnessOptions = {}) => {
-  const backend = options.backend ?? memoryBackend();
+  const backend = options.backend ?? engineBackend();
   const sessionClient = (caller: Caller = executorCaller) =>
     router.client(SessionService, { caller });
   const { calls, runs, fakes, sandbox, executor } = fakesOf(
@@ -704,6 +949,7 @@ export const harness = (options: HarnessOptions = {}) => {
       [WorkspaceService, runtime.implementations.workspace],
       [SessionService, runtime.implementations.session],
       [HookHandlerService, hooks.implementation],
+      [EventSinkService, runtime.implementations.eventSink],
     ] as ServiceEntry[],
     activate: (activated: HostContext) => {
       context = activated;
@@ -809,6 +1055,8 @@ export const harness = (options: HarnessOptions = {}) => {
     /** The control frames the router sends (generation events, signals). */
     control: router.control,
     hookHandler: () => router.client(HookHandlerService, { caller: core }),
+    /** runtime's `EventSinkService`, as `core` calls it for another bundle's append. */
+    eventSink: () => router.client(EventSinkService, { caller: core }),
     logs: router.logs,
     stop: async () => {
       await router.control.stop();
@@ -827,7 +1075,7 @@ export const contextHarness = async (
   t: TestContext,
   options: HarnessOptions = {},
 ) => {
-  const backend = options.backend ?? memoryBackend();
+  const backend = options.backend ?? engineBackend();
   const { calls, fakes, sandbox, executor } = fakesOf(options, backend, () =>
     router.client(SessionService, { caller: executorCaller }),
   );
@@ -900,15 +1148,11 @@ export const seedThread = async (
 // ---------------------------------------------------------------------------
 // `core`'s hook calls
 
-export const handleEventAppended = (h: Harness, stream: string, type: string) =>
-  h.hookHandler().handle({
-    contract: 'core.event-hooks/v1',
-    hook: 'onEventAppendedHook',
-    input: anyPack(
-      OnEventAppendedHookInputSchema,
-      create(OnEventAppendedHookInputSchema, { stream, type }),
-    ),
-  });
+/** `core`'s `EventSinkService.Append` of one row to runtime. */
+export const appendEvent = (
+  h: Harness,
+  request: Omit<EventSinkServiceAppendRequest, '$typeName'>,
+) => h.eventSink().append(request);
 
 export const handleHostStart = (h: Harness) =>
   h.hookHandler().handle({

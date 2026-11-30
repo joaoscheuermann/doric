@@ -2772,15 +2772,21 @@ test('W9 a watch lost with the host generation subscribes again', async () => {
 
 // ---------------------------------------------------------------------------
 // T-3.8 (sidebar alignment §9.4): the pane is registered through
-// `layout.stack/v2`, so the manifest requires it and no longer v1.
+// `layout.stack/v2`, so the manifest requires it and no longer v1. S84: the
+// servers are stored through `storage/v2`, so the manifest is 1.4.0.
 
-test('the MCP manifest is 1.3.0 and requires layout.stack/v2@^2.0.0, not v1', () => {
+test('the MCP manifest is 1.4.0 and requires layout.stack/v2@^2.0.0, not v1, and storage/v2@^2.0.0, not storage/v1', () => {
   const manifest = JSON.parse(
     readFileSync('bundles/features/mcp/manifest.json', 'utf8'),
   ) as { version: string; requires: string[] };
 
-  assert.equal(manifest.version, '1.3.0');
+  assert.equal(manifest.version, '1.4.0');
   assert.ok(manifest.requires.includes('layout.stack/v2@^2.0.0'));
+  assert.ok(manifest.requires.includes('storage/v2@^2.0.0'));
+  assert.ok(
+    !manifest.requires.some((entry) => entry.startsWith('storage/v1@')),
+    'The MCP bundle still requires storage/v1.',
+  );
   assert.ok(
     !manifest.requires.some((entry) => entry.startsWith('layout.stack/v1@')),
     'The MCP bundle still requires layout.stack/v1.',

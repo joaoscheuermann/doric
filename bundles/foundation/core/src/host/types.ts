@@ -22,8 +22,8 @@ import type { HostServices } from 'bundle/host';
  * `services.use(CatalogService)` and its chunks joined, decoded as a
  * `google.protobuf.FileDescriptorSet` and built into a registry
  * (`createFileRegistry`). Settings values, event payloads and hooks
- * contracts of other bundles resolve through it; core's own
- * `core.event-hooks/v1` and `doric.app.hooks/v1` are always known as well.
+ * contracts of other bundles resolve through it; `doric.app.hooks/v1` is
+ * always known as well.
  *
  * One call per process: the index does not change while the host runs.
  * Rejects with the call's `ContractError` (`fromConnectError`) when the read

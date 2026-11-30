@@ -11,12 +11,14 @@ import test from 'node:test';
 
 import { ContractError } from 'bundle/contracts';
 import { SecretsService } from 'bundle/contracts/gen/doric/secrets/v1/secrets_pb.js';
+import { jsonStorage, openStorage } from 'storage';
 
 import {
   detached,
   routedMcpPorts,
   watchProjectDeletions,
 } from '../src/host/routed.js';
+import { mcpCodecs, mcpStorageFiles } from '../src/host/store-codecs.js';
 import { adapterWorld, P1, P2, THREAD } from './support/adapters.js';
 import { eventually, sleep } from './support/wait.js';
 
@@ -52,7 +54,11 @@ void test("detached: a call made inside it carries neither the handler's scope n
 
 void test("routedMcpPorts: storage reads run outside the caller's call", async (t) => {
   const { world, context } = await setup(t);
-  const { ports } = routedMcpPorts(context, world.handlers);
+  const { ports } = routedMcpPorts(
+    context,
+    world.handlers,
+    jsonStorage(await openStorage(context, mcpStorageFiles), mcpCodecs),
+  );
 
   await world.within(
     async () => {
@@ -71,7 +77,11 @@ void test("routedMcpPorts: storage reads run outside the caller's call", async (
 
 void test("routedMcpPorts: secrets, tools and lease reach their services; log is the context's log", async (t) => {
   const { world, context } = await setup(t);
-  const { ports, storage } = routedMcpPorts(context, world.handlers);
+  const { ports } = routedMcpPorts(
+    context,
+    world.handlers,
+    jsonStorage(await openStorage(context, mcpStorageFiles), mcpCodecs),
+  );
   world.credentials.set('token-1', {
     id: 'token-1',
     kind: 'MCP_TOKEN',
@@ -100,8 +110,8 @@ void test("routedMcpPorts: secrets, tools and lease reach their services; log is
       ({ level, message }) => level === 'info' && message === 'ports log',
     ),
   );
-  assert.equal(typeof storage.settled, 'function');
-  await storage.settled();
+  // The ports use the storage they are given: only its own open registered.
+  assert.equal(world.callsOf('storage.register').length, 1);
 });
 
 void test('watchProjectDeletions (D7): opens Watch outside any call and calls onDeleted for each projectDeleted, in order, skipping other notices', async (t) => {

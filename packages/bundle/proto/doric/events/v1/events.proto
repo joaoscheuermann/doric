@@ -1,10 +1,11 @@
-// `events/v1` (host, 1.1.0): the event types of the bundles and where their
+// `events/v1` (host, 1.2.0): the event types of the bundles and where their
 // rows go. An event type's payload is the message with the option
 // `(doric.platform.v1.event).type` of that type; it crosses as a
 // `google.protobuf.Any` of that message, validated against its descriptor.
 // The owner of an event type registers it and one sink, and appends to it;
-// `core` writes each row to the stream the sink names, through `storage/v1`,
-// and fires `core.event-hooks/v1.onEventAppendedHook`.
+// `core` hands each row to the instance that registered the sink, through
+// that instance's `EventSinkService.Append`, which writes it to the stream
+// the sink names.
 //
 // Errors: `unknown_event` (the type is not registered), `invalid_scope` (the
 // call's scope lacks a key the sink names, or no sink is registered),
@@ -13,8 +14,10 @@
 // and `registration_conflict`.
 //
 // 1.1.0: an event payload is named by `messageType`; `Unsink` replaces the
-// `Disposable` of `sink`. Phase 4 replaces `Sink` with the handler service
-// `EventSinkService`.
+// `Disposable` of `sink`.
+//
+// 1.2.0: a sink's bundle implements `EventSinkService`, which `Append` calls
+// with each row instead of writing it.
 syntax = "proto3";
 
 package doric.events.v1;
@@ -22,6 +25,7 @@ package doric.events.v1;
 import "buf/validate/validate.proto";
 import "doric/platform/v1/options.proto";
 import "google/protobuf/any.proto";
+import "google/protobuf/struct.proto";
 
 option (doric.platform.v1.contract) = {
   id: "events/v1"
@@ -37,12 +41,14 @@ service EventsService {
   // Removes a registration `Register` answered; an unknown id is a no-op.
   rpc Unregister(UnregisterRequest) returns (UnregisterResponse);
   // Registers where the rows of the calling bundle's appended events go, one
-  // sink per bundle, and answers a `registrationId`.
+  // sink per bundle, and answers a `registrationId`. The sink names the
+  // calling instance, which implements `EventSinkService`; `Unsink`, or the
+  // end of that instance, removes it.
   rpc Sink(SinkRequest) returns (SinkResponse);
   // Removes a sink `Sink` answered; an unknown id is a no-op.
   rpc Unsink(UnsinkRequest) returns (UnsinkResponse);
-  // Appends one event of a type the caller registered; answers after its row
-  // is written.
+  // Appends one event of a type the caller registered; answers after the
+  // sink's `EventSinkService.Append` answered, with its error if it fails.
   rpc Append(AppendRequest) returns (AppendResponse);
 }
 
@@ -148,3 +154,25 @@ message AppendRequest {
 
 // The event's row is written.
 message AppendResponse {}
+
+// The sink of a bundle's events, implemented by the instance that calls
+// `Sink` and called by `core` with each row an `Append` produces.
+service EventSinkService {
+  option (doric.platform.v1.service).role = SERVICE_ROLE_HANDLER;
+
+  // Writes one row to `stream`; answers once it is written.
+  rpc Append(EventSinkServiceAppendRequest) returns (EventSinkServiceAppendResponse);
+}
+
+// One row of an appended event.
+message EventSinkServiceAppendRequest {
+  // The row's stream, from the sink's template and the call's scope.
+  string stream = 1;
+  // The event type.
+  string type = 2;
+  // The sink's scope keys in its order, then "type" and "event".
+  google.protobuf.Struct row = 3;
+}
+
+// The row is written.
+message EventSinkServiceAppendResponse {}

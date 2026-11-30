@@ -1,6 +1,6 @@
 // S82a: `secrets.backend/v1`'s credential records over `storage/v2`
-// (spec `docs/designs/grpc-processes.md`, T4.4). Nothing in `src` imports
-// this module until S84 wires it.
+// (spec `docs/designs/grpc-processes.md`, T4.4), which `core`'s binding
+// serves `secrets/v1` from since S84.
 import { create } from '@bufbuild/protobuf';
 import {
   ContractError,

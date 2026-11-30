@@ -244,7 +244,11 @@ const commitTo = async (
  * check read the catalog. Every method fails with `unavailable` until
  * `activate` ran.
  */
-export const createStorageFacade = (bind: () => CoreBinding): StorageFacade => {
+export const createStorageFacade = (
+  bind: () => Pick<CoreBinding, 'catalog'> & {
+    readonly storageBackend: StorageBackend;
+  },
+): StorageFacade => {
   const types = createTypeRegistry();
   const capabilities = createLimits();
 

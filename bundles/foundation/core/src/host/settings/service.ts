@@ -1,6 +1,7 @@
 // The core's `settings/v1` over the router: the rules of `createSettings`
 // (`./facade.ts`) with `google.protobuf.Any` values, the router's stamp for
-// the generation view and `core`'s storage facade reached in process.
+// the generation view and `core`'s `storage/v2` client through `jsonStorage`
+// with `coreCodecs`.
 
 import { create, type DescMessage, type Registry } from '@bufbuild/protobuf';
 import type { Any } from '@bufbuild/protobuf/wkt';
@@ -15,7 +16,7 @@ import {
 } from 'bundle/contracts';
 import type { SettingsService } from 'bundle/contracts/gen/doric/settings/v1/settings_pb.js';
 import { stampedCallerOf } from 'bundle/host';
-import type { StorageFacade } from 'storage/rpc';
+import { type JsonStorage, jsonStorage } from 'storage';
 import { z } from 'zod';
 
 import {
@@ -33,6 +34,7 @@ import type { CoreBinding } from '../binding.js';
 import { createInbox } from '../inbox.js';
 import { accepts, anyOfJson, jsonOfAny, optionMessage } from '../messages.js';
 import { createRegistrations, type Registrations } from '../registrations.js';
+import { coreCodecs } from '../storage-codecs.js';
 
 /** What a `core.settings/v1` document holds. */
 interface StoredSpace {
@@ -60,7 +62,6 @@ const stored = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 export const createSettingsService = (
   state: CoreState,
   bind: () => CoreBinding,
-  storage: StorageFacade,
   types: () => Registry,
 ): {
   readonly implementation: ServiceImpl<typeof SettingsService>;
@@ -71,33 +72,19 @@ export const createSettingsService = (
   const messages = new WeakMap<SpaceEntry['definition'], DescMessage>();
   const documents = new Map<string, Promise<StoredDocument | undefined>>();
   const watchers = new Map<string, Set<(entry: Entry) => void>>();
-  let defined: Promise<void> | undefined;
 
-  /** `core`'s two types, defined once on the first settings call; a failure is retried. */
-  const ensureTypes = (call: Call): Promise<void> => {
-    if (defined === undefined) {
-      const own = bind().own(call);
-      const pending = (async () => {
-        await storage.defineType(settingsType, own);
-        await storage.defineType(settingsGenerationType, own);
-      })();
+  /**
+   * `core`'s storage as JSON: `bind().storage()`, opened on the first
+   * settings call and retried after a failed open.
+   */
+  const storageOf = async (): Promise<JsonStorage> =>
+    jsonStorage(await bind().storage(), coreCodecs);
 
-      defined = pending;
-      void pending.catch(() => {
-        if (defined === pending) {
-          defined = undefined;
-        }
-      });
-    }
-
-    return defined;
-  };
-
-  /** The space `call` sees, after `core`'s types are in place. */
+  /** The space `call` sees, once `core`'s storage is open. */
   const spaceOf = async (id: string, call: Call) => {
     const binding = bind();
 
-    await ensureTypes(call);
+    await storageOf();
 
     const space = spaces.require(
       id,
@@ -116,16 +103,19 @@ export const createSettingsService = (
     return { space, desc };
   };
 
-  const load = (id: string, call: Call): Promise<StoredDocument | undefined> => {
+  const load = (
+    id: string,
+    call: Call,
+  ): Promise<StoredDocument | undefined> => {
     const cached = documents.get(id);
 
     if (cached !== undefined) {
       return cached;
     }
 
-    const pending = storage.get(
-      { type: settingsType.type, id },
-      bind().own(call),
+    const own = bind().own(call);
+    const pending = storageOf().then((storage) =>
+      storage.get({ type: settingsType.type, id }, own),
     );
 
     documents.set(id, pending);
@@ -189,6 +179,7 @@ export const createSettingsService = (
   ): Promise<Entry> => {
     const { id } = space.definition;
     const own = bind().own(call);
+    const storage = await storageOf();
     const current = await storage.get({ type: settingsType.type, id }, own);
     const counter = await storage.get(
       { type: settingsGenerationType.type, id: settingsGenerationId },
@@ -261,7 +252,7 @@ export const createSettingsService = (
       const call = callOf(context);
       const binding = bind();
 
-      await ensureTypes(call);
+      await storageOf();
 
       const catalog = await binding.catalog(call);
       const version = assertDefinitionOwnerIn(catalog, call, id, 'settings');

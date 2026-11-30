@@ -85,8 +85,7 @@ export type ModelsV1Version = '1.2.0' | '1.3.0';
 /** The host bundle, with `models/v1` at `modelsV1` when it is given. */
 const hostCandidateFor = (modelsV1?: ModelsV1Version): CatalogCandidate => {
   const contracts: readonly (readonly [string, string])[] = [
-    ['storage.backend/v1', '1.0.0'],
-    ['secrets.backend/v1', '1.0.0'],
+    ['storage/v2', '2.0.0'],
     ['runtime.threads/v1', '1.8.0'],
     ['runtime.attachments/v1', '1.0.0'],
     ['comments/v1', '1.0.0'],

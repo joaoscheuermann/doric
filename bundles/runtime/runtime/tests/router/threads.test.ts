@@ -19,13 +19,12 @@ import { Code, ConnectError } from '@connectrpc/connect';
 import type { Caller, CallScope } from 'bundle/contracts';
 
 import type { ConfigurationValue } from '../../src/contracts/configuration.js';
-import type { InputSource } from '../../src/contracts/model.js';
 import {
   CreateThreadResponseSchema,
   EditQueuedResponseSchema,
+  PromptResultSchema,
   QueuedPromptSchema,
   ResumeResultSchema,
-  PromptResultSchema,
   ThreadPageSchema,
   ThreadQueueSchema,
   type WatchThreadResponse,
@@ -35,6 +34,7 @@ import {
   type Thread,
   ThreadSchema,
 } from '../../src/contracts/gen/doric/runtime/v2/runtime_pb.js';
+import type { InputSource } from '../../src/contracts/model.js';
 import { decode, runtimeOneofs } from '../../src/host/rpc/codec.js';
 import {
   createHarness,
@@ -184,8 +184,14 @@ const readScenario = async (calls: ThreadCalls) => {
   assert.ok(alpha.thread !== undefined && beta.thread !== undefined);
   const child = await calls.createThread(projectId, 'Child', alpha.thread.id);
   keep('create Child under Alpha', child);
-  keep('create under unknown parent', await calls.createThread(projectId, 'Orphan', unknownId));
-  keep('create in unknown project', await calls.createThread(unknownId, 'Lost'));
+  keep(
+    'create under unknown parent',
+    await calls.createThread(projectId, 'Orphan', unknownId),
+  );
+  keep(
+    'create in unknown project',
+    await calls.createThread(unknownId, 'Lost'),
+  );
   keep('thread Alpha', await calls.thread(alpha.thread.id));
   keep('thread unknown', await calls.thread(unknownId));
   keep('stored Alpha', await calls.storedThread(alpha.thread.id));
@@ -193,7 +199,10 @@ const readScenario = async (calls: ThreadCalls) => {
   const first = await calls.threads(projectId, 1);
   keep('page 1', first);
   keep('page 2', await calls.threads(projectId, 1, first?.nextCursor));
-  keep('children of Alpha', await calls.threads(projectId, 10, undefined, alpha.thread.id));
+  keep(
+    'children of Alpha',
+    await calls.threads(projectId, 10, undefined, alpha.thread.id),
+  );
   keep('threads of unknown project', await calls.threads(unknownId, 10));
   keep('project threads', await calls.projectThreads(projectId));
   keep('project threads of unknown', await calls.projectThreads(unknownId));
@@ -237,7 +246,9 @@ const routedReads = (h: Harness): ThreadCalls => ({
     (await h.threads().projectThreads({ projectId })).threads.map(threadJson),
 });
 
-const kernelReads = (kernel: ReturnType<typeof createHarness>): ThreadCalls => ({
+const kernelReads = (
+  kernel: ReturnType<typeof createHarness>,
+): ThreadCalls => ({
   readyProject: async (name) => (await kernel.readyProject(name)).id,
   createThread: (projectId, name, parentThreadId) =>
     kernel.threads.createThread({
@@ -267,7 +278,11 @@ interface QueueCalls {
   state(state: string): Promise<void>;
   queue(): Promise<unknown>;
   queuedPrompt(promptId: string): Promise<{ revision?: number } | null>;
-  editQueued(promptId: string, text: string, revision: number): Promise<unknown>;
+  editQueued(
+    promptId: string,
+    text: string,
+    revision: number,
+  ): Promise<unknown>;
   removeQueued(promptId: string): Promise<unknown>;
   pause(promptId: string): Promise<unknown>;
   resumeQueue(): Promise<unknown>;
@@ -290,8 +305,14 @@ const queueScenario = async (calls: QueueCalls, held: Gate) => {
     keep('queued second', prompt);
     keep('queued unknown', await calls.queuedPrompt(unknownId));
     const revision = prompt?.revision ?? 0;
-    keep('edit at a stale revision', await calls.editQueued(queued.promptId, 'edited', revision + 1));
-    keep('edit at its revision', await calls.editQueued(queued.promptId, 'edited', revision));
+    keep(
+      'edit at a stale revision',
+      await calls.editQueued(queued.promptId, 'edited', revision + 1),
+    );
+    keep(
+      'edit at its revision',
+      await calls.editQueued(queued.promptId, 'edited', revision),
+    );
     keep('queued after edit', await calls.queuedPrompt(queued.promptId));
     keep('remove second', await calls.removeQueued(queued.promptId));
     keep('remove again', await calls.removeQueued(queued.promptId));
@@ -318,7 +339,10 @@ const routedQueue = (h: Harness, threadId: string): QueueCalls => ({
     ) as { status: string; promptId?: string },
   state: (state) => threadState(h, threadId, state),
   queue: async () =>
-    json(ThreadQueueSchema, (await h.threads().queue({ id: threadId })).threadQueue),
+    json(
+      ThreadQueueSchema,
+      (await h.threads().queue({ id: threadId })).threadQueue,
+    ),
   queuedPrompt: async (promptId) =>
     json(
       QueuedPromptSchema,
@@ -412,7 +436,10 @@ describe('runtime.threads/v1', () => {
     const { thread } = await readyThread(h);
     const threads = h.threads();
 
-    const renamed = await threads.renameThread({ id: thread.id, name: 'Renamed' });
+    const renamed = await threads.renameThread({
+      id: thread.id,
+      name: 'Renamed',
+    });
     assert.equal(renamed.thread?.name, 'Renamed');
     assert.equal(
       (await threads.renameThread({ id: unknownId, name: 'Nobody' })).thread,
@@ -432,7 +459,10 @@ describe('runtime.threads/v1', () => {
     assert.equal(refused.status, 'refused');
     assert.equal(refused.change?.status, 'outside');
     assert.equal(refused.thread, undefined);
-    const missingCwd = await threads.setThreadCwd({ id: unknownId, cwd: 'alpha' });
+    const missingCwd = await threads.setThreadCwd({
+      id: unknownId,
+      cwd: 'alpha',
+    });
     assert.equal(missingCwd.status, 'missing');
     assert.equal(missingCwd.thread, undefined);
     assert.equal(missingCwd.change, undefined);
@@ -487,7 +517,10 @@ describe('runtime.threads/v1', () => {
     assert.equal(notArchived.status, 'not_archived');
     assert.deepEqual(notArchived.threads, []);
 
-    const pinned = await threads.setThreadPinned({ id: thread.id, pinned: true });
+    const pinned = await threads.setThreadPinned({
+      id: thread.id,
+      pinned: true,
+    });
     assert.equal(pinned.thread?.pinned, true);
     assert.equal(
       (await threads.setThreadPinned({ id: unknownId, pinned: true })).thread,
@@ -558,10 +591,15 @@ describe('runtime.threads/v1', () => {
 
   test('35: Spawn from a running prompt creates a direct child; the same call after the prompt finished fails thread_control_inactive', async (t) => {
     const held = gate();
+    // The executor's Run of the parent: its prompt controls are bound by then.
+    const reached = gate();
     const h = await started(t, {
       configuration: executionConfiguration,
       execute: async (run) => {
-        if (run.job.prompt === 'parent') await holdUntil(held, run.signal);
+        if (run.job.prompt === 'parent') {
+          reached.open();
+          await holdUntil(held, run.signal);
+        }
 
         return 'done';
       },
@@ -574,6 +612,7 @@ describe('runtime.threads/v1', () => {
     assert.equal(promptResult?.status, 'accepted');
     assert.ok(promptResult?.promptId !== undefined);
     await threadState(h, parent.id, 'running');
+    await within(reached.promise, "the parent's Run");
     const scope: CallScope = {
       projectId: project.id,
       threadId: parent.id,
@@ -631,9 +670,11 @@ describe('runtime.threads/v1', () => {
       generation: 1,
     };
 
-    const { steerResult } = await h
-      .threads(undefined, caller)
-      .instruct({ id: thread.id, prompt: 'Follow the workflow.', reason: 'review' });
+    const { steerResult } = await h.threads(undefined, caller).instruct({
+      id: thread.id,
+      prompt: 'Follow the workflow.',
+      reason: 'review',
+    });
 
     assert.ok(
       steerResult?.status === 'queued' || steerResult?.status === 'steered',
@@ -689,7 +730,10 @@ describe('runtime.threads/v1', () => {
     assert.ok(first.item.case === 'snapshot');
     const snapshot = first.item.value;
     assert.equal(snapshot.threadId, thread.id);
-    assert.ok(encodedBytes(first) < snapshotMaxBytes, 'the snapshot under 3 MiB');
+    assert.ok(
+      encodedBytes(first) < snapshotMaxBytes,
+      'the snapshot under 3 MiB',
+    );
     assert.ok(snapshot.events.length > 0, 'the snapshot holds events');
     assert.ok(snapshot.events.length < total, 'the snapshot was split');
     // The snapshot holds every event that fits: one more would cross 3 MiB.
@@ -703,7 +747,9 @@ describe('runtime.threads/v1', () => {
     });
     assert.ok(encodedBytes(fuller) >= snapshotMaxBytes, 'the snapshot is full');
 
-    const liveIndex = items.items.findIndex(({ item }) => item.case === 'updated');
+    const liveIndex = items.items.findIndex(
+      ({ item }) => item.case === 'updated',
+    );
     const beforeLive = items.items.slice(0, liveIndex);
     assert.deepEqual(
       beforeLive.flatMap(sequencesOf),

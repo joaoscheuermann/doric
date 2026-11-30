@@ -2,6 +2,7 @@
 // "Files, phase 3"; slices S46–S48): every runtime service through the
 // router. Built into `dist/host/main.mjs`.
 
+import { EventSinkService } from 'bundle/contracts/gen/doric/events/v1/events_pb.js';
 import { HookHandlerService } from 'bundle/contracts/gen/doric/hooks/v1/hooks_pb.js';
 import { createHookHandlers, runBundle } from 'bundle/host';
 
@@ -27,6 +28,7 @@ runBundle({
     [WorkspaceService, runtime.implementations.workspace],
     [SessionService, runtime.implementations.session],
     [HookHandlerService, hooks.implementation],
+    [EventSinkService, runtime.implementations.eventSink],
   ],
   activate: (context) => runtime.activate(context, hooks),
   deactivate: () => runtime.deactivate(),

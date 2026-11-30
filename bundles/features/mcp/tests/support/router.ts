@@ -3,10 +3,8 @@
 // and the `runtime.hooks/v1` handlers' `HookHandlerService`, served by
 // `createTestRouter` as `src/host/main.ts` serves them (`createMcpHost`, its
 // `activate`), beside recording fakes of section D's services:
-// - `storage/v1`: `serveStorage` over the in-memory backend, as `core`
-//   serves it (`DefineType` recorded and refusable), or, with
-//   `DORIC_TEST_STORAGE=sqlite`, over the `sqlite` engine through
-//   `jsonStorage` with `mcpCodecs` (S81);
+// - `storage/v2`: forwarded to a `sqlite` test engine's raw client stamped as
+//   `mcp` (S84, Q2; `Register`, `Get` and `Query` recorded and refusable);
 // - `secrets/v1`: an in-memory credential map with today's kinds and errors;
 // - `tools/v1`: `Register`/`Unregister`/`List` over a live registry, and
 //   `execute`, which calls the bundle's `ToolHandlerService` as `core` does;
@@ -26,12 +24,17 @@ import type { TestContext } from 'node:test';
 import {
   create,
   type DescService,
+  fromBinary,
   fromJson,
   type JsonValue,
   type MessageInitShape,
   toJson,
 } from '@bufbuild/protobuf';
-import { anyPack, ValueSchema } from '@bufbuild/protobuf/wkt';
+import {
+  anyPack,
+  FileDescriptorSetSchema,
+  ValueSchema,
+} from '@bufbuild/protobuf/wkt';
 import {
   type Client,
   ConnectError,
@@ -43,13 +46,8 @@ import {
   type CallScope,
   ContractError,
   callOf,
-  type Disposable,
   deadlineOf,
   fromConnectError,
-  type Storage,
-  type StorageBackend,
-  StorageBackendV1,
-  type StorageTypeDefinition,
 } from 'bundle/contracts';
 import {
   HookHandlerService,
@@ -60,20 +58,18 @@ import {
   type CredentialDescriptionSchema,
   SecretsService,
 } from 'bundle/contracts/gen/doric/secrets/v1/secrets_pb.js';
-import { StorageService } from 'bundle/contracts/gen/doric/storage/v1/storage_pb.js';
+import {
+  type CommitRequest,
+  StorageService,
+} from 'bundle/contracts/gen/doric/storage/v2/storage_pb.js';
 import {
   type ContractTool as ContractToolMessage,
   ToolHandlerService,
   ToolsService,
 } from 'bundle/contracts/gen/doric/tools/v1/tools_pb.js';
-import {
-  ajvValidators,
-  type HostContext,
-  type ServiceEntry,
-} from 'bundle/host';
+import type { HostContext, ServiceEntry } from 'bundle/host';
 import {
   createTestRouter,
-  createTestServices,
   type TestLogRecord,
   type TestRouter,
 } from 'bundle/testing';
@@ -93,14 +89,8 @@ import {
   RuntimeService,
   type WatchResponseSchema,
 } from 'runtime/contracts/gen/doric/runtime/v2/runtime_pb.js';
-import { type JsonStorage, jsonStorage } from 'storage';
-import {
-  createMemoryStore,
-  type MemoryStore,
-  memoryStorageBackend,
-} from 'storage/memory';
-import { serveStorage } from 'storage/rpc';
-import { openTestStorage, type TestStorage } from 'storage/testing';
+import { jsonStorage } from 'storage';
+import { openTestEngine, type TestEngine } from 'storage/testing';
 
 import {
   type McpServerInputSchema,
@@ -131,90 +121,54 @@ export const SANDBOX_ID = 'sandbox-1';
 export const SERVER_TYPE = 'mcp.server/v1';
 
 /**
- * The storage the routed worlds run on, by `DORIC_TEST_STORAGE`: `memory`
- * (the default) or `sqlite`, the engine through `jsonStorage` with
- * `mcpCodecs`.
- */
-export const STORAGE_BACKEND: 'memory' | 'sqlite' = (() => {
-  const chosen = process.env.DORIC_TEST_STORAGE ?? 'memory';
-  if (chosen !== 'memory' && chosen !== 'sqlite') {
-    throw new Error(`DORIC_TEST_STORAGE is ${chosen}; it is memory or sqlite.`);
-  }
-
-  return chosen;
-})();
-
-/** The memory store a world and the worlds activated from it share. */
-interface MemoryWorldStorage {
-  readonly backend: 'memory';
-  readonly store: MemoryStore;
-}
-
-/**
  * The `sqlite` engine a world and the worlds activated from it share: opened
- * once, closed by the last of them to stop. `ids` holds the `mcp.server/v1`
- * ids the worlds put and did not delete, in the order the memory store keeps
- * them.
+ * on first use, closed by the last of them to stop. `ids` holds the
+ * `mcp.server/v1` ids the worlds put and did not delete, in commit order.
  */
-interface SqliteWorldStorage {
-  readonly backend: 'sqlite';
-  readonly opened: Promise<TestStorage>;
+interface SharedEngine {
+  engine(): Promise<TestEngine>;
   readonly ids: Map<string, true>;
   users: number;
+  close(): Promise<void>;
 }
 
 /** What a world stores, kept by a later world through `from`; opaque to tests. */
-export type WorldStorage = MemoryWorldStorage | SqliteWorldStorage;
+export type WorldStorage = SharedEngine;
 
 const newWorldStorage = (): WorldStorage => {
-  if (STORAGE_BACKEND === 'memory') {
-    return { backend: 'memory', store: createMemoryStore() };
-  }
-  // Started now, so `routerWorld` stays synchronous; every use awaits it.
-  const opened = openTestStorage('mcp', mcpStorageFiles);
-  opened.catch(() => undefined);
-
-  return { backend: 'sqlite', opened, ids: new Map(), users: 0 };
-};
-
-/**
- * `storage/v1` over the shared engine: each call through `jsonStorage` with
- * `mcpCodecs` (the v1 call is not forwarded); the engine declares the types
- * from the files, so `defineType` does nothing. A commit records the
- * `mcp.server/v1` ids it put and deleted.
- */
-const sqliteStorage = (shared: SqliteWorldStorage): Storage => {
-  const json = async (): Promise<JsonStorage> =>
-    jsonStorage((await shared.opened).storage, mcpCodecs);
+  let opened: Promise<TestEngine> | undefined;
+  let closed = false;
 
   return {
-    defineType: (): Disposable => ({ dispose: () => undefined }),
-    get: async (key) => (await json()).get(key),
-    query: async (query) => (await json()).query(query),
-    read: async (request) => (await json()).read(request),
-    commit: async (batch) => {
-      const result = await (await json()).commit(batch);
-      for (const key of batch.delete ?? []) {
-        if (key.type === SERVER_TYPE) shared.ids.delete(key.id);
-      }
-      for (const put of batch.put ?? []) {
-        if (put.type === SERVER_TYPE) shared.ids.set(put.id, true);
-      }
+    engine: () => {
+      if (closed)
+        return Promise.reject(
+          new ContractError('unavailable', 'The test engine is closed.'),
+        );
+      opened ??= openTestEngine();
 
-      return result;
+      return opened;
     },
-    health: async () => (await json()).health(),
-    putBlob: async (bytes) => (await json()).putBlob(bytes),
-    getBlob: async (hash) => (await json()).getBlob(hash),
-    deleteBlob: async (hash) => (await json()).deleteBlob(hash),
+    ids: new Map(),
+    users: 0,
+    close: async () => {
+      closed = true;
+      await opened?.then(
+        (engine) => engine.close(),
+        () => undefined,
+      );
+    },
   };
 };
 
 /** Every stored `mcp.server/v1` document of the shared engine, in `ids` order. */
-const sqliteDocuments = async (
-  shared: SqliteWorldStorage,
+const engineDocuments = async (
+  shared: SharedEngine,
 ): Promise<readonly Record<string, unknown>[]> => {
-  const json = jsonStorage((await shared.opened).storage, mcpCodecs);
+  const json = jsonStorage(
+    await (await shared.engine()).storage('mcp', mcpStorageFiles),
+    mcpCodecs,
+  );
   const stored = await Promise.all(
     [...shared.ids.keys()].map((id) => json.get({ type: SERVER_TYPE, id })),
   );
@@ -347,7 +301,7 @@ export interface RouterWorldOptions {
   readonly from?: RouterWorld;
 }
 
-/** Holds `storage/v1` queries: each one answers what it read only once `open` resolves. */
+/** Holds `storage/v2` queries: each one answers what it read only once `open` resolves. */
 export interface QueryGate {
   readonly open: Promise<void>;
   /** How many queries read and are held. */
@@ -361,20 +315,20 @@ export interface RouterWorld {
   readonly calls: readonly FakeCall[];
   callsOf(method: string): readonly FakeCall[];
   /**
-   * Activation steps and calls in order: `storage.defineType`, `secrets.registerKind`, `hooks.register`,
+   * Activation steps and calls in order: `storage.register`, `secrets.registerKind`, `hooks.register`,
    * `runtime.watch`, `tools.*`, `lease.*`, `attachments.*`.
    */
   readonly timeline: readonly string[];
-  /** Each `DefineType` as `{type, indexes}`. */
-  readonly defineTypes: readonly JsonValue[];
+  /** Each `storage/v2.Register` as the names of its descriptor set's files. */
+  readonly registers: readonly (readonly string[])[];
   /** Each `RegisterKind`'s definition as JSON (implicit fields emitted). */
   readonly kindRegisters: readonly JsonValue[];
   /** Each `hooks/v1.Register` as `{contract, hook}`. */
   readonly hookRegisters: readonly { contract: string; hook: string }[];
   readonly credentials: Map<string, StoredCredential>;
-  /** What `storage/v1` stores, kept by a world activated `from` this one. */
+  /** What `storage/v2` stores, kept by a world activated `from` this one. */
   readonly storage: WorldStorage;
-  /** When set, `storage/v1` queries are held by it. */
+  /** When set, `storage/v2` queries are held by it. */
   queryGate: QueryGate | undefined;
   /** Tool names `tools/v1.Register` refuses `duplicate_tool`, as names another bundle holds. */
   readonly takenNames: Set<string>;
@@ -709,75 +663,6 @@ const channel = <T>() => {
   };
 };
 
-/** `Storage` over a backend, as `core`'s facade: a type declared before first use, every put checked. */
-const storageOver = (backend: StorageBackend): Storage => {
-  const types = new Map<string, StorageTypeDefinition>();
-  const declared = new Map<string, Promise<void>>();
-
-  const ready = (type: string): Promise<void> => {
-    const definition = types.get(type);
-    if (definition === undefined) {
-      throw new ContractError(
-        'unknown_type',
-        `Storage type ${type} is not defined.`,
-      );
-    }
-    let pending = declared.get(type);
-    if (pending === undefined) {
-      pending = backend.declareType({
-        type,
-        indexes: definition.indexes.map(({ name, fields, unique }) => ({
-          name,
-          fields: [...fields],
-          ...(unique === undefined ? {} : { unique }),
-        })),
-      });
-      declared.set(type, pending);
-    }
-
-    return pending;
-  };
-
-  return {
-    defineType(definition): Disposable {
-      types.set(definition.type, definition);
-      return { dispose: () => undefined };
-    },
-    async get(key) {
-      await ready(key.type);
-      return backend.get(key);
-    },
-    async query(query) {
-      await ready(query.type);
-      return backend.query(query);
-    },
-    read: (request) => backend.read(request),
-    async commit(batch) {
-      for (const key of [
-        ...(batch.expect ?? []),
-        ...(batch.put ?? []),
-        ...(batch.delete ?? []),
-      ]) {
-        await ready(key.type);
-      }
-      for (const put of batch.put ?? []) {
-        const parsed = types.get(put.type)?.schema.safeParse(put.value);
-        if (parsed?.success === false) {
-          throw new ContractError(
-            'invalid_input',
-            `Invalid ${put.type} document: ${parsed.error.message}`,
-          );
-        }
-      }
-      return backend.commit(batch);
-    },
-    health: () => backend.health(),
-    putBlob: (bytes) => backend.putBlob(bytes),
-    getBlob: (hash) => backend.getBlob(hash),
-    deleteBlob: (hash) => backend.deleteBlob(hash),
-  };
-};
-
 type StartItem = MessageInitShape<typeof StartResponseSchema>;
 
 const descriptionOf = (
@@ -793,7 +678,7 @@ const descriptionOf = (
 export const routerWorld = (options: RouterWorldOptions = {}): RouterWorld => {
   const calls: FakeCall[] = [];
   const timeline: string[] = [];
-  const defineTypes: JsonValue[] = [];
+  const registers: string[][] = [];
   const kindRegisters: JsonValue[] = [];
   const hookRegisters: { contract: string; hook: string }[] = [];
   const credentials =
@@ -807,31 +692,48 @@ export const routerWorld = (options: RouterWorldOptions = {}): RouterWorld => {
   const failures = new Map<string, ContractError>();
   const sandbox = fakeSandbox(options.sandbox);
   const shared = options.from?.storage ?? newWorldStorage();
-  let facade: Storage;
-  let releaseStorage: () => Promise<void>;
-  if (shared.backend === 'memory') {
-    const backendServices = createTestServices({
-      bundle: { id: 'mcp-storage' },
-      provide: [memoryStorageBackend(shared.store)],
-    });
-    facade = storageOver(backendServices.services.use(StorageBackendV1));
-    releaseStorage = () => backendServices.dispose();
-  } else {
-    shared.users += 1;
-    facade = sqliteStorage(shared);
-    let released = false;
-    releaseStorage = async () => {
-      if (released) return;
-      released = true;
-      shared.users -= 1;
-      if (shared.users > 0) return;
-      await shared.opened.then(
-        (opened) => opened.close(),
-        () => undefined,
-      );
+  shared.users += 1;
+  let released = false;
+  const releaseStorage = async () => {
+    if (released) return;
+    released = true;
+    shared.users -= 1;
+    if (shared.users > 0) return;
+    await shared.close();
+  };
+  type Method = (...args: unknown[]) => unknown;
+  /** The engine's raw client method `name`, stamped `{ mcp, 1 }`. */
+  const raw = async (name: string): Promise<Method> => {
+    const client = (await shared.engine()).raw('mcp') as unknown as Record<
+      string,
+      Method
+    >;
+    const method = client[name];
+    if (method === undefined) throw new Error(`No storage method ${name}.`);
+
+    return method.bind(client);
+  };
+  // The engine's `ConnectError` crosses the fake as its `ContractError`.
+  const contract = (error: unknown) =>
+    error instanceof ConnectError ? fromConnectError(error) : error;
+  const forwarded =
+    (name: string) =>
+    async (request: unknown): Promise<never> => {
+      try {
+        return (await (
+          await raw(name)
+        )(request)) as never;
+      } catch (error) {
+        throw contract(error);
+      }
     };
+  async function* streamed(name: string, request: unknown) {
+    try {
+      yield* (await raw(name))(request) as AsyncIterable<never>;
+    } catch (error) {
+      throw contract(error);
+    }
   }
-  const storage = serveStorage(facade, { validators: ajvValidators() });
   let ids = 0;
   /** A credential id no credential of the (possibly shared) map holds. */
   const nextCredentialId = (): string => {
@@ -889,18 +791,20 @@ export const routerWorld = (options: RouterWorldOptions = {}): RouterWorld => {
   };
 
   const storageFake = fakeOf(StorageService, {
-    ...storage,
-    defineType: async (request, context) => {
-      defineTypes.push({
-        type: request.type,
-        indexes: request.indexes.map((index) => ({
-          name: index.name,
-          fields: [...index.fields],
-        })),
-      });
-      record('storage.defineType', { type: request.type }, context);
+    register: async (request, context) => {
+      const files = fromBinary(
+        FileDescriptorSetSchema,
+        request.descriptorSet,
+      ).file.map(({ name }) => name);
+      registers.push(files);
+      record('storage.register', { files }, context);
 
-      return await storage.defineType(request, context);
+      return await forwarded('register')(request);
+    },
+    get: (request, context) => {
+      record('storage.get', { type: request.type, id: request.id }, context);
+
+      return streamed('get', request);
     },
     query: async function* (request, context) {
       record(
@@ -911,15 +815,38 @@ export const routerWorld = (options: RouterWorldOptions = {}): RouterWorld => {
 
       const gate = queryGate;
       if (gate === undefined) {
-        yield* storage.query(request, context);
+        yield* streamed('query', request);
         return;
       }
-      const read = [];
-      for await (const item of storage.query(request, context)) read.push(item);
+      const read: never[] = [];
+      for await (const item of streamed('query', request)) read.push(item);
       gate.held += 1;
       await gate.open;
       yield* read;
     },
+    read: (request) => streamed('read', request),
+    commit: async (requests) => {
+      const items: CommitRequest[] = [];
+      for await (const item of requests) items.push(item);
+      const result = await forwarded('commit')(
+        (async function* () {
+          yield* items;
+        })(),
+      );
+      for (const { item } of items) {
+        if (item.case === 'delete' && item.value.type === SERVER_TYPE)
+          shared.ids.delete(item.value.id);
+        if (item.case === 'put' && item.value.type === SERVER_TYPE)
+          shared.ids.set(item.value.id, true);
+      }
+
+      return result;
+    },
+    health: (request) => forwarded('health')(request),
+    putBlob: (requests) => forwarded('putBlob')(requests),
+    getBlob: (request) => streamed('getBlob', request),
+    deleteBlob: (request) => forwarded('deleteBlob')(request),
+    watch: (request) => streamed('watch', request),
   });
 
   const secretsFake = fakeOf(SecretsService, {
@@ -1315,7 +1242,7 @@ export const routerWorld = (options: RouterWorldOptions = {}): RouterWorld => {
     calls,
     callsOf: (method) => calls.filter((entry) => entry.method === method),
     timeline,
-    defineTypes,
+    registers,
     kindRegisters,
     hookRegisters,
     credentials,
@@ -1356,12 +1283,7 @@ export const routerWorld = (options: RouterWorldOptions = {}): RouterWorld => {
       state.attachError = error;
     },
     failures,
-    documents: async () =>
-      shared.backend === 'memory'
-        ? [...(shared.store.documents.get(SERVER_TYPE)?.values() ?? [])].map(
-            (document) => document.value as Record<string, unknown>,
-          )
-        : sqliteDocuments(shared),
+    documents: () => engineDocuments(shared),
     get logs() {
       return router.logs;
     },

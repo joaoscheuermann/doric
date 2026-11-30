@@ -2,7 +2,7 @@
   "core": "core",
   "enabled": [
     "transport",
-    "postgres",
+    "sqlite",
     "core",
     "host-config",
     "files",
@@ -35,8 +35,7 @@
     "mcp"
   ],
   "providers": {
-    "storage.backend/v1": "postgres",
-    "secrets.backend/v1": "postgres"
+    "storage/v2": "sqlite"
   },
   "required": {
     "contracts": [

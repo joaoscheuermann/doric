@@ -1,5 +1,6 @@
-// What `createCoreServices().activate` binds: the backend, the catalog and
-// `core`'s own `Call`, read by every routed service at call time.
+// What `createCoreServices().activate` binds: `core`'s `storage/v2` client,
+// the credential records over it, the catalog and `core`'s own `Call`, read
+// by every routed service at call time.
 
 import {
   type DescService,
@@ -13,25 +14,24 @@ import {
   type Call,
   fromConnectError,
   type SecretsBackend,
-  type StorageBackend,
 } from 'bundle/contracts';
 import { ProviderService } from 'bundle/contracts/gen/doric/models/provider/v1/provider_pb.js';
 import {
-  type CatalogSnapshot,
   CatalogService,
+  type CatalogSnapshot,
 } from 'bundle/contracts/gen/doric/platform/catalog/v1/catalog_pb.js';
 import { DiagnosticsService } from 'bundle/contracts/gen/doric/platform/diagnostics/v1/diagnostics_pb.js';
 import {
   LogService as PlatformLogService,
   type WriteRequestSchema as PlatformWriteRequestSchema,
 } from 'bundle/contracts/gen/doric/platform/log/v1/log_pb.js';
-import { BackendService as SecretsBackendService } from 'bundle/contracts/gen/doric/secrets/backend/v1/backend_pb.js';
 import { ReferenceSourceService } from 'bundle/contracts/gen/doric/secrets/v1/secrets_pb.js';
-import { BackendService as StorageBackendService } from 'bundle/contracts/gen/doric/storage/backend/v1/backend_pb.js';
 import type { HostContext, StampedCaller } from 'bundle/host';
-import { secretsBackendClient, storageBackendClient } from 'storage/rpc';
+import { openStorage, type Storage } from 'storage';
 
 import { type CatalogLookup, splitEntry } from '../shared/state.js';
+import { createCredentialRecords } from './secrets/records.js';
+import { coreStorageFiles } from './storage-codecs.js';
 
 /** What a `doric.catalog/v1.Get` snapshot tells `core`, for one generation. */
 export interface CoreCatalog extends CatalogLookup {
@@ -53,8 +53,18 @@ export interface CoreCatalog extends CatalogLookup {
 
 /** What `activate` binds; every service reads it at call time. */
 export interface CoreBinding {
-  readonly storageBackend: StorageBackend;
-  /** `secretsBackendClient(context.services.use(SecretsBackendService))`. */
+  /**
+   * `core`'s `storage/v2` client: `openStorage(context, coreStorageFiles)`,
+   * opened on the first call and then shared. A failed open (`Register`'s
+   * refusal, a transport failure) is not kept, so the next call opens again.
+   */
+  storage(): Promise<Storage>;
+  /**
+   * The credential records (`createCredentialRecords`) over `storage()`,
+   * with `process.env` as the environment, so `DORIC_CREDENTIAL_KEY` is read
+   * on first use. Each method opens the storage first and rejects as that
+   * open does.
+   */
   readonly secretsBackend: SecretsBackend;
   /**
    * The catalog as `call` sees it. Cached per `call.caller.generation`, as
@@ -180,14 +190,41 @@ export const createBinding = (context: HostContext): CoreBinding => {
   const platformLog = context.services.use(PlatformLogService);
   const diagnostics = context.services.use(DiagnosticsService);
   const { instance } = context;
+  let opened: Promise<Storage> | undefined;
+  const storage = (): Promise<Storage> => {
+    if (opened === undefined) {
+      const pending = openStorage(context, coreStorageFiles);
+
+      opened = pending;
+      void pending.catch(() => {
+        if (opened === pending) {
+          opened = undefined;
+        }
+      });
+    }
+
+    return opened;
+  };
+  let records: SecretsBackend | undefined;
+  const recordsOf = async (): Promise<SecretsBackend> => {
+    const client = await storage();
+
+    records ??= createCredentialRecords({
+      storage: client,
+      environment: process.env,
+    });
+
+    return records;
+  };
 
   return {
-    storageBackend: storageBackendClient(
-      context.services.use(StorageBackendService),
-    ),
-    secretsBackend: secretsBackendClient(
-      context.services.use(SecretsBackendService),
-    ),
+    storage,
+    secretsBackend: {
+      get: async (id, call) => (await recordsOf()).get(id, call),
+      list: async (call) => (await recordsOf()).list(call),
+      put: async (record, call) => (await recordsOf()).put(record, call),
+      delete: async (id, call) => (await recordsOf()).delete(id, call),
+    },
     referenceSource: (caller) =>
       context.services.use(ReferenceSourceService, {
         target: `${caller.bundleId}/${caller.generation}/${caller.incarnation}`,
