@@ -3,8 +3,9 @@
 // token or a client secret is an MCP_TOKEN credential of secrets/v1, and the
 // document holds its id.
 
-import { defineStorageType, type Storage } from 'bundle/contracts';
+import { defineStorageType } from 'bundle/contracts';
 import { createdKey } from 'runtime/contracts';
+import type { JsonStorage } from 'storage';
 import { z } from 'zod';
 
 import { mcpServerInputSchema } from '../contracts/index.js';
@@ -118,7 +119,7 @@ export const keyedQueue = () => {
 const PAGE = 1000;
 
 export const createServerStore = (
-  storage: Pick<Storage, 'get' | 'query' | 'commit'>,
+  storage: Pick<JsonStorage, 'get' | 'query' | 'commit'>,
 ): ServerStore => {
   const servers = keyedQueue();
   const projects = keyedQueue();

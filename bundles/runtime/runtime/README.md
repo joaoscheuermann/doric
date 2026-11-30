@@ -118,7 +118,7 @@ only file that reads `context.services` for the domain;
 generation hooks; [`appends.ts`](src/host/appends.ts) folds each appended event
 into its Thread. The envelope services `services/{runtime,threads,workspace,lease,attachments}.ts`,
 `handover.ts`' `installHandover`, `lifecycle.ts`' `installStartStop` and
-`ports.ts`' `createPorts` have only test importers: they stay as the envelope
+`ports.ts`' `createPorts` (over a `Pick<JsonStorage, 'health'>` since S85a) have only test importers: they stay as the envelope
 provision of the domain harness (`tests/domain/support/provide-runtime.ts`)
 until phase 6 deletes the envelope.
 
@@ -2324,17 +2324,13 @@ The Nx project is `bundle-runtime` ([`project.json`](project.json)):
   `node --test 'bundles/runtime/runtime/dist-tests/tests/**/*.test.js'`.
 
 The store tests ([`tests/store/store.conformance.test.ts`](tests/store/store.conformance.test.ts))
-run every case on the memory backend, on `sqlite` (`jsonStorage` over
+run every case on `sqlite` only since S85a (`jsonStorage` over
 `openTestEngine` with the codecs of
 [`src/host/store/codecs.ts`](src/host/store/codecs.ts), the codecs the host
 part opens `storage/v2` with; the target depends on
-`sqlite:compile`), and on PostgreSQL too when
-`DORIC_TEST_DATABASE_URL` names a database: each case creates a fresh schema,
-applies the migrations of `bundles/foundation/postgres/prisma/migrations` and
-drops the schema at the end ([`tests/store/support.ts`](tests/store/support.ts)).
-Run them against PostgreSQL with
-`DORIC_TEST_DATABASE_URL=<url> npx nx run bundle-runtime:test`; without the
-variable the PostgreSQL cases are skipped.
+`sqlite:compile`) ([`tests/store/support.ts`](tests/store/support.ts)). The
+memory and PostgreSQL variants, and the `postgres`, `pg`, `@types/pg` and
+`@prisma/adapter-pg` devDependencies, were removed in S85a.
 
 `tests/contracts/adapter-parity.test.ts` and `tests/runtime-contracts.test.ts`
 read the recorded transcript `tests/fixtures/adapter-parity/transcript.json`.

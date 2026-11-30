@@ -12,11 +12,14 @@ import {
   callOf,
   defineSettings,
   isContractId,
-  type StoredDocument,
 } from 'bundle/contracts';
 import type { SettingsService } from 'bundle/contracts/gen/doric/settings/v1/settings_pb.js';
 import { stampedCallerOf } from 'bundle/host';
-import { type JsonStorage, jsonStorage } from 'storage';
+import {
+  type JsonStorage,
+  type JsonStoredDocument,
+  jsonStorage,
+} from 'storage';
 import { z } from 'zod';
 
 import {
@@ -70,7 +73,7 @@ export const createSettingsService = (
   const spaces = createSpaceRegistry();
   const registrations = createRegistrations('settings-');
   const messages = new WeakMap<SpaceEntry['definition'], DescMessage>();
-  const documents = new Map<string, Promise<StoredDocument | undefined>>();
+  const documents = new Map<string, Promise<JsonStoredDocument | undefined>>();
   const watchers = new Map<string, Set<(entry: Entry) => void>>();
 
   /**
@@ -106,7 +109,7 @@ export const createSettingsService = (
   const load = (
     id: string,
     call: Call,
-  ): Promise<StoredDocument | undefined> => {
+  ): Promise<JsonStoredDocument | undefined> => {
     const cached = documents.get(id);
 
     if (cached !== undefined) {
@@ -131,7 +134,7 @@ export const createSettingsService = (
   const entryOf = (
     space: SpaceEntry,
     desc: DescMessage,
-    document: StoredDocument | undefined,
+    document: JsonStoredDocument | undefined,
   ): Entry => {
     if (document === undefined) {
       const empty = create(desc);
@@ -227,7 +230,7 @@ export const createSettingsService = (
       own,
     );
 
-    const document: StoredDocument = {
+    const document: JsonStoredDocument = {
       type: settingsType.type,
       id,
       revision: revision + 1,

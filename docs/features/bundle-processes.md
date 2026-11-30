@@ -2,8 +2,9 @@
 
 - Status: `accepted` (phases 0–3 built; phase 3 closed by the owner's decision
   A75 with T8, AC3.6 and the host and desktop end-to-end tests on `postgres`
-  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S84 built, the host
-  booting on `sqlite` since S84, see "Phase 4"; phases 5–8 to come)
+  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S85a built (S85a not yet
+  committed), the host booting on `sqlite` since S84, see "Phase 4"; phases
+  5–8 to come)
 
 ## Problem
 
@@ -2102,7 +2103,7 @@ otherwise a `v1:` envelope, and the timestamps are ISO strings (Q1).
 1.17.0 (Q2). `src/host/secrets/envelope.ts` is a byte copy of `postgres`'
 envelope until S85b (AES-256-GCM, `v1:<nonce>:<tag>:<ciphertext>`).
 `src/host/secrets/records.ts`'s `createCredentialRecords({ storage,
-environment, now })` is a `SecretsBackend` over the `storage/v2` client, with
+environment, now })` returns `CredentialRecords` (since S85a; a `SecretsBackend` before) over the `storage/v2` client, with
 `postgres`' rules: a malformed key fails every call that builds the cipher; a
 defined secret without the key is `credential_storage_unavailable`; `get` and
 `list` are `credential_key_required` once a non-empty secret is stored with no
@@ -2210,7 +2211,7 @@ skip (they need a database); `build-storage-scripts` builds; tsc and biome
 clean; no engine process left running.
 
 Slice S83c (spec version 6.78; S72–S83b committed in `2fda905c`, the phase-3
-desktop fixes in `a778e097`, S83c not yet committed) completes S83 with the
+desktop fixes in `a778e097`, S83c committed in `28a3e0e8`) completes S83 with the
 harness of RK22: `app/backend/doric-host/tests/bench/rk22.ts`, the fixture
 `tests/fixtures/bundles/rk22-bench/` and the target `doric-host:bench-rk22`.
 The fixture's protos declare the contract `rk22-bench/v1` (`Run`, exposed
@@ -2256,7 +2257,7 @@ The phase-3 defects `a778e097` fixed, traced before S84 as RK39 asks:
    fixed in the test.
 
 Slice S84 (spec version 6.80; S72–S83c committed through `28a3e0e8`, S84a in
-`13022f8e`, S84 not yet committed) is the switch: the host boots on `sqlite`.
+`13022f8e`, S84 committed in `4a8802ec`) is the switch: the host boots on `sqlite`.
 `composition.json` enables `sqlite` with `providers: { "storage/v2": "sqlite" }`
 (F10) and no `postgres`; `boot.ts` passes `platformKeys: true`, so the platform
 reads its keys after the backends tier, with no `database_client` stage (F7),
@@ -2280,6 +2281,34 @@ plus its own provider; `runtime`'s unused `core` dependency is removed;
 `.Dockerfile` copies `.gitignore` so Nx leaves the staged `dist/` bundles out
 of the project graph; CI's `main` job calls `prisma migrate deploy` directly
 until S85b (F8). Its RK22 numbers are in "Phase 4: latency baseline (RK22)".
+
+Slice S85a (spec version 6.81, A87; S84 committed in `4a8802ec`, S85a not yet
+committed) removes the v1 storage family from every bundle but `postgres` and
+deletes what nothing else reaches: `core`'s `storage/{facade,registry,validate}.ts`
+and `createSecrets` (the rules of `secrets/v1` live in `secrets/service.ts` and
+`secrets/cache.ts`, over `CredentialRecords`), `packages/storage/src/memory/`
+with the export `./memory`, and `serveStorage`, `storageClient`,
+`StorageFacade` and their option types from `storage/rpc`. `runtime`, `mcp` and
+`core` import `JsonStorage` and the new `JsonStoredDocument`, `JsonStoragePage`,
+`JsonStreamEntry`, `JsonStreamPage` and `JsonCommitBatch` from `storage`;
+`runtime` imports the chunk codec from `storage/rpc/chunks`, its tests run on
+`sqlite` only, its `tsconfig.json` and `tsconfig.spec.json` no longer reference
+`postgres`, and its devDependencies `postgres`, `pg`, `@types/pg` and
+`@prisma/adapter-pg` are removed. `clientFailure` and `connectOptionsOf` move,
+unchanged, to `packages/storage/src/client/call.ts`. What `postgres` still
+reaches (`storage/v1`, `storage.backend/v1`, `secrets.backend/v1`, the rest of
+`storage/rpc`, the v1 conformance kit) goes in S85b, with
+`app/backend/doric-host/tests/stage7-migration.test.ts`, which still imports
+`StorageBackend`/`StorageBackendV1` on purpose since it boots over `postgres`'
+1.x data. Decisions: a coverage gap accepted for one slice (deleting
+`storage/memory` deletes the in-package tests of the `rpc` backend adapters and
+the v1 kit; `postgres`' suites cover them with `DORIC_TEST_DATABASE_URL`);
+`runtimeStorageTypes` and `defineStorageType` stay until S85b or the cleanup.
+Also: `runtime`'s `tests/domain/storage-health.test.ts` is deleted (it tested
+`postgres`' `statfs` through `storage/v1`; `storage-pressure.test.ts` still
+covers the threshold), and `benchmarks/proto-codec/src/messages.ts` carries a
+local copy of `commitBatchSchema`. The four failures of `bundle-threads`'
+`delegated-turn.test.ts` exist before S85a. Open: spec Q43.
 
 ## Evolution
 
@@ -3672,3 +3701,19 @@ sandbox pool` then `Sandbox pool configured` with the `logSandboxPool`
   `runtime`, `mcp` and `core` store on `storage/v2`; `events/v1` 1.2.0 calls
   the sink's `EventSinkService`; `migrate` and Compose run `init`; T8 is to be
   run by the owner on `sqlite`; RK22 on `sqlite` recorded, report-only.
+- 2026-11-30: phase 4, slice S85a, of
+  [the spec](../designs/grpc-processes.md) (version 6.81, A87), not yet
+  committed; S84 committed in `4a8802ec`. S85a removes every use of the v1
+  storage family outside `postgres`: `core`'s storage facade, registry and
+  validator and `createSecrets` are deleted (`core`'s credentials use
+  `CredentialRecords`), `storage/memory` is deleted, `storage/rpc` loses
+  `serveStorage`, `storageClient` and `StorageFacade`, and `runtime`, `mcp`
+  and `core` type their stores over `storage`'s `JsonStorage` and its new
+  `Json*` types; `runtime`'s tests run on `sqlite` only and its `postgres`,
+  `pg`, `@types/pg` and `@prisma/adapter-pg` devDependencies are removed.
+  What `postgres` still reaches (`storage/v1`, `storage.backend/v1`,
+  `secrets.backend/v1`, the rest of `storage/rpc`, the v1 conformance kit)
+  goes in S85b. Accepted for one slice: the in-package tests of the `rpc`
+  backend adapters and the v1 kit go with `memory`, covered by `postgres`'
+  suites. Open: spec Q43 (`ready` committed before the turn's
+  `queue.updated`).

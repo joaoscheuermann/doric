@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import type { StreamEntry } from 'bundle/contracts';
+import type { JsonStreamEntry } from 'storage';
 import { z } from 'zod';
 
 import type { HistoryPatch, HistoryReader } from '../../contracts/executor.js';
@@ -174,7 +174,7 @@ const touched = (
   return { ...next, open: isOpenState(next.state) };
 };
 
-const progressEntry = (entry: StreamEntry): ProgressEntry => {
+const progressEntry = (entry: JsonStreamEntry): ProgressEntry => {
   const value = entry.value as ThreadEventEnvelope;
   return {
     sequence: entry.sequence,
@@ -295,7 +295,7 @@ export const createThreadStore = (
    */
   const foldIntervening = async (
     stored: ThreadDocument,
-    entries: readonly StreamEntry[],
+    entries: readonly JsonStreamEntry[],
   ): Promise<ThreadDocument> => {
     let value = stored;
     let pending = await pendingOf(stored);
@@ -352,7 +352,7 @@ export const createThreadStore = (
     attempt: number,
   ): Promise<{
     readonly base: ThreadDocument;
-    readonly intervening: readonly StreamEntry[];
+    readonly intervening: readonly JsonStreamEntry[];
   }> => {
     if (attempt === 0) return { base: stored, intervening: [] };
     const intervening = await entriesAfter(
@@ -373,7 +373,7 @@ export const createThreadStore = (
    * Publishes the externally appended entries a successful commit folded in,
    * once: the document now covers them, so no later commit reads them again.
    */
-  const publishIntervening = (entries: readonly StreamEntry[]): void => {
+  const publishIntervening = (entries: readonly JsonStreamEntry[]): void => {
     if (options.publish === undefined) return;
     for (const entry of entries) options.publish(toThreadEvent(entry));
   };
@@ -422,7 +422,7 @@ export const createThreadStore = (
 
   const fixTimes = (
     threadId: string,
-    entries: readonly StreamEntry[],
+    entries: readonly JsonStreamEntry[],
     at: string,
   ): Promise<void> =>
     threads.mutateNow(threadId, (current) => {

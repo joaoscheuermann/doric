@@ -1,7 +1,7 @@
-// The core's `secrets/v1` over the router: the rules of `createSecrets`
-// (`./facade.ts`) over `secrets.backend/v1`, the reference sources reached
-// through each registrant's `ReferenceSourceService`, and `WatchRedactions`
-// as a resumable stream of the complete list.
+// The core's `secrets/v1` over the router: its credential rules over the
+// binding's credential records (`./records.ts`), the reference sources
+// reached through each registrant's `ReferenceSourceService`, and
+// `WatchRedactions` as a resumable stream of the complete list.
 
 import { randomUUID } from 'node:crypto';
 

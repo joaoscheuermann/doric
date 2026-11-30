@@ -5,7 +5,7 @@ import test from 'node:test';
 import type { ContractError } from 'bundle/contracts';
 
 import type { ThreadViewItem } from '../../src/contracts/watches.js';
-import { memoryBackend } from '../store/support.js';
+import { sqliteBackend } from '../store/support.js';
 import { fakeSandbox } from '../support/sandbox.js';
 import {
   idleThread,
@@ -58,6 +58,37 @@ const observe = (harness: Harness, id: string) => {
     end: (error) => ends.push(error),
   });
   return { view, items, ends };
+};
+
+/**
+ * Waits until `parentId` took in the delivered result of each child prompt in
+ * `childPrompts`, then runs and queues nothing. A child's record settles
+ * before its result reaches the parent, so an idle parent alone does not
+ * mean the delivery is behind it.
+ */
+const absorbed = async (
+  harness: Harness,
+  parentId: string,
+  childPrompts: readonly string[],
+) => {
+  await harness.waitFor(
+    async () => {
+      const page = await harness.service.threads.events(parentId, 0);
+      const delivered = new Set(
+        (page?.events ?? []).flatMap(({ type, event }) => {
+          const source = (
+            event as { source?: { kind?: string; promptId?: string } }
+          ).source;
+          return type === 'prompt.accepted' && source?.kind === 'result'
+            ? [source.promptId]
+            : [];
+        }),
+      );
+      return childPrompts.every((id) => delivered.has(id));
+    },
+    `the results ${childPrompts.join(', ')} delivered to ${parentId}`,
+  );
+  await idleThread(harness, parentId);
 };
 
 const archive = async (harness: Harness, id: string) => {
@@ -118,7 +149,7 @@ void test('T-8 a parent’s restart of a failed child un-archives it before its 
  * more prompt; the child is archived in storage afterwards.
  */
 const stoppedChild = async (pausedQueue: boolean) => {
-  const backend = memoryBackend();
+  const backend = sqliteBackend();
   const {
     harness: first,
     script,
@@ -148,7 +179,7 @@ const stoppedChild = async (pausedQueue: boolean) => {
 
 /** A second process over `backend` whose sandbox acquisition waits for `gate`. */
 const nextBoot = (
-  backend: ReturnType<typeof memoryBackend>,
+  backend: ReturnType<typeof sqliteBackend>,
   gate: Promise<void> = Promise.resolve(),
 ) => {
   const script = scripted();
@@ -279,11 +310,14 @@ void test('T-14 archiveThread refuses a busy target, cascades over idle descenda
     const { threadId: one } = await controls.spawn('task');
     const { threadId: two } = await controls.spawn('task');
     const { threadId: running } = await controls.spawn('gated');
-    await settledTurn(harness, one);
-    await settledTurn(harness, two);
+    const oneTurn = await settledTurn(harness, one);
+    const twoTurn = await settledTurn(harness, two);
     await harness.waitFor(() => script.waiting() === 1, 'the running child');
     script.release();
-    await idleThread(harness, main.id);
+    await absorbed(harness, main.id, [
+      oneTurn.result?.promptId ?? '',
+      twoTurn.result?.promptId ?? '',
+    ]);
 
     const archived = await archive(harness, main.id);
     const ids =
@@ -302,8 +336,8 @@ void test('T-14 archiveThread refuses a busy target, cascades over idle descenda
     // One member wakes; Restore with the batch restores the rest.
     const before = await recordOf(harness, one);
     assert.equal((await harness.service.threads.retry(one)).status, 'accepted');
-    await settledTurn(harness, one, before.result?.promptId);
-    await idleThread(harness, main.id);
+    const retried = await settledTurn(harness, one, before.result?.promptId);
+    await absorbed(harness, main.id, [retried.result?.promptId ?? '']);
     const batch = archived.status === 'archived' ? archived.batch : '';
     const restored = await harness.service.threads.restore(main.id, batch);
     assert.equal(restored.status, 'restored');
@@ -454,7 +488,7 @@ void test('T-33 a drain ends every view with unavailable, arms no sweep and ends
 void test('T-36 an archive over the storage batch limit rejects, writes nothing and logs it', {
   timeout: 15_000,
 }, async () => {
-  const backend = memoryBackend({ maxBatch: 4 });
+  const backend = sqliteBackend({ maxBatch: 4 });
   const harness = createHarness({ backend });
   try {
     const project = await harness.readyProject();

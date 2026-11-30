@@ -3,22 +3,14 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 
 import { testExecution } from '../support/execution.js';
-import {
-  connectionString,
-  postgresBackend,
-  saveMessages,
-  snapshot,
-  stores,
-} from './support.js';
+import { saveMessages, snapshot, sqliteBackend, stores } from './support.js';
 
 // Ported from agents/doric/tests/storage-persistence.test.ts (57-WP-K): the
-// same scenario over the runtime's stores on PostgreSQL, with a second
-// storage client standing for the fresh client of a restarted host.
+// same scenario over the runtime's stores on the `sqlite` test engine, with a
+// second storage client standing for the fresh client of a restarted host.
 
-void test('PostgreSQL retains storage pauses, history, and FIFO across reconciliation and a fresh client', {
-  skip: connectionString === undefined,
-}, async () => {
-  const backend = await postgresBackend();
+void test('storage retains pauses, history, and FIFO across reconciliation and a fresh client', async () => {
+  const backend = sqliteBackend();
   try {
     const { projects, threads } = stores(backend.storage);
     const { project } = await projects.create('Storage', snapshot(), 'blue');

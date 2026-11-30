@@ -21,14 +21,14 @@ import type {
   SandboxSshAccess,
   SandboxStats,
 } from 'sandbox';
-import { chunkBytes, joinChunks } from 'storage/rpc';
+import { chunkBytes, joinChunks } from 'storage/rpc/chunks';
 
 import {
   CloneRepoRequestSchema,
   DiffRequestSchema,
+  type SandboxExecInput as ExecInputMessage,
   ExecRequestSchema,
   ReadFileRequestSchema,
-  type SandboxExecInput as ExecInputMessage,
   SandboxExecResultSchema,
   SandboxService,
   SandboxSshAccessSchema,

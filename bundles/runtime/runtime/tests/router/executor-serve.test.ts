@@ -33,7 +33,7 @@ import {
 } from 'bundle/contracts';
 import type { HostContext } from 'bundle/host';
 import { createTestRouter, type TestClientOptions } from 'bundle/testing';
-import { decodeJson, encodeJson } from 'storage/rpc';
+import { decodeJson, encodeJson } from 'storage/rpc/chunks';
 
 import type { Attachment } from '../../src/contracts/attachments.js';
 import type {

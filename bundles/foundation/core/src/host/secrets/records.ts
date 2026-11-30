@@ -2,12 +2,7 @@
 // (spec `docs/designs/grpc-processes.md`, T4.4), which `core`'s binding
 // serves `secrets/v1` from since S84.
 import { create } from '@bufbuild/protobuf';
-import {
-  ContractError,
-  isContractError,
-  type SecretsBackend,
-  type StoredSecret,
-} from 'bundle/contracts';
+import { type CallArg, ContractError, isContractError } from 'bundle/contracts';
 import type { Storage } from 'storage';
 
 import {
@@ -15,6 +10,44 @@ import {
   CredentialSchema,
 } from '../../contracts/gen/doric/core/credential/v1/credential_pb.js';
 import { createSecretCipher, type SecretCipher } from './envelope.js';
+
+/**
+ * One credential as `core` reads and writes it, its secret in plaintext:
+ * `secret` absent is no secret, `''` the empty secret. `kind` matches
+ * `^[A-Z][A-Z0-9_]{1,31}$`. The shape of `secrets.backend/v1`'s
+ * `StoredSecret`, mutable as it was.
+ */
+export interface CredentialRecord {
+  id: string;
+  kind: string;
+  name: string;
+  username?: string;
+  email?: string;
+  secret?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+/**
+ * The credential records `core`'s `secrets/v1` is served from. Every
+ * refusal is a `ContractError`: `credential_key_required`,
+ * `credential_unreadable`, `credential_storage_unavailable`,
+ * `credential_name_taken`; storage's own codes (`revision_conflict`, …)
+ * pass through.
+ */
+export interface CredentialRecords {
+  /** The record with `id`, or `undefined` when it is absent. */
+  get(id: string, call?: CallArg): Promise<CredentialRecord | undefined>;
+  /** Every record, by name (bytewise UTF-8), then id. */
+  list(call?: CallArg): Promise<readonly CredentialRecord[]>;
+  /**
+   * Upserts by id. An update keeps the stored `kind` and `createdAt`;
+   * `updatedAt` is the clock's; the record's own timestamps are ignored.
+   */
+  put(record: CredentialRecord, call?: CallArg): Promise<void>;
+  /** `'missing'` when no record has `id`. Never reads the key. */
+  delete(id: string, call?: CallArg): Promise<'deleted' | 'missing'>;
+}
 
 /** The storage type of one credential (`core.credential/v1`). */
 export const CREDENTIAL_TYPE = 'core.credential/v1';
@@ -94,7 +127,7 @@ const encrypt = (
 const reveal = (
   value: Credential,
   cipher: SecretCipher | undefined,
-): StoredSecret => ({
+): CredentialRecord => ({
   id: value.id,
   kind: value.kind,
   name: value.name,
@@ -140,7 +173,7 @@ const isNameConflict = (error: unknown): boolean =>
  */
 export const createCredentialRecords = (
   options: CredentialRecordsOptions,
-): SecretsBackend => {
+): CredentialRecords => {
   const { storage, environment } = options;
   const now = options.now ?? Date.now;
   let cipher: { readonly value: SecretCipher | undefined } | undefined;

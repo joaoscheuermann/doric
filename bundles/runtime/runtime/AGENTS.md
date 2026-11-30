@@ -26,8 +26,8 @@ contracts and hooks.
 - Never support running an older runtime against data a newer one wrote, and
   never add code that serves one: the document schemas of
   [`src/contracts/storage.ts`](src/contracts/storage.ts) are strict and
-  `storage/v1` validates every write
-  ([`facade.ts`](../../foundation/core/src/host/storage/facade.ts));
+  `storage/v2` and the codecs of
+  [`src/host/store/codecs.ts`](src/host/store/codecs.ts) validate every write;
   `src/host/store/` writes each change to a Project or Thread document over
   the stored document, so a field a newer runtime writes there makes every
   write of an older one to that document fail; it writes each history
@@ -97,13 +97,12 @@ contracts and hooks.
   [`src/host/services/watches.ts`](src/host/services/watches.ts), which
   `core.ts` builds, and the resolution of the Project a lease call's scope
   names in [`src/host/rpc/lease.ts`](src/host/rpc/lease.ts). Keep other
-  behavior in `src/host/domain/`, keep every read and write of `storage/v1` in
+  behavior in `src/host/domain/`, keep every read and write of storage (a `JsonStorage`) in
   `src/host/store/`, and read `context.services` for the domain only in
   [`src/host/routed.ts`](src/host/routed.ts).
 - Observe a hook of another bundle by registering its handler with
   `hooks.register` in `activate` of [`src/host/service.ts`](src/host/service.ts),
-  as the `onEventAppendedHook` handler is registered over the generated input
-  schema of `core.event-hooks/v1`.
+  over the hook's generated input schema.
 - Take the Project lock (`exclusive(projectId, …)`, defined in
   `createWorkspaceService` of
   [`src/host/domain/service.ts`](src/host/domain/service.ts) and passed to the
@@ -172,10 +171,11 @@ contracts and hooks.
   `src/host/domain/service.ts`, its queue and run behavior in
   `src/host/domain/runner.ts` or a new file of `src/host/domain/`, and its
   storage in `src/host/store/`. Wire a new storage type and a new store:
-  - add the type to `runtimeStorageTypes` of
-    [`src/host/store/index.ts`](src/host/store/index.ts), which `activate`
-    defines on `storage/v1`;
-  - build the store in `createRuntimeStores` of that file and add it to
+  - add the type to `runtimeStorageFiles` and `runtimeCodecs` of
+    [`src/host/store/codecs.ts`](src/host/store/codecs.ts), which
+    `routedRegistrations` registers on `storage/v2` through `openStorage`;
+  - build the store in `createRuntimeStores` of
+    [`src/host/store/index.ts`](src/host/store/index.ts) and add it to
     `RuntimeStores`, which `runtimeStores` of `src/host/core.ts` builds.
 - Let another bundle react to the runtime only through a hook of
   `runtime.hooks/v1` in [`src/contracts/hooks.ts`](src/contracts/hooks.ts) or a
@@ -236,13 +236,9 @@ contracts and hooks.
 - `npx nx run bundle-runtime:test`: run it after any change under `src/` or
   `tests/`, and run the tests only through this target, which builds the bundle
   first.
-- `DORIC_TEST_DATABASE_URL=<url> npx nx run bundle-runtime:test`, where
-  `<url>` is the connection string of a PostgreSQL test database in which the
-  tests create and drop their own schemas:
-  run it after a change under `src/host/store/` or to
-  `src/contracts/storage.ts`, or to the restart behavior that
-  `tests/domain/workspace-restart.test.ts` covers. Without the variable, the
-  PostgreSQL cases of the store tests and of that test are skipped.
+- The store tests, `tests/store/storage-persistence.test.ts` and
+  `tests/domain/workspace-restart.test.ts` run on a `sqlite` test engine only
+  since S85a, with no skip and no database variable.
 - `npx nx run bundle-runtime:build`: run it after a change to `manifest.json`,
   `package.json`, a `tsconfig*.json` file or `src/contracts/`.
 

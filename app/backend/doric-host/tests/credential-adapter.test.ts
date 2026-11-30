@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { StoredSecret } from 'bundle/contracts';
 import { SecretsService } from 'bundle/contracts/gen/doric/secrets/v1/secrets_pb.js';
 import {
   type CredentialService,
@@ -22,6 +21,15 @@ import {
 // through the kernel-shaped adapter of `helpers/platform.ts`, on `sqlite`
 // (S84: `core`'s `core.credential/v1` records).
 
+/** One credential a case seeds, its secret in plaintext. */
+interface Row {
+  readonly kind: string;
+  readonly name: string;
+  readonly username?: string;
+  readonly email?: string;
+  readonly secret?: string;
+}
+
 /** A case over a store that holds only its own rows. */
 const storeTest = (name: string, run: () => Promise<void>) =>
   void test(name, { timeout: 120_000 }, run);
@@ -36,7 +44,7 @@ const storeTest = (name: string, run: () => Promise<void>) =>
 const kernel = async (
   options: {
     readonly keyConfigured?: boolean;
-    readonly rows?: readonly Omit<StoredSecret, 'id'>[];
+    readonly rows?: readonly Row[];
   } = {},
 ): Promise<Kernel> => {
   const store = await freshStore();

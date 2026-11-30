@@ -1,10 +1,10 @@
-import {
-  type CommitBatch,
-  isContractError,
-  type StorageQuery,
-  type StoredDocument,
-} from 'bundle/contracts';
-import type { JsonStorage } from 'storage';
+import { isContractError } from 'bundle/contracts';
+import type {
+  JsonCommitBatch,
+  JsonStorage,
+  JsonStoredDocument,
+  StorageQuery,
+} from 'storage';
 
 /*
  * The write protocol of the runtime's documents (design 57 §3.3 as revised).
@@ -40,8 +40,8 @@ export interface Change<Value, Result> {
   /** The document's next value; absent leaves it as it is. */
   readonly value?: Value;
   /** Further batch members committed with it, in the same commit. */
-  readonly batch?: Omit<CommitBatch, 'put'> & {
-    readonly put?: CommitBatch['put'];
+  readonly batch?: Omit<JsonCommitBatch, 'put'> & {
+    readonly put?: JsonCommitBatch['put'];
   };
   /** Documents of other keys this change writes, whose cache must go. */
   readonly touches?: readonly string[];
@@ -88,7 +88,7 @@ const merge = (
   revision: number,
   value: unknown,
   extra: Change<unknown, unknown>['batch'],
-): CommitBatch => {
+): JsonCommitBatch => {
   const put = [
     ...(value === undefined ? [] : [{ type, id, value }]),
     ...(extra?.put ?? []),
@@ -228,8 +228,8 @@ export const queryAll = async (
   storage: Pick<JsonStorage, 'query'>,
   query: Omit<StorageQuery, 'limit' | 'cursor'>,
   count = Number.POSITIVE_INFINITY,
-): Promise<StoredDocument[]> => {
-  const items: StoredDocument[] = [];
+): Promise<JsonStoredDocument[]> => {
+  const items: JsonStoredDocument[] = [];
   let cursor: string | undefined;
   do {
     const page = await storage.query({

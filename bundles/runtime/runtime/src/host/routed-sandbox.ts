@@ -13,7 +13,7 @@ import type {
   SandboxProcess,
   SandboxProcessInput,
 } from 'sandbox';
-import { chunkBytes, joinChunks } from 'storage/rpc';
+import { chunkBytes, joinChunks } from 'storage/rpc/chunks';
 
 import {
   type PutFileRequestSchema,

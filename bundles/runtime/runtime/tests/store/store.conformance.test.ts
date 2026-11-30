@@ -15,18 +15,18 @@ import { testExecution } from '../support/execution.js';
 import {
   type Backend,
   backends,
-  memoryBackend,
   saveCheckpoint,
   saveMessages,
   snapshot,
+  sqliteBackend,
   stores,
   testFormat,
 } from './support.js';
 
 /*
- * The runtime store's contract on storage/v1, ported from the PostgreSQL
- * store cases of agents/doric/tests/persistence.test.ts (design 57 §13), run
- * on the memory backend and, with DORIC_TEST_DATABASE_URL, on PostgreSQL.
+ * The runtime store's contract on its JSON storage, ported from the
+ * PostgreSQL store cases of agents/doric/tests/persistence.test.ts (design 57
+ * §13), run on the `sqlite` test engine through `jsonStorage`.
  * `second` is another store over the same storage, as another host process
  * (or a restarted one) would read it.
  */
@@ -1682,7 +1682,7 @@ storeTest(
 );
 
 void test('refuses a Project deletion over the backend batch limit without removing anything', async () => {
-  const backend = memoryBackend({ maxBatch: 6 });
+  const backend = sqliteBackend({ maxBatch: 6 });
   try {
     const { projects, threads } = stores(backend.storage);
     const { project } = await projects.create('Large', snapshot(), 'blue');
@@ -2042,7 +2042,7 @@ storeTest(
 );
 
 void test('refuses an archive over the backend batch limit without writing anything', async () => {
-  const backend = memoryBackend({ maxBatch: 4 });
+  const backend = sqliteBackend({ maxBatch: 4 });
   try {
     const { projects, threads } = stores(backend.storage);
     const { project } = await projects.create('Large', snapshot(), 'blue');

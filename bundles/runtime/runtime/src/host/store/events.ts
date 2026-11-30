@@ -1,5 +1,5 @@
-import { isContractError, type StreamEntry } from 'bundle/contracts';
-import type { JsonStorage } from 'storage';
+import { isContractError } from 'bundle/contracts';
+import type { JsonStorage, JsonStreamEntry } from 'storage';
 
 import type { ThreadEvent } from '../../contracts/model.js';
 import {
@@ -27,7 +27,7 @@ export const eventType = (value: unknown): string =>
     ? value.type
     : 'unknown';
 
-export const toThreadEvent = (entry: StreamEntry): ThreadEvent => {
+export const toThreadEvent = (entry: JsonStreamEntry): ThreadEvent => {
   const value = entry.value as ThreadEventEnvelope;
   return {
     projectId: value.projectId,
@@ -49,7 +49,7 @@ const readPage = async (
   threadId: string,
   afterSequence: number,
   limit: number,
-): Promise<{ readonly entries: StreamEntry[]; readonly last: number }> => {
+): Promise<{ readonly entries: JsonStreamEntry[]; readonly last: number }> => {
   try {
     const page = await storage.read({
       stream: threadEventsStream(threadId),
@@ -78,9 +78,9 @@ export const logAfter = async (
   storage: Pick<JsonStorage, 'read'>,
   threadId: string,
   sequence: number,
-): Promise<{ readonly entries: StreamEntry[]; readonly last: number }> => {
+): Promise<{ readonly entries: JsonStreamEntry[]; readonly last: number }> => {
   if (sequence === Number.POSITIVE_INFINITY) return { entries: [], last: 0 };
-  const entries: StreamEntry[] = [];
+  const entries: JsonStreamEntry[] = [];
   let after = cursorOf(sequence);
   for (;;) {
     const page = await readPage(storage, threadId, after, pageSize);
@@ -97,7 +97,7 @@ export const entriesAfter = async (
   storage: Pick<JsonStorage, 'read'>,
   threadId: string,
   sequence: number,
-): Promise<StreamEntry[]> =>
+): Promise<JsonStreamEntry[]> =>
   (await logAfter(storage, threadId, sequence)).entries;
 
 export const eventsAfter = async (
@@ -118,7 +118,7 @@ export const eventsAfterPage = async (
 }> => {
   checkLimit(limit);
   if (sequence === Number.POSITIVE_INFINITY) return { events: [] };
-  const rows: StreamEntry[] = [];
+  const rows: JsonStreamEntry[] = [];
   let after = cursorOf(sequence);
   // limit + 1 entries say whether another page exists, as `take` did.
   while (rows.length < limit + 1) {

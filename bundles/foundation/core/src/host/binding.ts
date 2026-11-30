@@ -10,11 +10,7 @@ import {
 } from '@bufbuild/protobuf';
 import { ValueSchema } from '@bufbuild/protobuf/wkt';
 import { type Client, ConnectError } from '@connectrpc/connect';
-import {
-  type Call,
-  fromConnectError,
-  type SecretsBackend,
-} from 'bundle/contracts';
+import { type Call, fromConnectError } from 'bundle/contracts';
 import { ProviderService } from 'bundle/contracts/gen/doric/models/provider/v1/provider_pb.js';
 import {
   CatalogService,
@@ -30,7 +26,10 @@ import type { HostContext, StampedCaller } from 'bundle/host';
 import { openStorage, type Storage } from 'storage';
 
 import { type CatalogLookup, splitEntry } from '../shared/state.js';
-import { createCredentialRecords } from './secrets/records.js';
+import {
+  type CredentialRecords,
+  createCredentialRecords,
+} from './secrets/records.js';
 import { coreStorageFiles } from './storage-codecs.js';
 
 /** What a `doric.catalog/v1.Get` snapshot tells `core`, for one generation. */
@@ -65,7 +64,7 @@ export interface CoreBinding {
    * on first use. Each method opens the storage first and rejects as that
    * open does.
    */
-  readonly secretsBackend: SecretsBackend;
+  readonly secretsBackend: CredentialRecords;
   /**
    * The catalog as `call` sees it. Cached per `call.caller.generation`, as
    * `createCoreState().catalog` is today. A failed `Get` is not kept, so the
@@ -205,8 +204,8 @@ export const createBinding = (context: HostContext): CoreBinding => {
 
     return opened;
   };
-  let records: SecretsBackend | undefined;
-  const recordsOf = async (): Promise<SecretsBackend> => {
+  let records: CredentialRecords | undefined;
+  const recordsOf = async (): Promise<CredentialRecords> => {
     const client = await storage();
 
     records ??= createCredentialRecords({

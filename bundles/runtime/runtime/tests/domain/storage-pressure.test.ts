@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { StorageHealth } from 'bundle/contracts';
+import type { StorageHealth } from 'storage';
 
 import { ThreadPersistenceError } from '../../src/host/domain/runtime.js';
 import {
@@ -9,15 +9,16 @@ import {
   StoragePressureError,
   storageFull,
 } from '../../src/host/domain/storage-pressure.js';
-import { memoryBackend } from '../store/support.js';
+import { sqliteBackend } from '../store/support.js';
 import { fakeSandbox } from '../support/sandbox.js';
 import { createHarness, deferred, type Harness } from './support/harness.js';
 
 /*
  * Ported from agents/doric tests/storage-pressure.test.ts (design 57 §13.1,
  * stage 5 "Storage pressure", §4.7 as revised): the 10 % rule now reads
- * `storage/v1.health()`, and a persistence failure reaches the runtime
- * through the PromptSession the executor records with.
+ * the storage's `health()` (`createPorts`' storage), and a persistence
+ * failure reaches the runtime through the PromptSession the executor records
+ * with.
  */
 
 const disk = (blocks: number, availableBlocks: number): StorageHealth => ({
@@ -217,7 +218,7 @@ void test('a full database preserves the active checkpoint, reports a pause and 
 void test('storage-paused work survives service restart without automatic execution', {
   timeout: 5000,
 }, async () => {
-  const backend = memoryBackend();
+  const backend = sqliteBackend();
   const first = createHarness({
     backend,
     sandbox: { sandbox: fakeSandbox() as never },

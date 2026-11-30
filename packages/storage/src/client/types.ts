@@ -8,7 +8,7 @@
  * Every refusal of a method is a `ContractError` of `bundle/contracts`,
  * never a `ConnectError`: the engine's codes and details pass through as it
  * answered them, a transport failure is `cancelled`, `deadline_exceeded` or
- * `unavailable` as `clientFailure` (`../rpc/call.ts`) maps it, and the
+ * `unavailable` as `clientFailure` (`./call.ts`) maps it, and the
  * client's own refusals of a method, made before any call, are
  * `invalid_input`, and `cancelled` or `deadline_exceeded` for the call;
  * `limit_exceeded` with `{limit: 'descriptorSet'}` comes only from

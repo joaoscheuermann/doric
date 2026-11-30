@@ -1,5 +1,4 @@
-import type { CommitBatch } from 'bundle/contracts';
-import type { JsonStorage } from 'storage';
+import type { JsonCommitBatch, JsonStorage } from 'storage';
 
 import type { HistoryPatch, HistoryReader } from '../../contracts/executor.js';
 import {
@@ -63,7 +62,7 @@ export const historyPuts = (
   threadId: string,
   projectId: string,
   patch: HistoryPatch,
-): NonNullable<CommitBatch['put']> =>
+): NonNullable<JsonCommitBatch['put']> =>
   Object.entries(patch.parts).map(([part, value]) => ({
     type,
     id: historyDocumentId(threadId, part),

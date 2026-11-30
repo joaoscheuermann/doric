@@ -12,10 +12,11 @@ import { createHarness, deferred, spawner } from './support/harness.js';
  */
 
 void test('publishes deletion for the entire subtree only after the store accepts it', {
-  timeout: 3000,
-}, async () => {
+  timeout: 30_000,
+}, async (t) => {
   const tree = spawner();
   const harness = createHarness({ execute: tree.execute });
+  t.after(() => harness.dispose());
   const { service } = harness;
   const deleted: string[] = [];
   harness.listen((notice) => {
@@ -64,12 +65,11 @@ void test('publishes deletion for the entire subtree only after the store accept
     'accepted',
   );
   assert.equal((await service.projects.find(project.id))?.state, 'ready');
-  await harness.dispose();
 });
 
 void test('exposes SSH only for the active Project lease, not pending disposal', {
-  timeout: 5000,
-}, async () => {
+  timeout: 30_000,
+}, async (t) => {
   const acquired = deferred();
   const releasing = deferred();
   const disposed = deferred();
@@ -94,6 +94,11 @@ void test('exposes SSH only for the active Project lease, not pending disposal',
         } as never;
       },
     },
+  });
+  t.after(() => {
+    acquired.resolve();
+    disposed.resolve();
+    return harness.dispose();
   });
   const { service } = harness;
   const project = await service.projects.create('Project');
@@ -122,12 +127,11 @@ void test('exposes SSH only for the active Project lease, not pending disposal',
   await service.dispose();
   assert.equal((await service.projects.ssh(project.id)).status, 'expired');
   assert.equal(await service.sshForVm('leased-vm'), undefined);
-  await harness.dispose();
 });
 
 void test('waits for both independently active Threads before releasing the Project', {
-  timeout: 5000,
-}, async () => {
+  timeout: 30_000,
+}, async (t) => {
   const starts = [deferred(), deferred()];
   const finishes = [deferred(), deferred()];
   const signals: (AbortSignal | undefined)[] = [];
@@ -145,6 +149,10 @@ void test('waits for both independently active Threads before releasing the Proj
       await finishes[index].promise;
       return 'done';
     },
+  });
+  t.after(() => {
+    for (const finished of finishes) finished.resolve();
+    return harness.dispose();
   });
   const { service } = harness;
   const project = await service.projects.create('Project');
@@ -167,13 +175,12 @@ void test('waits for both independently active Threads before releasing the Proj
   await service.dispose();
   assert.equal(releases, 1);
   assert.equal((await service.projects.find(project.id))?.state, 'cancelled');
-  await harness.dispose();
 });
 
 for (const outcome of ['failed', 'cancelled'] as const) {
   void test(`delivers a correlated ${outcome} child result to its parent`, {
-    timeout: 5000,
-  }, async () => {
+    timeout: 30_000,
+  }, async (t) => {
     const spawned = deferred<{ threadId: string; promptId: string }>();
     const started = deferred();
     const finish = deferred();
@@ -196,6 +203,10 @@ for (const outcome of ['failed', 'cancelled'] as const) {
         }
         return 'done';
       },
+    });
+    t.after(() => {
+      finish.resolve();
+      return harness.dispose();
     });
     const { service } = harness;
     const project = await service.projects.create('Project');
@@ -236,12 +247,12 @@ for (const outcome of ['failed', 'cancelled'] as const) {
           (event as { status?: string }).status === outcome,
       ),
     );
-    await harness.dispose();
   });
 }
 
-void test('a deletion over the storage batch limit is refused, logged and changes nothing', async () => {
+void test('a deletion over the storage batch limit is refused, logged and changes nothing', async (t) => {
   const harness = createHarness();
+  t.after(() => harness.dispose());
   const { service } = harness;
   const project = await harness.readyProject();
   await service.projects.terminate(project.id);
@@ -264,5 +275,4 @@ void test('a deletion over the storage batch limit is refused, logged and change
     ),
   );
   assert.deepEqual(harness.sandbox.discarded, []);
-  await harness.dispose();
 });

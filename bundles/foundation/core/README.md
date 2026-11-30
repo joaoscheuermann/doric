@@ -289,7 +289,7 @@ message }` with the listener's bundle, in the host and `desktopMain` parts
   task that never settles blocks every later write of that part
   ([`src/shared/writes.ts`](src/shared/writes.ts),
   [`src/shared/state.ts`](src/shared/state.ts),
-  [`src/host/secrets/facade.ts`](src/host/secrets/facade.ts),
+  [`src/host/secrets/service.ts`](src/host/secrets/service.ts),
   [`src/desktop/settings.ts`](src/desktop/settings.ts)).
 
 ## Contracts provided in every part
@@ -703,12 +703,15 @@ unknown field is `invalid_input`
 definition that lists a field as both required and optional is `invalid_input`
 (`A credential field cannot be both required and optional.`).
 
-Behavior ([`src/host/secrets/facade.ts`](src/host/secrets/facade.ts),
-[`src/host/secrets/cache.ts`](src/host/secrets/cache.ts)):
+Behavior ([`src/host/secrets/service.ts`](src/host/secrets/service.ts),
+`createSecretsService`, whose rules are at `:336-407`, over the
+`CredentialRecords` of [`src/host/secrets/records.ts`](src/host/secrets/records.ts),
+which hold the `core.credential/v1` documents on `storage/v2` (S85a deleted
+`createSecrets`), and [`src/host/secrets/cache.ts`](src/host/secrets/cache.ts)):
 
-- The first call lists the backend and keeps the rows in a cache, which
+- The first call lists the records and keeps them in a cache, which
   answers every later read; a failed load is retried by the next call. The
-  cache starts in the backend's order and is sorted by `localeCompare` of the
+  cache starts in the records' order and is sorted by `localeCompare` of the
   name after each save; a removal keeps the order.
 - `resolve` of an id not stored is `credential_missing`
   (`Credential <id> is not stored.`); of a credential whose kind the call's
@@ -729,16 +732,17 @@ Behavior ([`src/host/secrets/facade.ts`](src/host/secrets/facade.ts),
   `Credential <id> is a <kind> credential; its kind cannot change.`), merges
   the input, refuses a kind the call does not see (`unknown_kind`), checks
   the field set and writes the row.
-  A name already used by a credential of the same kind is the backend's
-  `credential_name_taken`; a secret written with no credential key is its
+  A name already used by a credential of the same kind is the records'
+  `credential_name_taken`; a secret written with no credential key is their
   `credential_storage_unavailable`. Loading the credentials, which any read
-  or write may start, fails with the backend's `credential_key_required` (no
+  or write may start, fails with the records' `credential_key_required` (no
   credential key while a stored credential holds a secret) or
   `credential_unreadable` (a stored secret it cannot decrypt); the next call
-  tries the load again. The backend sets these codes' messages, as the
-  [postgres README](../postgres/README.md) describes for its own.
+  tries the load again. `records.ts` sets these codes' messages, with the
+  `v1:` envelope of [`src/host/secrets/envelope.ts`](src/host/secrets/envelope.ts),
+  a copy of `postgres`' until S85b.
 - `delete` answers `referenced`, touching nothing, while a registered
-  reference source names the id; otherwise it deletes through the backend
+  reference source names the id; otherwise it deletes through the records
   and, on `deleted`, drops the credential from the cache at once.
 - `resolveByKind` refuses an unknown kind, leaves out `exclude`, and is
   `credential_ambiguous` when more than one credential of the kind remains
@@ -1223,8 +1227,9 @@ holds:
 
 ## Configuration and limits
 
-The core reads no environment variable and no setting of its own; a credential
-key that the backend needs is the backend's configuration.
+The core reads no setting of its own. Since S84 its credential records read
+`DORIC_CREDENTIAL_KEY` from the host process's environment
+([`src/host/secrets/envelope.ts`](src/host/secrets/envelope.ts)).
 
 | Limit                              | Value                          | Where                                                                 |
 | ---------------------------------- | ------------------------------ | --------------------------------------------------------------------- |
@@ -1260,8 +1265,8 @@ npx nx run bundle-core:test
   `tests/`, and runs `tests/*.test.ts` and `tests/router/` (host), `tests/desktop/` (main
   process)
   and `tests/client/` (windows on `happy-dom`) with `node --test`.
-- The router tests run on the in-memory backend; `test` then runs
-  `tests/router/settings.test.ts` again with `DORIC_TEST_STORAGE=sqlite`, which
-  stores the settings types on a `sqlite` engine through `coreCodecs`
-  ([`tests/support/router.ts`](tests/support/router.ts)), so `test` depends on
-  `sqlite:compile`. Any other value of `DORIC_TEST_STORAGE` fails.
+- The router tests run on a real `sqlite` test engine (`openTestEngine` of
+  `storage/testing`), which answers `storage/v2` for the core's types through
+  `coreCodecs` ([`tests/support/router.ts`](tests/support/router.ts)), so
+  `test` depends on `sqlite:compile`; the in-memory backend of `storage/memory`
+  was deleted in S85a.

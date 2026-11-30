@@ -42,8 +42,6 @@ import {
   type CallScope,
   ContractError,
   callOf,
-  type SecretsBackend,
-  type StoredSecret,
   toConnectError,
 } from 'bundle/contracts';
 import {
@@ -90,7 +88,11 @@ import { createTestRouter, type TestRouter } from 'bundle/testing';
 import { type JsonStorage, jsonStorage } from 'storage';
 import { openTestEngine, type TestEngine } from 'storage/testing';
 
-import { createCredentialRecords } from '../../src/host/secrets/records.js';
+import {
+  type CredentialRecord,
+  type CredentialRecords,
+  createCredentialRecords,
+} from '../../src/host/secrets/records.js';
 import {
   type CoreServices,
   type CoreServicesOptions,
@@ -137,7 +139,7 @@ export interface CoreSecretsOptions {
    */
   readonly keyConfigured?: boolean;
   /** Credentials stored, with the key, before `core` is activated. */
-  readonly rows?: readonly StoredSecret[];
+  readonly rows?: readonly CredentialRecord[];
 }
 
 /** `core`'s instance on the test router. */
@@ -245,7 +247,7 @@ export interface RoutedCore {
    * The credential records on the engine, with the test key, read and
    * written directly as `core` (not through `core`, not recorded).
    */
-  readonly secretsBackend: SecretsBackend;
+  readonly secretsBackend: CredentialRecords;
   /**
    * The handler services of the fake registering instances, by target
    * `<bundleId>/<generation>/<incarnation>` (incarnation 1 for a caller of
@@ -431,12 +433,12 @@ export const serveCore = async (
   };
   const storageCalls: string[] = [];
   const failStorage = new Map<string, ContractError>();
-  const directRecords = async (): Promise<SecretsBackend> =>
+  const directRecords = async (): Promise<CredentialRecords> =>
     createCredentialRecords({
       storage: await (await engine()).storage('core', coreStorageFiles),
       environment: { DORIC_CREDENTIAL_KEY: TEST_CREDENTIAL_KEY },
     });
-  const secretsBackend: SecretsBackend = {
+  const secretsBackend: CredentialRecords = {
     get: async (id) => (await directRecords()).get(id),
     list: async () => (await directRecords()).list(),
     put: async (record) => (await directRecords()).put(record),

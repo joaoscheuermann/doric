@@ -11,11 +11,7 @@ import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
 import { create } from '@bufbuild/protobuf';
-import {
-  isContractError,
-  type SecretsBackend,
-  type StoredSecret,
-} from 'bundle/contracts';
+import { isContractError } from 'bundle/contracts';
 import { RangeRequestSchema } from 'bundle/contracts/gen/doric/storage/kv/v1/kv_pb.js';
 import { openTestStorage, type TestStorage } from 'storage/testing';
 
@@ -26,6 +22,8 @@ import {
 import { createSecretCipher } from '../src/host/secrets/envelope.js';
 import {
   CREDENTIAL_TYPE,
+  type CredentialRecord,
+  type CredentialRecords,
   createCredentialRecords,
 } from '../src/host/secrets/records.js';
 
@@ -54,7 +52,7 @@ const engine = (): TestStorage => {
 const records = (
   key: string | null = KEY,
   now: () => number = () => T1,
-): SecretsBackend =>
+): CredentialRecords =>
   createCredentialRecords({
     storage: engine().storage,
     environment: key === null ? {} : { DORIC_CREDENTIAL_KEY: key },
@@ -65,8 +63,8 @@ const credential = (
   id: string,
   kind: string,
   name: string,
-  values: Partial<StoredSecret> = {},
-): StoredSecret => ({ id, kind, name, ...values });
+  values: Partial<CredentialRecord> = {},
+): CredentialRecord => ({ id, kind, name, ...values });
 
 /** Rejects with the `ContractError` of `code`. */
 const rejectsWith = async (

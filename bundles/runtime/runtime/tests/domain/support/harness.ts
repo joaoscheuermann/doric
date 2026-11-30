@@ -9,14 +9,13 @@ import {
   modelsMethods,
   type Secret,
   type Services,
-  type StorageHealth,
-  storageMethods,
   toLanguageModel,
 } from 'bundle/contracts';
 import { createTestServices } from 'bundle/testing';
 import { ConfigurationV1, configurationMethods } from 'host-config/contracts';
 import type { Sandbox } from 'sandbox';
 import type { SandboxLease } from 'sandpool';
+import type { StorageHealth } from 'storage';
 
 import type {
   ConfigurationValue,
@@ -55,7 +54,7 @@ import type {
   ProjectStore,
   ThreadStore,
 } from '../../../src/host/store/types.js';
-import { type Backend, memoryBackend } from '../../store/support.js';
+import { type Backend, sqliteBackend } from '../../store/support.js';
 import { complete, secretsProvider } from '../../support/credentials.js';
 import {
   executorProvider,
@@ -71,10 +70,10 @@ import {
 import { provideRuntime } from './provide-runtime.js';
 
 /*
- * The runtime host part over the real store (memory storage by default),
- * with fakes only at the contracts the runtime requires: host-config/v1,
- * secrets/v1, sandbox/v1, models/v1, log/v1, hooks/v1, storage/v1 health and
- * a scripted executor/v1. Every case reaches the runtime through its own
+ * The runtime host part over the real store (a `sqlite` test engine by
+ * default), with fakes only at the contracts the runtime requires:
+ * host-config/v1, secrets/v1, sandbox/v1, models/v1, log/v1, hooks/v1 and a
+ * scripted executor/v1, and the storage's health. Every case reaches the runtime through its own
  * contracts, from a consumer bundle, the way the transport and the tools do.
  */
 
@@ -147,7 +146,7 @@ export interface HarnessOptions {
   /** The configuration in force, read on every call. */
   readonly configuration?: () => DoricConfiguration;
   readonly credentials?: () => readonly Secret[];
-  /** storage/v1.health(); a healthy disk by default. */
+  /** The storage's health(); a healthy disk by default. */
   readonly health?: () => Promise<StorageHealth>;
   /** The llms provider models/v1 resolves for each provider id. */
   readonly models?: Readonly<Record<string, ModelCatalogSource>>;
@@ -200,7 +199,7 @@ export const waitUntil = async (
 };
 
 export const createHarness = (options: HarnessOptions = {}) => {
-  const backend = options.backend ?? memoryBackend();
+  const backend = options.backend ?? sqliteBackend();
   const logs: LogEntry[] = [];
   const hooks: { readonly hook: string; readonly input: unknown }[] = [];
   const configuration =
@@ -245,21 +244,6 @@ export const createHarness = (options: HarnessOptions = {}) => {
     }),
     secretsProvider(options.credentials),
     sandbox.definition,
-    defineService(
-      'storage/v1',
-      complete(storageMethods, {
-        health: defineMethod({
-          ...storageMethods.health,
-          execute: () =>
-            options.health?.() ??
-            Promise.resolve({
-              status: 'ok' as const,
-              writable: true,
-              disk: { blocks: 100, availableBlocks: 50 },
-            }),
-        }),
-      }),
-    ),
     defineService(
       'models/v1',
       complete(modelsMethods, {
@@ -322,7 +306,15 @@ export const createHarness = (options: HarnessOptions = {}) => {
     provide: fakes,
   });
   const ports = {
-    ...createPorts(runtimeSide.services),
+    ...createPorts(runtimeSide.services, {
+      health: () =>
+        options.health?.() ??
+        Promise.resolve({
+          status: 'ok' as const,
+          writable: true,
+          disk: { blocks: 100, availableBlocks: 50 },
+        }),
+    }),
     ...(options.generation === undefined
       ? {}
       : { generation: options.generation }),

@@ -7,11 +7,7 @@ import {
   type ProjectDocument,
   projectType,
 } from '../../src/contracts/storage.js';
-import {
-  type Backend,
-  memoryBackend,
-  postgresBackend,
-} from '../store/support.js';
+import { type Backend, sqliteBackend } from '../store/support.js';
 import { fakeSandbox } from '../support/sandbox.js';
 import {
   createHarness,
@@ -36,14 +32,7 @@ const backends: readonly {
   readonly name: string;
   readonly make: () => Promise<Backend>;
   readonly skip: boolean;
-}[] = [
-  { name: 'memory', make: async () => memoryBackend(), skip: false },
-  {
-    name: 'PostgreSQL',
-    make: postgresBackend,
-    skip: process.env.DORIC_TEST_DATABASE_URL === undefined,
-  },
-];
+}[] = [{ name: 'sqlite', make: async () => sqliteBackend(), skip: false }];
 
 /** One runtime process over `backend`, with its own sandbox pool. */
 const processOf = (

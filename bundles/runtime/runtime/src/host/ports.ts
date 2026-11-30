@@ -7,10 +7,10 @@ import {
   ModelsV1,
   SecretsV1,
   type Services,
-  StorageV1,
 } from 'bundle/contracts';
 import { ConfigurationV1 } from 'host-config/contracts';
 import type { SandboxLease } from 'sandpool';
+import type { JsonStorage } from 'storage';
 
 import type {
   ConfigurationValue,
@@ -83,11 +83,18 @@ export interface RuntimePorts {
   generation?(): Promise<RuntimeOwner | undefined>;
 }
 
-export const createPorts = (services: Services): RuntimePorts => {
+/**
+ * The runtime's ports over `services`, with `checkStorage` measuring
+ * `storage.health()` (refuses at ≤10% free disk, as `checkStorageHealth`
+ * does); `services` no longer has to provide `storage/v1`.
+ */
+export const createPorts = (
+  services: Services,
+  storage: Pick<JsonStorage, 'health'>,
+): RuntimePorts => {
   const configuration = services.use(ConfigurationV1);
   const secrets = services.use(SecretsV1);
   const sandbox = services.use(SandboxV1);
-  const storage = services.use(StorageV1);
   const models = services.use(ModelsV1);
   const log = services.use(LogV1);
   const hooks = services.use(HooksV1).define(RuntimeHooksV1);

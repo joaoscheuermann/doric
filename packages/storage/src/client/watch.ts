@@ -7,7 +7,7 @@ import { ConnectError } from '@connectrpc/connect';
 import type { CallArg } from 'bundle/contracts';
 import type { WatchResponse } from 'bundle/contracts/gen/doric/storage/v2/storage_pb.js';
 
-import { clientFailure } from '../rpc/call.js';
+import { clientFailure } from './call.js';
 import type { StorageChange } from './types.js';
 
 /** An iteration that rejects with `error` at its first step. */

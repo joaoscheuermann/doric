@@ -12,11 +12,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { type Client, ConnectError } from '@connectrpc/connect';
-import { fromConnectError, type StoredSecret } from 'bundle/contracts';
+import { fromConnectError } from 'bundle/contracts';
 import { SecretsService } from 'bundle/contracts/gen/doric/secrets/v1/secrets_pb.js';
-import type { MemorySecretsOptions } from 'storage/memory';
 
-import { type RoutedCore, serveCore } from '../support/router.js';
+import type { CredentialRecord } from '../../src/host/secrets/records.js';
+import {
+  type CoreSecretsOptions,
+  type RoutedCore,
+  serveCore,
+} from '../support/router.js';
 
 type Secrets = Client<typeof SecretsService>;
 
@@ -24,16 +28,16 @@ type Secrets = Client<typeof SecretsService>;
 const gitKind = { id: 'GIT', required: ['username', 'email'], optional: [] };
 
 /**
- * `core` served with `memory` as the secrets backend, the GIT kind
+ * `core` served with its credential records (`secretsOptions`), the GIT kind
  * registered by `git`, and `secrets` the platform's (`doric`) client.
  */
 const withSecrets = async (
   run: (secrets: Secrets, core: RoutedCore) => Promise<void>,
-  memory: MemorySecretsOptions = {},
+  secretsOptions: CoreSecretsOptions = {},
 ) => {
   const core = await serveCore({
     bundles: { git: [], notes: [], pairs: [] },
-    secretsOptions: memory,
+    secretsOptions,
   });
 
   try {
@@ -49,8 +53,8 @@ const withSecrets = async (
 const row = (
   id: string,
   name: string,
-  fields: Partial<StoredSecret> = {},
-): StoredSecret => ({ id, kind: 'API_TOKEN', name, secret: '', ...fields });
+  fields: Partial<CredentialRecord> = {},
+): CredentialRecord => ({ id, kind: 'API_TOKEN', name, secret: '', ...fields });
 
 /** A message as plain data: no `$typeName`, no absent optional field. */
 const plain = (message: object | undefined): unknown => {

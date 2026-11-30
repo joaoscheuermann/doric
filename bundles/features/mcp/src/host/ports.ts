@@ -2,14 +2,15 @@
 // the tool registry, the Project's sandbox lease and the log. The process
 // binds them to its router clients.
 
-import type { Call, Disposable, Log, Secrets, Storage } from 'bundle/contracts';
+import type { Call, Disposable, Log, Secrets } from 'bundle/contracts';
 import type { AttachInput, Attachment, LeaseOutcome } from 'runtime/contracts';
 import type { SandboxProcess, SandboxProcessInput } from 'sandbox';
+import type { JsonStorage } from 'storage';
 
 import type { CallMcpTool, McpTool } from './tools.js';
 
-/** The `storage/v1` operations `ServerStore` uses. */
-export type McpStorage = Pick<Storage, 'get' | 'query' | 'commit'>;
+/** The `JsonStorage` operations `ServerStore` uses. */
+export type McpStorage = Pick<JsonStorage, 'get' | 'query' | 'commit'>;
 
 /**
  * The `secrets/v1` operations `mcp` uses, with today's `Secrets` shapes and errors (`credential_missing`,

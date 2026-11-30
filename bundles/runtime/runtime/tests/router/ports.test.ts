@@ -5,8 +5,8 @@
 import assert from 'node:assert/strict';
 import test, { describe } from 'node:test';
 
-import { StorageService } from 'bundle/contracts/gen/doric/storage/v1/storage_pb.js';
-import { storageClient } from 'storage/rpc';
+import { ContractError } from 'bundle/contracts';
+import type { JsonStorage } from 'storage';
 
 import type { DoricConfiguration } from '../../src/contracts/configuration.js';
 import { createExecutorSessions } from '../../src/host/executor-sessions.js';
@@ -24,6 +24,17 @@ import {
 const TOKEN = '00000000-0000-4000-8000-000000000002';
 const OTHER = '00000000-0000-4000-8000-000000000007';
 
+/** A storage whose every call rejects: no port case reaches storage. */
+const noStorage = new Proxy({} as JsonStorage, {
+  get: (_, property) =>
+    typeof property !== 'string' || property === 'then'
+      ? undefined
+      : () =>
+          Promise.reject(
+            new ContractError('unavailable', `No storage for ${property}.`),
+          ),
+});
+
 const noHooks: RuntimePorts['hooks'] = {
   projectReady: () => undefined,
   projectClosing: () => undefined,
@@ -36,7 +47,7 @@ const portsOf = async (
   const { calls, context } = await contextHarness(t, options);
   const ports = routedPorts(
     context,
-    storageClient(context.services.use(StorageService)),
+    noStorage,
     noHooks,
     routedExecutor(context, createExecutorSessions()),
   );

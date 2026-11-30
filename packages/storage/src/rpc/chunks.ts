@@ -1,9 +1,9 @@
-// Chunked values of the data-only storage contracts until phase 4 (spec
-// `docs/designs/grpc-processes.md`, section 17, "Storage until phase 4";
-// section 3, "Size", rule 3): a value crosses as its JSON text in UTF-8, in
-// `bytes` items of at most 1 MiB. Phase 4 deletes this file with
-// `storage.backend/v1`. Browser-safe: its only import is `ContractError`;
-// `storage/rpc/chunks` exports it alone, for `runtime/contracts`.
+// Chunked JSON values (spec `docs/designs/grpc-processes.md`, section 17,
+// "Storage until phase 4"; section 3, "Size", rule 3): a value crosses as its
+// JSON text in UTF-8, in `bytes` items of at most 1 MiB. `runtime`'s own
+// contracts carry their values this way. Browser-safe: its only import is
+// `ContractError`; `storage/rpc/chunks` exports it alone, for
+// `runtime/contracts` and `runtime`.
 
 import { ContractError } from 'bundle/contracts';
 

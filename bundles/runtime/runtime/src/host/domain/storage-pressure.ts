@@ -1,4 +1,4 @@
-import type { Storage } from 'bundle/contracts';
+import type { JsonStorage } from 'storage';
 
 import { storageMessage } from '../../contracts/model.js';
 import { ThreadPersistenceError } from './runtime.js';
@@ -23,7 +23,7 @@ export class StoragePressureError extends Error {
  * measure it, or a failed check, is not evidence that execution is safe.
  */
 export const checkStorageHealth = async (
-  storage: Pick<Storage, 'health'>,
+  storage: Pick<JsonStorage, 'health'>,
 ): Promise<void> => {
   try {
     const { disk } = await storage.health();

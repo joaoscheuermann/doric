@@ -18,7 +18,7 @@ import {
   isContractError,
 } from 'bundle/contracts';
 import type { ServiceEntry } from 'bundle/host';
-import { decodeJson, encodeJson } from 'storage/rpc';
+import { decodeJson, encodeJson } from 'storage/rpc/chunks';
 
 import type { ConfigurationValue } from '../../src/contracts/configuration.js';
 import type {

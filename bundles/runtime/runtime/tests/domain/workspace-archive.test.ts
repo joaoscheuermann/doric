@@ -5,7 +5,7 @@ import type { DoricConfiguration } from '../../src/contracts/configuration.js';
 import type { ThreadViewItem } from '../../src/contracts/watches.js';
 import { finishedDelayMs } from '../../src/host/domain/archive.js';
 import { projectGraceMs } from '../../src/host/domain/archiver.js';
-import { memoryBackend } from '../store/support.js';
+import { sqliteBackend } from '../store/support.js';
 import {
   archivedSoon,
   archiveHarness,
@@ -78,6 +78,33 @@ const viewOf = async (harness: Harness, id: string) => {
   await harness.waitFor(() => items.length === 1, `a view of ${id}`);
   assert.deepEqual(items, [{ kind: 'viewing', threadId: id }]);
   return view;
+};
+
+/**
+ * Ends `view` 1 ms after it began and waits until storage holds the end's
+ * `viewedAt`. The start of a view writes `viewedAt` too, and the archiver
+ * counts the Thread as viewed until the end's write settles, so a later
+ * `viewedAt` alone does not show that the view has ended.
+ */
+const endView = async (
+  t: TestContext,
+  harness: Harness,
+  projectId: string,
+  id: string,
+  view: { dispose(): void },
+) => {
+  t.mock.timers.tick(1);
+  const ended = Date.now();
+  view.dispose();
+  await harness.waitFor(async () => {
+    const state = (await harness.stores.threads.archiveStates(projectId)).find(
+      (entry) => entry.thread.id === id,
+    );
+    return (
+      state?.viewedAt !== undefined && Date.parse(state.viewedAt) === ended
+    );
+  }, `the end of a view of ${id} to be written`);
+  return ended;
 };
 
 /** The latest createdAt or result time of the Project's Threads. */
@@ -319,34 +346,34 @@ void test('T-12 an unread result keeps a main thread until a view ends after it'
   const { harness, project, main } = await family(t, {
     configuration: configured({ agentThreads: false }),
   });
-  try {
-    await goLive(t, harness);
-    await harness.service.threads.prompt(main.id, 'task');
-    const first = await settledTurn(harness, main.id);
-    (await viewOf(harness, main.id)).dispose();
-    t.mock.timers.tick(1);
-    await harness.service.threads.prompt(main.id, 'task');
-    const unread = await settledTurn(harness, main.id, first.result?.promptId);
+  t.after(() => harness.dispose());
+  await goLive(t, harness);
+  await harness.service.threads.prompt(main.id, 'task');
+  const first = await settledTurn(harness, main.id);
+  const read = await endView(
+    t,
+    harness,
+    project.id,
+    main.id,
+    await viewOf(harness, main.id),
+  );
+  t.mock.timers.tick(1);
+  await harness.service.threads.prompt(main.id, 'task');
+  const unread = await settledTurn(harness, main.id, first.result?.promptId);
+  assert.ok(Date.parse(unread.result?.at ?? '') > read);
 
-    await sweepAfter(t, harness, 7 * dayMs + 10_000);
-    assert.equal(await isArchived(harness, main.id), false);
+  await sweepAfter(t, harness, 7 * dayMs + 10_000);
+  assert.equal(await isArchived(harness, main.id), false);
 
-    t.mock.timers.tick(1);
-    (await viewOf(harness, main.id)).dispose();
-    await harness.waitFor(async () => {
-      const state = (
-        await harness.stores.threads.archiveStates(project.id)
-      ).find((entry) => entry.thread.id === main.id);
-      return (
-        state?.viewedAt !== undefined &&
-        Date.parse(state.viewedAt) > Date.parse(unread.result?.at ?? '')
-      );
-    }, 'the view end to be written');
-    await sweepAfter(t, harness, 10_000);
-    await archivedSoon(harness, main.id);
-  } finally {
-    await harness.dispose();
-  }
+  await endView(
+    t,
+    harness,
+    project.id,
+    main.id,
+    await viewOf(harness, main.id),
+  );
+  await sweepAfter(t, harness, 10_000);
+  await archivedSoon(harness, main.id);
 });
 
 void test('T-12 a main thread restored with no turn ended since is never archived by the main-thread rule (D6)', {
@@ -387,7 +414,7 @@ void test('T-12 a main thread restored with no turn ended since is never archive
 void test('T-13 a new service sweeps a Project only 30 s after it first sees it live', {
   timeout: 30_000,
 }, async (t) => {
-  const backend = memoryBackend();
+  const backend = sqliteBackend();
   const {
     harness: first,
     script,

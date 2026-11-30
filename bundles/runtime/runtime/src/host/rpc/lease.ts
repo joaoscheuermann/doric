@@ -6,7 +6,7 @@ import type { MessageInitShape } from '@bufbuild/protobuf';
 import type { HandlerContext, ServiceImpl } from '@connectrpc/connect';
 import { ContractError, callOf, isContractError } from 'bundle/contracts';
 import type { Sandbox, SandboxProcess } from 'sandbox';
-import { chunkBytes, joinChunks } from 'storage/rpc';
+import { chunkBytes, joinChunks } from 'storage/rpc/chunks';
 
 import type {
   LeaseService,

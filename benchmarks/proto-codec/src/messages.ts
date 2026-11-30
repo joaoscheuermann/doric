@@ -4,7 +4,6 @@ import {
   type MessageShape,
   toBinary,
 } from '@bufbuild/protobuf';
-import { commitBatchSchema } from 'bundle/contracts';
 import { type ThreadEvent, threadWatchItemSchema } from 'runtime/contracts';
 import { encodeIndexKey } from 'storage';
 import { z } from 'zod';
@@ -31,6 +30,42 @@ export interface Case<Desc extends DescMessage = DescMessage> {
   readonly schema: Desc;
   readonly messages: readonly MessageShape<Desc>[];
 }
+
+const documentKey = z.object({ type: z.string(), id: z.string() }).strict();
+
+/**
+ * Today's commit batch schema: a copy of `storage/v1`'s `commitBatchSchema`
+ * (`bundle/contracts` `basic/storage.ts`), kept here so the benchmark still
+ * measures it once that contract is gone.
+ */
+const commitBatchSchema = z
+  .object({
+    expect: z
+      .array(documentKey.extend({ revision: z.number().int().nonnegative() }))
+      .optional(),
+    put: z.array(documentKey.extend({ value: z.unknown() })).optional(),
+    delete: z.array(documentKey).optional(),
+    truncate: z
+      .object({
+        stream: z.string(),
+        afterSequence: z.number().int().nonnegative(),
+      })
+      .strict()
+      .optional(),
+    append: z
+      .array(
+        z
+          .object({
+            stream: z.string(),
+            expectedSequence: z.number().int().nonnegative().optional(),
+            events: z.array(z.unknown()).min(1),
+          })
+          .strict(),
+      )
+      .optional(),
+    dropStreams: z.array(z.string()).optional(),
+  })
+  .strict();
 
 const projectId = '5b0d7c8e-58f1-4a5e-9a3e-0f6f1d6f1a01';
 const threadId = '7a3c1e2f-4b5d-4c6e-8f7a-9b0c1d2e3f40';

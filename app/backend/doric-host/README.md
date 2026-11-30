@@ -1454,7 +1454,7 @@ read.`): the kind has no catalog, or the read failed.
 
 `/credentials` owns the credential store
 ([`operations/credentials.ts`](../../../bundles/foundation/transport/src/host/api/operations/credentials.ts),
-[`secrets/facade.ts`](../../../bundles/foundation/core/src/host/secrets/facade.ts),
+[`secrets/service.ts`](../../../bundles/foundation/core/src/host/secrets/service.ts),
 [`basic/secrets.ts`](../../../packages/bundle/src/contracts/basic/secrets.ts)).
 A credential description is `{ id, kind, name, username?, email?, hasSecret }`
 and never carries the secret.
@@ -1477,7 +1477,7 @@ credential does not match its kind.`).
   `422 invalid_credential`). `username`, `email` and `secret` also take
   `null` or `''`: an absent or `null` field keeps the stored value, and a
   string, `''` included, replaces it
-  ([`secrets/facade.ts`](../../../bundles/foundation/core/src/host/secrets/facade.ts)).
+  ([`secrets/service.ts`](../../../bundles/foundation/core/src/host/secrets/service.ts)).
   `''` reaches storage as an empty value — an empty `username` or `email`
   column, a sealed empty `secret`, which needs `DORIC_CREDENTIAL_KEY` like
   any secret — and counts as present for the kind's field rule, so `''` on a

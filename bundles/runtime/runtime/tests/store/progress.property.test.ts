@@ -6,7 +6,7 @@ import test from 'node:test';
 import type { ThreadEvent } from '../../src/contracts/model.js';
 import type { PromptProgress } from '../../src/host/store/index.js';
 import { testExecution } from '../support/execution.js';
-import { memoryBackend, snapshot, stores } from './support.js';
+import { snapshot, sqliteBackend, stores } from './support.js';
 
 /*
  * The `pending` projection folded one append at a time equals the former
@@ -174,7 +174,7 @@ const compare = async (
   entries: readonly { readonly promptId: string; readonly event: unknown }[],
   batches: (next: () => number) => number,
 ) => {
-  const backend = memoryBackend();
+  const backend = sqliteBackend();
   try {
     const { projects, threads } = stores(backend.storage);
     const { project } = await projects.create('Fold', snapshot(), 'blue');

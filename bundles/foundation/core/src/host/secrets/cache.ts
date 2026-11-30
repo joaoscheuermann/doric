@@ -2,11 +2,12 @@ import type {
   CredentialDescription,
   Secret,
   SecretsView,
-  StoredSecret,
 } from 'bundle/contracts';
 
+import type { CredentialRecord } from './records.js';
+
 /** The host view of one stored row: the fields it holds, without timestamps. */
-export const toSecret = (row: StoredSecret): Secret => ({
+export const toSecret = (row: CredentialRecord): Secret => ({
   id: row.id,
   kind: row.kind,
   name: row.name,
@@ -48,7 +49,7 @@ export interface SecretsCache {
  * removal keeps the order, as the host's credential service always did.
  */
 export const createSecretsCache = (
-  rows: readonly StoredSecret[],
+  rows: readonly CredentialRecord[],
   /** Told after an added redaction changed the list (secrets/v1 1.1.0). */
   onRedactionAdded?: () => void,
 ): SecretsCache => {

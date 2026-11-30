@@ -5,7 +5,7 @@ import test from 'node:test';
 import type { SandboxExecInput } from 'sandbox';
 
 import type { Thread, ThreadEvent } from '../../src/contracts/model.js';
-import { type Backend, memoryBackend } from '../store/support.js';
+import { type Backend, sqliteBackend } from '../store/support.js';
 import { testExecution } from '../support/execution.js';
 import { fakeSandbox } from '../support/sandbox.js';
 import {
@@ -53,7 +53,7 @@ const stoppedProject = async (backend: Backend, threads = 1) => {
 };
 
 void test('refuses a superseded pause through the service and after restart', async () => {
-  const backend = memoryBackend();
+  const backend = sqliteBackend();
   const harness = host(backend, {
     sandbox: { sandbox: fakeSandbox() as never },
   });
@@ -106,7 +106,7 @@ void test('refuses a superseded pause through the service and after restart', as
 void test('queues boot resumptions without waiting for sandbox capacity', {
   timeout: 5000,
 }, async () => {
-  const backend = memoryBackend();
+  const backend = sqliteBackend();
   const available = deferred();
   const completed = deferred();
   const harness = host(backend, {
@@ -222,7 +222,7 @@ void test('a host stop suspends the Project and its Threads instead of terminati
 void test('a prompt resumes a queued Project on demand and reacquires its own identity', {
   timeout: 5000,
 }, async () => {
-  const backend = memoryBackend();
+  const backend = sqliteBackend();
   const {
     first,
     project,
@@ -270,7 +270,7 @@ void test('a prompt resumes a queued Project on demand and reacquires its own id
 void test('an acquisition that fails while resuming leaves the Project failed and the prompt inactive', {
   timeout: 5000,
 }, async () => {
-  const backend = memoryBackend();
+  const backend = sqliteBackend();
   const {
     first,
     project,
@@ -301,7 +301,7 @@ void test('an acquisition that fails while resuming leaves the Project failed an
 void test('one acquire validates every Thread working directory and resets the missing ones', {
   timeout: 5000,
 }, async () => {
-  const backend = memoryBackend();
+  const backend = sqliteBackend();
   const {
     first,
     project,
@@ -366,7 +366,7 @@ void test('one acquire validates every Thread working directory and resets the m
 void test('terminating a queued Project without a runtime stays terminal without acquiring one', {
   timeout: 5000,
 }, async () => {
-  const backend = memoryBackend();
+  const backend = sqliteBackend();
   const {
     first,
     project,
@@ -477,7 +477,7 @@ void test('a workspace discard that fails never fails the deletion', {
 void test('terminating a Thread of a Project with no runtime cancels it durably', {
   timeout: 5000,
 }, async () => {
-  const backend = memoryBackend();
+  const backend = sqliteBackend();
   const first = host(backend, { sandbox: { sandbox: fakeSandbox() as never } });
   const project = await first.readyProject();
   const root = await first.createThread(project.id);
@@ -511,7 +511,7 @@ void test('terminating a Thread of a Project with no runtime cancels it durably'
 void test('two prompts that arrive together keep arrival order on resume', {
   timeout: 5000,
 }, async () => {
-  const backend = memoryBackend();
+  const backend = sqliteBackend();
   const {
     first,
     threads: [created],
@@ -559,7 +559,7 @@ void test('a probe that cannot run keeps every stored directory and still acquir
     { name: 'a non-zero shell exit', throwing: false },
     { name: 'a transient provider failure', throwing: true },
   ]) {
-    const backend = memoryBackend();
+    const backend = sqliteBackend();
     const {
       first,
       project,
@@ -605,7 +605,7 @@ void test('a probe that cannot run keeps every stored directory and still acquir
 void test('a working directory path containing a newline survives reacquisition', {
   timeout: 5000,
 }, async () => {
-  const backend = memoryBackend();
+  const backend = sqliteBackend();
   const {
     first,
     threads: [created],
@@ -633,7 +633,7 @@ void test('a working directory path containing a newline survives reacquisition'
 void test('terminating after disposal began never adds a runtime', {
   timeout: 5000,
 }, async () => {
-  const backend = memoryBackend();
+  const backend = sqliteBackend();
   const { first, project } = await stoppedProject(backend);
   await first.dispose();
 

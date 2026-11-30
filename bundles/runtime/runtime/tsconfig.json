@@ -29,9 +29,6 @@
       "path": "../../../packages/storage"
     },
     {
-      "path": "../../foundation/postgres"
-    },
-    {
       "path": "../../../packages/desktop"
     }
   ]

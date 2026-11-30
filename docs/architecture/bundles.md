@@ -82,7 +82,7 @@ Every window gets one copy of the shared client packages: React and ReactDOM, Le
 
 ## Data
 
-Durable storage is two contracts: `storage.backend/v1`, the backend, which `postgres` provides over PostgreSQL, and `storage/v1`, the core's facade, which lets each bundle reach only its own data and validates every value it writes ([`storage/facade.ts`](../../bundles/foundation/core/src/host/storage/facade.ts), [Storage](bundles/storage.md#the-two-contracts)). A Thread's history is the `runtime` bundle's, in the same backend ([Storage](bundles/storage.md#a-threads-history)). Secrets are kept by `secrets.backend/v1`, which `postgres` also provides, behind the core's `secrets/v1` ([`postgres/manifest.json`](../../bundles/foundation/postgres/manifest.json), [The core bundle](bundles/core.md#host)).
+Durable storage is `storage/v2`, which `sqlite` provides in the shipped host since slice S84 of [grpc-processes](../designs/grpc-processes.md); `runtime`, `mcp` and `core` reach it through `JsonStorage` of the package `storage`. Since S85a the core provides no `storage/v1` facade; `storage.backend/v1` and `secrets.backend/v1`, which `postgres` still provides, go with it in S85b ([Storage](bundles/storage.md#the-two-contracts)). A Thread's history is the `runtime` bundle's, in the same backend ([Storage](bundles/storage.md#a-threads-history)). Secrets are kept by `secrets.backend/v1`, which `postgres` also provides, behind the core's `secrets/v1` ([`postgres/manifest.json`](../../bundles/foundation/postgres/manifest.json), [The core bundle](bundles/core.md#host)).
 
 ## Logs and diagnostics
 

@@ -6,7 +6,16 @@
 // `json/storage.ts`.
 
 import type { DescMessage, MessageShape } from '@bufbuild/protobuf';
-import type { Storage as JsonStorageShape } from 'bundle/contracts';
+import type { CallArg } from 'bundle/contracts';
+
+import type {
+  CommitResult,
+  DocumentKey,
+  StorageHealth,
+  StorageQuery,
+  StreamRead,
+  TruncationMark,
+} from './types.js';
 
 /** Maps a store's JSON value to and from one message. */
 export interface JsonCodec<Desc extends DescMessage = DescMessage> {
@@ -44,10 +53,104 @@ export interface JsonCodecs {
 }
 
 /**
- * Today's `storage/v1` `Storage` (`bundle/contracts` `basic/storage.ts`)
- * without `defineType`. S85a moves its JSON types here.
+ * A stored document with its value as JSON: what its type's codec answers
+ * for the stored message (`JsonCodec.fromMessage`). The shape of
+ * `storage/v1`'s `StoredDocument`, mutable as it was.
  */
-export type JsonStorage = Omit<JsonStorageShape, 'defineType'>;
+export interface JsonStoredDocument {
+  type: string;
+  id: string;
+  /** A whole number from 1, raised by each commit that writes the document. */
+  revision: number;
+  value: unknown;
+}
+
+/**
+ * One page of a query, read from one snapshot. `cursor` is present exactly
+ * when the list goes on, and continues the same query strictly after the
+ * page's last document; its absence is the end of the list. A shorter page
+ * never means the end by itself.
+ */
+export interface JsonStoragePage {
+  items: JsonStoredDocument[];
+  cursor?: string;
+}
+
+/** One stored stream entry with its value as JSON (its prefix's codec). */
+export interface JsonStreamEntry {
+  /** A whole number from 1, the stream's counter when it was appended. */
+  sequence: number;
+  value: unknown;
+  /** ISO-8601 with milliseconds, UTC, set by the engine at commit. */
+  createdAt: string;
+}
+
+/** One page of a stream read, its values as JSON. */
+export interface JsonStreamPage {
+  entries: JsonStreamEntry[];
+  /** The stream's counter: it never decreases, even after a truncation. */
+  lastSequence: number;
+  /**
+   * The marks with `afterSequence < request.afterSequence <= atSequence`:
+   * the truncations that removed entries this reader may already hold.
+   */
+  truncations: TruncationMark[];
+}
+
+/**
+ * One atomic batch with JSON values. It applies in this order, all or
+ * nothing: expect, delete, put, dropStreams, truncate, append. Each
+ * `put.value` must be accepted by its type's codec and each event by its
+ * stream prefix's codec (`JsonCodec.toMessage`). An expected `revision` of
+ * 0 means the document must not exist.
+ */
+export interface JsonCommitBatch {
+  expect?: { type: string; id: string; revision: number }[];
+  put?: { type: string; id: string; value: unknown }[];
+  delete?: { type: string; id: string }[];
+  truncate?: { stream: string; afterSequence: number };
+  /** Each append holds at least one event. */
+  append?: {
+    stream: string;
+    /** The stream's `lastSequence` the append expects; absent checks none. */
+    expectedSequence?: number;
+    events: unknown[];
+  }[];
+  /** Removes whole streams, their entries and truncation marks. */
+  dropStreams?: string[];
+}
+
+/**
+ * A bundle's storage with JSON values, as its stores use it (`jsonStorage`
+ * over a `storage/v2` `Storage`). Every refusal is a `ContractError` of
+ * `bundle/contracts`, never a `ConnectError`: a type or stream prefix with
+ * no codec, or a value its codec refuses, is `invalid_input` before any
+ * call; the engine's codes (`revision_conflict`, `sequence_conflict`,
+ * `unique_conflict`, `limit_exceeded`, `not_owner`, …) pass through as it
+ * answered them; a transport failure is `cancelled`, `deadline_exceeded` or
+ * `unavailable` (`clientFailure`).
+ */
+export interface JsonStorage {
+  /** The document at `key`, or `undefined` when it is absent. */
+  get(
+    key: DocumentKey,
+    call?: CallArg,
+  ): Promise<JsonStoredDocument | undefined>;
+  /** One page of `query` (see `JsonStoragePage`). */
+  query(query: StorageQuery, call?: CallArg): Promise<JsonStoragePage>;
+  /** The entries of `request.stream` after `request.afterSequence`. */
+  read(request: StreamRead, call?: CallArg): Promise<JsonStreamPage>;
+  /** Applies `batch` atomically; answers once it is durable. */
+  commit(batch: JsonCommitBatch, call?: CallArg): Promise<CommitResult>;
+  /** The engine's measurements; the low-storage policy is the caller's. */
+  health(call?: CallArg): Promise<StorageHealth>;
+  /** Base64 bytes in, `sha256:<hex>` of the bytes out. */
+  putBlob(bytes: string, call?: CallArg): Promise<{ hash: string }>;
+  /** The blob's bytes as base64, or `undefined` when it is absent. */
+  getBlob(hash: string, call?: CallArg): Promise<string | undefined>;
+  /** Removes the blob; an absent or malformed hash is a no-op. */
+  deleteBlob(hash: string, call?: CallArg): Promise<void>;
+}
 
 export { jsonCodec } from './json/codec.js';
 export { jsonStorage } from './json/storage.js';

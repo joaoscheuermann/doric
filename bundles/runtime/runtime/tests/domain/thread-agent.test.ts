@@ -13,7 +13,7 @@ import type {
   SpawnOptions,
 } from '../../src/contracts/threads.js';
 import type { ModelCatalogSource } from '../../src/host/domain/usage-context.js';
-import { memoryBackend } from '../store/support.js';
+import { sqliteBackend } from '../store/support.js';
 import { fakeSandbox } from '../support/sandbox.js';
 import {
   createHarness,
@@ -214,7 +214,7 @@ void test('a child spawned with an agent, a model and an effort runs with all th
 void test('a retry after the host restarts runs the child with the agent, model and effort it was spawned with', {
   timeout: 15_000,
 }, async () => {
-  const backend = memoryBackend();
+  const backend = sqliteBackend();
   const firstRuns = recorder();
   const spawned = deferred<SpawnedThread>();
   const first = createHarness({
@@ -677,7 +677,7 @@ const legacyDocument = (
 void test('T-5 a sub-thread under a legacy parent stores the parent’s resolved execution with a provider', {
   timeout: 15_000,
 }, async () => {
-  const backend = memoryBackend();
+  const backend = sqliteBackend();
   const first = createHarness({
     backend,
     sandbox: { sandbox: fakeSandbox() as never },

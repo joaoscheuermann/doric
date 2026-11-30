@@ -9,7 +9,8 @@ import { createAsyncIterable } from '@connectrpc/connect/protocol';
 import { ContractError, type StorageBackend } from 'bundle/contracts';
 import type { BackendService as StorageBackendService } from 'bundle/contracts/gen/doric/storage/backend/v1/backend_pb.js';
 
-import { backendCallOf, calling, connectOptionsOf } from './call.js';
+import { connectOptionsOf } from '../client/call.js';
+import { backendCallOf, calling } from './call.js';
 import {
   blobAnswer,
   blobItemsOf,
@@ -280,10 +281,7 @@ export const storageBackendClient = (
     }),
   health: (call) =>
     calling(async () => {
-      const { storageHealth } = await client.health(
-        {},
-        connectOptionsOf(call),
-      );
+      const { storageHealth } = await client.health({}, connectOptionsOf(call));
 
       return healthOf(storageHealth);
     }),

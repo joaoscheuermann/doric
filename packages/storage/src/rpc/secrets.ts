@@ -16,7 +16,8 @@ import type {
   StoredSecret as WireSecret,
 } from 'bundle/contracts/gen/doric/secrets/backend/v1/backend_pb.js';
 
-import { backendCallOf, calling, connectOptionsOf } from './call.js';
+import { connectOptionsOf } from '../client/call.js';
+import { backendCallOf, calling } from './call.js';
 
 /** The optional columns of a row, omitted when absent. */
 const optionalFields = [
@@ -101,10 +102,7 @@ export const secretsBackendClient = (
 ): SecretsBackend => ({
   get: (id, call) =>
     calling(async () => {
-      const { storedSecret } = await client.get(
-        { id },
-        connectOptionsOf(call),
-      );
+      const { storedSecret } = await client.get({ id }, connectOptionsOf(call));
 
       return storedSecret === undefined ? undefined : rowOf(storedSecret);
     }),

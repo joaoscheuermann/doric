@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { afterEach } from 'node:test';
 
 import type { SandboxExecInput } from 'sandbox';
 
@@ -21,6 +21,12 @@ import {
  */
 
 type Credential = Secret;
+
+/** The harnesses the current case opened, disposed after it even on failure. */
+const opened: { dispose(): Promise<void> }[] = [];
+afterEach(async () => {
+  await Promise.all(opened.splice(0).map((harness) => harness.dispose()));
+});
 
 /** One identity plus credential write: two `git config`, the helper, Git's store, `gh`. */
 const APPLY_COMMANDS = 5;
@@ -91,6 +97,7 @@ const host = (
     sandbox: { sandbox: environment as never },
     execute,
   });
+  opened.push(harness);
   const { service } = harness;
   /** The warnings the runtime logged, as `[fields, message]`. */
   const warnings = {

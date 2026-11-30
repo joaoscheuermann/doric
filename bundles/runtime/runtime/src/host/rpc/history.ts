@@ -4,7 +4,7 @@
 
 import type { MessageInitShape } from '@bufbuild/protobuf';
 import { ContractError } from 'bundle/contracts';
-import { decodeJson, encodeJson } from 'storage/rpc';
+import { decodeJson, encodeJson } from 'storage/rpc/chunks';
 
 import type { HistoryPatch } from '../../contracts/executor.js';
 import type { ReadHistoryResponseSchema } from '../../contracts/gen/doric/executor/session/v1/session_pb.js';

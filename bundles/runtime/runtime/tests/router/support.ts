@@ -45,7 +45,6 @@ import {
   ContractError,
   fromConnectError,
   isContractError,
-  type Storage,
   toConnectError,
 } from 'bundle/contracts';
 import {
@@ -88,7 +87,7 @@ import {
   DoricConfigurationSchema,
   HostConfigService,
 } from 'host-config/contracts/gen/doric/host_config/v1/host_config_pb.js';
-import { jsonStorage } from 'storage';
+import { type JsonStorage, jsonStorage } from 'storage';
 import { openTestEngine, type TestEngine } from 'storage/testing';
 
 import type { DoricConfiguration } from '../../src/contracts/configuration.js';
@@ -384,13 +383,13 @@ export type StorageCall = (method: string, input: unknown) => boolean;
  * harness is synchronous): `raw(generation)` is the bundle's `storage/v2`
  * client, stamped `{ runtime, generation }`; `storage` and `second()` are
  * runtime's records in today's JSON shape (`jsonStorage` with
- * `runtimeCodecs`, `defineType` doing nothing), as another process of
+ * `runtimeCodecs`), as another process of
  * `runtime` reads and writes them.
  */
 export interface RouterBackend {
   readonly name: string;
-  readonly storage: Storage;
-  second(): Storage;
+  readonly storage: JsonStorage;
+  second(): JsonStorage;
   raw(generation: number): Client<typeof StorageService>;
   engine(): Promise<TestEngine>;
   close(): Promise<void>;
@@ -463,7 +462,7 @@ export const engineBackend = (fails?: StorageCall): RouterBackend => {
 
     return opened;
   };
-  const json = (): Storage => {
+  const json = (): JsonStorage => {
     let opening: Promise<object> | undefined;
     const ready = (): Promise<object> => {
       opening ??= engine().then(async (open) =>
@@ -476,14 +475,12 @@ export const engineBackend = (fails?: StorageCall): RouterBackend => {
       return opening;
     };
 
-    return new Proxy({} as Storage, {
+    return new Proxy({} as JsonStorage, {
       get: (_, property) =>
         typeof property !== 'string' || property === 'then'
           ? undefined
-          : property === 'defineType'
-            ? () => ({ dispose: () => undefined })
-            : async (...args: unknown[]) =>
-                (await methodOf(ready(), property))(...args),
+          : async (...args: unknown[]) =>
+              (await methodOf(ready(), property))(...args),
     });
   };
   const failed = () =>

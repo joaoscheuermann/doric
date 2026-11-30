@@ -20,12 +20,6 @@
       "import": "./dist/contracts/gen/*",
       "default": "./dist/contracts/gen/*"
     },
-    "./memory": {
-      "@org/source": "./src/memory/index.ts",
-      "types": "./dist/memory/index.d.ts",
-      "import": "./dist/memory/index.js",
-      "default": "./dist/memory/index.js"
-    },
     "./conformance": {
       "@org/source": "./src/conformance/index.ts",
       "types": "./dist/conformance/index.d.ts",

@@ -4,9 +4,8 @@ The protocol package of `storage.backend/v1`, Doric's storage backend contract.
 It holds what every implementation of that contract must agree on, so that two
 backends store, order and refuse data the same way: the index-key encoding, the
 query cursor, the stream-id rule, the conflict and limit errors and the batch
-accounting. It also holds an in-memory implementation of `storage.backend/v1`
-and `secrets.backend/v1`, which is the executable reference of the protocol and
-the storage of unit tests, and the conformance kit that every storage backend
+accounting. Since slice S85a it holds no in-memory implementation; it holds
+the conformance kit that every storage backend
 passes. Since slice S77b1 it also holds the `storage/v2` client, `openStorage`,
 through which a bundle stores its documents (below).
 
@@ -14,8 +13,9 @@ Phase 4 of [`grpc-processes.md`](../../docs/designs/grpc-processes.md) adds the
 key-value side of storage: the `Kv` client of `storage.kv/v1`, the contract of
 the `sqlite` engine bundle ([sqlite README](../../bundles/foundation/sqlite/README.md));
 the KV conformance kit `runKvConformance`; and `storage/testing`, which spawns
-that engine for a test. `storage/memory` and the `storage.backend/v1`
-conformance suites stay until slice S85a deletes them. There is no storage
+that engine for a test. Slice S85a deleted `storage/memory`; the
+`storage.backend/v1` conformance kit and the rest of `storage/rpc` stay for
+`postgres` until slice S85b deletes them (A87). There is no storage
 library over `Kv` (A79): the engine owns the layout.
 
 Since slice S77b1 the package root also exports the `storage/v2` client
@@ -54,8 +54,8 @@ Since slice S80a the package root also exports the JSON edge, for stores that
 keep each value as the JSON object of a zod type. The contracts are in
 [`src/client/json.ts`](src/client/json.ts), the code in
 [`src/client/json/codec.ts`](src/client/json/codec.ts) and
-[`src/client/json/storage.ts`](src/client/json/storage.ts). No bundle wires it
-yet.
+[`src/client/json/storage.ts`](src/client/json/storage.ts). `runtime`, `mcp`
+and `core` store through it since slice S84.
 
 - `jsonCodec(schema, { nullFields? })` answers a `JsonCodec`. `toMessage(value,
 dropped?)` nests each flat union into its `oneof` case, chosen by the
@@ -117,6 +117,21 @@ most 1 MiB, then `chunk` items); an event that encodes to 0 bytes is
 `{stream}`; and `dropStreams` or `truncate` on an undeclared stream is
 `invalid_input`, all before any call.
 
+`jsonStorage(storage, codecs)` answers a `JsonStorage`, the interface the
+stores of `runtime`, `mcp` and `core` are typed over since slice S85a. Its
+methods take an optional `call` and answer JSON values: `get(key)` a
+`JsonStoredDocument` (`type`, `id`, `revision`, `value`) or `undefined`;
+`query(StorageQuery)` a `JsonStoragePage` (`items`, and `cursor` exactly when
+the list goes on); `read(StreamRead)` a `JsonStreamPage` (`entries` of
+`JsonStreamEntry` with `sequence`, `value` and `createdAt`, `lastSequence`,
+`truncations`); `commit(JsonCommitBatch)` a `CommitResult`, the batch applied
+all or nothing; `health()` a `StorageHealth`; and `putBlob`, `getBlob` and
+`deleteBlob`. The root exports the five `Json*` types.
+
+The client's transport mapping, `clientFailure(error, call?)` and
+`connectOptionsOf(call?)`, is in [`client/call.ts`](src/client/call.ts) since
+slice S85a; its rule is unchanged.
+
 The contract itself, its references and method schemas, is exported by
 `bundle/contracts`
 ([`basic/storage.ts`](../bundle/src/contracts/basic/storage.ts),
@@ -125,22 +140,21 @@ of `storage.backend/v1` is in the
 [postgres README](../../bundles/foundation/postgres/README.md#storagebackendv1-version-110),
 the shipped provider, and that of `secrets.backend/v1` in the same
 [README](../../bundles/foundation/postgres/README.md#secretsbackendv1-version-100).
-How storage works across the core facade `storage/v1`, the backend and the
-bundles that store data is in
+How the bundles that store data reach the engine is in
 [Storage and history](../../docs/architecture/bundles/storage.md).
 
 ## Who uses it
 
 | Entry point           | Imported by                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage`             | Bundles that store documents, through `openStorage` and the `Storage` types; the `postgres` bundle, which implements `storage.backend/v1` with these helpers ([`backend.ts`](../../bundles/foundation/postgres/src/host/storage/backend.ts), [`commit.ts`](../../bundles/foundation/postgres/src/host/storage/commit.ts), [`declare.ts`](../../bundles/foundation/postgres/src/host/storage/declare.ts), [`query.ts`](../../bundles/foundation/postgres/src/host/storage/query.ts)); the `core` bundle's `storage/v1` and `events/v1` facades, which apply the same batch and stream-id rules before calling the backend ([`storage/facade.ts`](../../bundles/foundation/core/src/host/storage/facade.ts), [`events/service.ts`](../../bundles/foundation/core/src/host/events/service.ts)) |
-| `storage/memory`      | Tests only: the tests of `core`, `runtime` and `mcp` and of the host, which boot over the memory backends ([`core/tests/support/router.ts`](../../bundles/foundation/core/tests/support/router.ts), [`runtime/tests/store/support.ts`](../../bundles/runtime/runtime/tests/store/support.ts), [`mcp/tests/support/world.ts`](../../bundles/features/mcp/tests/support/world.ts), [`credential-adapter.test.ts`](../../app/backend/doric-host/tests/credential-adapter.test.ts))                                                                                                                                                                                                                                                                                                             |
-| `storage/conformance` | The test suite of each storage backend: `postgres` and this package's memory backend ([`postgres/tests/conformance.test.ts`](../../bundles/foundation/postgres/tests/conformance.test.ts), [`memory-conformance.test.ts`](tests/memory-conformance.test.ts)); the KV kit on the `sqlite` engine ([`kv.test.ts`](tests/kv.test.ts))                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `storage`             | Bundles that store documents, through `openStorage` and the `Storage` types; the `postgres` bundle, which implements `storage.backend/v1` with these helpers ([`backend.ts`](../../bundles/foundation/postgres/src/host/storage/backend.ts), [`commit.ts`](../../bundles/foundation/postgres/src/host/storage/commit.ts), [`declare.ts`](../../bundles/foundation/postgres/src/host/storage/declare.ts), [`query.ts`](../../bundles/foundation/postgres/src/host/storage/query.ts)); the `core` bundle's `events/v1` service ([`events/service.ts`](../../bundles/foundation/core/src/host/events/service.ts)) |
+| `storage/conformance` | The test suite of each storage backend: `postgres` until S85b ([`postgres/tests/conformance.test.ts`](../../bundles/foundation/postgres/tests/conformance.test.ts)); the KV kit on the `sqlite` engine ([`kv.test.ts`](tests/kv.test.ts))                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `storage/rpc`         | The `postgres` bundle until S85b, whose host part serves `storage.backend/v1` and `secrets.backend/v1` through the v1 adapters ([`main.ts`](../../bundles/foundation/postgres/src/host/main.ts)); since S85a no other bundle imports it |
+| `storage/rpc/chunks`  | The `runtime` bundle, whose own contracts send JSON in chunks through its codec ([`executor-serving.ts`](../../bundles/runtime/runtime/src/contracts/executor-serving.ts), [`routed-sandbox.ts`](../../bundles/runtime/runtime/src/host/routed-sandbox.ts)) |
 | `storage/testing`     | This package's engine tests ([`kv.test.ts`](tests/kv.test.ts), [`kv-heavy.test.ts`](tests/kv-heavy.test.ts), [`kv-client.test.ts`](tests/kv-client.test.ts), [`test-engine.test.ts`](tests/test-engine.test.ts), [`storage-client.test.ts`](tests/storage-client.test.ts)) and the `storage/v2` kit in `src/conformance/v2/`, which spawns the engine through `test-engine.ts`                                                                                                                                                                                                                                                                                                                                                                                                              |
 
-Bundles that store documents import `openStorage` from `storage`; the others
-reach storage through the core's `storage/v1` facade
-([Storage and history](../../docs/architecture/bundles/storage.md)).
+Bundles that store documents import `openStorage` and `jsonStorage` from
+`storage` ([Storage and history](../../docs/architecture/bundles/storage.md)).
 
 ## Entry points
 
@@ -155,14 +169,13 @@ dependencies, and it runs on Node.js (`Buffer`, `node:crypto`, `node:fs`, and
 | ------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `storage`                 | [`src/index.ts`](src/index.ts)                         | Index keys, query cursors, stream ids, conflict and limit errors, batch accounting; `Kv`, `kvLimits`, `kvClient`; `openStorage` and the `Storage` types (`Storage`, `StorageQuery`, `CommitBatch`, `StreamAppend` and the rest of `src/client/types.ts`); `jsonCodec`, `jsonStorage`, `JsonCodec`, `JsonCodecs`, `JsonStorage` |
 | `storage/contracts/gen/*` | [`src/contracts/gen/`](src/contracts/gen/)             | The generated conformance messages `Note`, `Thread` and `Plain`                                                                                                                                                                                                                                                                |
-| `storage/memory`          | [`src/memory/index.ts`](src/memory/index.ts)           | `memoryStorageBackend`, `memorySecretsBackend`, `createMemoryStore`                                                                                                                                                                                                                                                            |
 | `storage/conformance`     | [`src/conformance/index.ts`](src/conformance/index.ts) | `runStorageConformance`, `runConformanceCase`, `conformanceCases` and the harness types; `runKvConformance`, `KvConformanceHarness`, `KvTarget`                                                                                                                                                                                |
-| `storage/rpc`             | [`src/rpc/index.ts`](src/rpc/index.ts)                 | `serveStorageBackend`, `storageBackendClient`, `serveSecretsBackend`, `secretsBackendClient`, `serveStorage`, `storageClient` and the chunked JSON codec (`encodeJson`, `decodeJson`, `chunkBytes`, `joinChunks`, `maxChunkBytes`)                                                                                             |
+| `storage/rpc`             | [`src/rpc/index.ts`](src/rpc/index.ts)                 | `serveStorageBackend`, `storageBackendClient`, `serveSecretsBackend`, `secretsBackendClient` (for `postgres`, until S85b) and the chunked JSON codec (`encodeJson`, `decodeJson`, `chunkBytes`, `joinChunks`, `maxChunkBytes`)                                                                                             |
 | `storage/rpc/chunks`      | [`src/rpc/chunks.ts`](src/rpc/chunks.ts)               | The chunked JSON codec alone, without `node:` imports, for browser-safe callers such as `runtime/contracts`                                                                                                                                                                                                                    |
 | `storage/testing`         | [`src/testing.ts`](src/testing.ts)                     | `openTestEngine`, `TestEngine`, `TestEngineOptions`, `openTestStorage`, `TestStorage`                                                                                                                                                                                                                                          |
 | `storage/package.json`    | [`package.json`](package.json)                         | The manifest                                                                                                                                                                                                                                                                                                                   |
 
-Every error the helpers and the memory backends raise is a `ContractError` of
+Every error the helpers raise is a `ContractError` of
 `bundle/contracts`, `new ContractError(code, message, details?)`, recognized
 with `isContractError` ([bundle README](../bundle/README.md#errors)); a
 conformance case fails with an `AssertionError` of `node:assert/strict`.
@@ -390,7 +403,7 @@ The engine's side of these errors is in the
 [sqlite README](../../bundles/foundation/sqlite/README.md#errors).
 
 `kvClient(client)` adapts a Connect client of `KvService` to a `Kv`. It maps
-transport codes as `clientFailure(error, call?)` of [`rpc/call.ts`](src/rpc/call.ts) does:
+transport codes as `clientFailure(error, call?)` of [`client/call.ts`](src/client/call.ts) does:
 `CANCELLED` becomes `cancelled`, `DEADLINE_EXCEEDED` becomes
 `deadline_exceeded` and `UNAVAILABLE` becomes `unavailable`, while a Doric
 refusal keeps its code and details. When the call's signal has aborted or its
@@ -427,221 +440,8 @@ an empty batch is `invalid_input` (`A commit batch must hold at least one
 item.`); more than `maxBatch` items is `limitExceeded('batch')`; a `put` value
 over `maxDocumentBytes` is `limitExceeded('document')`; an appended event over
 `maxAppendBytes` is `limitExceeded('append')` ([`batch.ts`](src/batch.ts)).
-The core's `storage/v1` facade calls it with the backend's capabilities, and
-each backend calls it again on commit
-([`storage/facade.ts`](../../bundles/foundation/core/src/host/storage/facade.ts),
-[`commit.ts`](../../bundles/foundation/postgres/src/host/storage/commit.ts)).
-
-## `storage/memory`: the in-memory backends
-
-The memory backends implement the protocol in process, with every operation
-answered as a promise but run whole, synchronously, before any other call
-starts, so operations never interleave ([`later.ts`](src/memory/later.ts)).
-They are never part of a shipped composition.
-
-### `createMemoryStore` and the store
-
-```ts
-function createMemoryStore(): MemoryStore;
-
-interface MemoryStore {
-  readonly types: Map<string, readonly MemoryIndex[]>; // declared types
-  readonly documents: Map<string, Map<string, MemoryDocument>>; // type → id → document
-  readonly indexEntries: Map<string, Map<string, Map<string, Uint8Array>>>; // type → index → id → key
-  readonly streams: Map<string, MemoryStream>;
-  readonly commits: MemoryCommit[]; // the feed, in position order
-  readonly blobs: Map<string, Uint8Array>; // sha256 hex → bytes
-  identity: StorageIdentity | undefined; // created by the first identity()
-}
-
-interface MemoryIndex {
-  readonly name: string;
-  readonly fields: readonly string[];
-  readonly unique: boolean;
-}
-interface MemoryDocument {
-  readonly revision: number;
-  readonly value: unknown;
-  readonly updatedAt: string;
-}
-interface MemoryStreamEntry {
-  readonly sequence: number;
-  readonly value: unknown;
-  readonly createdAt: string;
-}
-interface MemoryTruncation {
-  readonly afterSequence: number;
-  readonly atSequence: number;
-  readonly position: number;
-}
-interface MemoryStream {
-  lastSequence: number;
-  entries: MemoryStreamEntry[];
-  truncations: MemoryTruncation[];
-}
-interface MemoryCommit {
-  readonly position: number;
-  readonly documents: readonly { readonly type: string; readonly id: string }[];
-  readonly streams: readonly string[];
-  readonly truncated: readonly string[];
-  readonly dropped: readonly string[];
-}
-```
-
-The store is the state behind the memory storage backend, created empty
-([`store.ts`](src/memory/store.ts)). It outlives any backend instance, so a
-test can drop an instance, as if its process died, and open another over the
-same data. Callers change it only through a backend.
-
-### `memoryStorageBackend`
-
-```ts
-interface MemoryStorageOptions {
-  readonly limits?: Partial<StorageCapabilities>; // over defaultStorageCapabilities
-  readonly health?: () => StorageHealth; // { status: 'ok', writable: true } by default
-}
-
-function memoryStorageBackend(
-  store: MemoryStore,
-  options?: MemoryStorageOptions,
-): ServiceDefinition<'storage.backend/v1', …>; // defineService(StorageBackendV1, …)
-```
-
-It returns the service definition of `storage.backend/v1` that a bundle passes to `services.provide`, built with
-`defineService` and the contract's method schemas, so a dispatcher validates
-every input and output ([`storage-backend.ts`](src/memory/storage-backend.ts),
-[bundle README](../bundle/README.md#definemethod-and-defineservice)). Its
-limits are `defaultStorageCapabilities` overridden by `options.limits`. Values
-are stored and returned as JSON copies (`undefined` becomes `null`), so a
-caller never shares an object with the store. Each method
-([`storage-backend.ts`](src/memory/storage-backend.ts)):
-
-- **`declareType({ type, indexes })`.** An index name given twice is
-  `invalid_input` (`Type <type> declares an index name twice.`). A declaration equal to the stored one does nothing.
-  Otherwise the index entries of every stored document of the type are built
-  first, and only when every one succeeds do the declaration and the entries
-  replace the previous ones; a value that cannot be indexed
-  (`invalid_index_value`) or a duplicate key of a unique index
-  (`unique_conflict`) leaves the previous declaration and entries in place. A
-  declaration never deletes a document, and a document of an undeclared type
-  is stored and read without index entries.
-- **`get({ type, id })`.** The document `{ type, id, revision, value }`, or
-  `undefined`.
-- **`query(request)`.** Reads one declared index of the type: an unknown index,
-  or any index of an undeclared type, is `invalid_input`
-  (`Type <type> has no declared index "<index>".`), and so is an `equals`
-  longer than the index's fields or a `range` with no field left after
-  `equals`
-  (`The index "<index>" of <type> has <n> fields: equality takes the leading ones and a range the next one.`). It selects the entries inside
-  `keyBounds`, orders them by key and then by `compareIds`, ascending or, for
-  `order: 'desc'`, descending, skips up to the decoded cursor, and answers at
-  most `limit` documents with a `cursor` of the last one when more remain.
-- **`read({ stream, afterSequence, limit })`.** Reading after the stream's
-  `lastSequence` is `invalid_input`
-  (`Stream <stream> cannot be read after <afterSequence>: its last sequence is <lastSequence>.`)
-  with the details `{ stream, afterSequence, lastSequence }`. Otherwise it answers up to `limit` entries with a sequence
-  above `afterSequence` (`{ sequence, value, createdAt }`), `lastSequence`, and
-  the truncation marks `{ afterSequence, atSequence }` with
-  `mark.afterSequence < afterSequence <= mark.atSequence`. An absent stream
-  reads as empty at 0.
-- **`commit(batch)`.** Applies the batch atomically, described below, and
-  answers `{ position }`.
-- **`feed({ after, limit })`.** Up to `limit` feed entries with a position
-  above `after`, each `{ position, documents, streams, truncated, dropped }`.
-- **`putBlob(base64)`.** A string that is not canonical base64 (only the
-  characters `A–Z`, `a–z`, `0–9`, `+` and `/`, a length that is a multiple of
-  four, at most two `=`, only at the end) is `invalid_input`
-  (`A blob must be base64 bytes.`). It
-  stores the bytes under their SHA-256, once, and answers
-  `{ hash: 'sha256:<hex>' }`.
-- **`getBlob(hash)`.** The bytes as base64, or `undefined` for an unknown hash
-  or one not of the form `sha256:<64 lowercase hex>`.
-- **`deleteBlob(hash)`.** Removes the blob; an unknown or malformed hash is a
-  no-op.
-- **`capabilities()`.** A copy of its limits.
-- **`health()`.** `options.health()` or `{ status: 'ok', writable: true }`.
-- **`identity()`.** The store's identity, created on the first call as
-  `{ hostId: randomUUID(), storageGeneration: 1 }` and the same for every later
-  call and every instance over the store.
-- **`connect()`.** Does nothing: there is no connection to open.
-
-**Commit.** `checkBatchLimits` runs first. The batch is then applied in this
-order inside an undo log, each change recording its inverse
-([`storage-backend.ts`](src/memory/storage-backend.ts)):
-
-1. `expect`: every `{ type, id, revision }` must match the stored revision, 0
-   for an absent document, or the commit fails with `revisionConflict`.
-2. `delete`: each existing document is removed with its index entries; an
-   absent one is skipped.
-3. `put`: each value is stored at the previous revision plus one (1 for a new
-   or deleted document), with `updatedAt` the commit's time, and its index
-   entries replace the old ones. An unindexable value is
-   `invalid_index_value`; a unique key another document holds at that point of
-   the batch is `uniqueConflict`. Puts apply in batch order, so a put may take
-   a key an earlier put of the batch freed, but not one a later put frees.
-4. `dropStreams`: each stream is removed with its entries and marks; it starts
-   again at sequence 1.
-5. `truncate` (one stream): `afterSequence` above the stream's `lastSequence`
-   is `invalid_input`
-   (`Stream <stream> cannot be truncated after <afterSequence>: its last sequence is <lastSequence>.`)
-   with the details `{ stream, afterSequence, lastSequence }`; otherwise the entries after `afterSequence` are removed and the counter is
-   kept.
-6. `append`: an `expectedSequence` that differs from the stream's
-   `lastSequence` is `sequenceConflict`; an `append` without `expectedSequence`
-   is never refused for its sequence. Each event takes the next sequence and,
-   as `createdAt`, the commit's time (ISO-8601 with milliseconds, UTC). A
-   stream dropped earlier in the batch is at 0 here, so its append starts at 1.
-
-Any error replays the undo log in reverse and rethrows, so a failed batch
-leaves nothing behind and takes no position. A batch that applies takes the
-next feed position, starting at 1 and without gaps; a truncation records its
-mark with `atSequence` set to the stream's counter after the whole batch,
-appends of the same batch included; and the feed entry lists, each once at
-its first occurrence, every document named in `delete` (absent ones included)
-and then in `put`, as `{ type, id }`; the streams of `append`, in batch order;
-the stream of `truncate`, if any; and every stream named in `dropStreams`,
-absent ones included. A batch with only `expect` entries also takes a
-position, with an empty entry.
-
-### `memorySecretsBackend`
-
-```ts
-interface MemorySecretsOptions {
-  readonly keyConfigured?: boolean; // true by default
-  readonly rows?: readonly StoredSecret[]; // plaintext rows present before the first call
-}
-
-function memorySecretsBackend(
-  options?: MemorySecretsOptions,
-): ServiceDefinition<'secrets.backend/v1', …>; // defineService(SecretsBackendV1, …)
-```
-
-It implements `secrets.backend/v1` as the PostgreSQL `credential` table
-without its encryption: rows keyed by id, unique by `(kind, name)`, kept in
-plaintext in the instance ([`secrets-backend.ts`](src/memory/secrets-backend.ts)).
-Every call answers copies. `options.rows` is copied as given, without a check
-of `(kind, name)` uniqueness; a later row with the same id replaces an earlier
-one.
-
-- **`get(id)`.** The row, or `undefined`.
-- **`list()`.** Every row, ordered by name by UTF-16 code unit; rows with the
-  same name keep their insertion order.
-- **`put(record)`.** Inserts or replaces the row of `record.id`. An update
-  keeps the stored `kind` and `createdAt`; `updatedAt` is now, and the
-  caller's `createdAt` and `updatedAt` are ignored. Another row of the same
-  kind and name is `credential_name_taken`
-  (`A <kind> credential named "<name>" is already stored.`). It answers
-  `undefined`.
-- **`delete(id)`.** `'deleted'`, or `'missing'` when no row has the id.
-
-With `keyConfigured: false` it refuses as the PostgreSQL backend does without
-`DORIC_CREDENTIAL_KEY`: a `put` whose record has a `secret`, empty or not, is
-`credential_storage_unavailable`
-(`DORIC_CREDENTIAL_KEY is required to store a credential secret.`), and a
-`get` of a row that holds a non-empty secret, or a `list` while any row holds
-one, is `credential_key_required`
-(`DORIC_CREDENTIAL_KEY is required while a stored credential holds a secret.`)
-([`secrets-backend.ts`](src/memory/secrets-backend.ts)).
+`postgres` calls it on commit
+([`commit.ts`](../../bundles/foundation/postgres/src/host/storage/commit.ts)).
 
 ## `storage/rpc`: the backends over the router
 
@@ -661,19 +461,9 @@ over the router in the shapes of "Storage until phase 4".
   malformed answer stream is `invalid_output`; a transport cancel, deadline or
   unavailability becomes `cancelled`, `deadline_exceeded` or `unavailable`.
 
-- **`serveStorage(facade, { validators, instances? })` /
-  `storageClient(client, { registrations? })`** carry `storage/v1`. The facade
-  receives the caller's full call; its `defineType` may return a `Promise`
-  (S39a). `DefineType` carries the type's JSON Schema as
-  a `Struct` and answers a fresh `registrationId`; `Undefine` from the defining
-  bundle, or `InstanceGone` of the defining instance, disposes it (an unknown id
-  or another bundle's id is a no-op). The client's `defineType` returns a
-  `Disposable` at once and orders later calls after pending `DefineType` and
-  `Undefine`; with `registrations` it replays the definitions to a new core
-  instance; `settled()` reports refusals.
-
-The conformance kit runs over the router with the memory backend
-([`rpc-conformance.test.ts`](tests/rpc-conformance.test.ts)).
+Slice S85a deleted `serveStorage`, `storageClient`, `StorageFacade` and the
+memory backend that the kit ran over the router with; `postgres`' suites
+cover the adapters until S85b.
 
 ## `storage/conformance`: the conformance kit
 
@@ -710,8 +500,7 @@ Every instance it opens serves the same underlying store: what one instance
 commits is visible to the others and to an instance opened after another one
 crashed. `open` applies the given limits as overrides of the backend's default
 capabilities, and the backend should be reached through a dispatcher, so every
-call is validated against the contract's schemas, as the memory harness does
-with `createTestServices` ([`memory-harness.ts`](tests/support/memory-harness.ts)).
+call is validated against the contract's schemas with `createTestServices`.
 
 ### Running the kit
 
@@ -1011,11 +800,11 @@ next append continues at sequence 5.
   `storageGeneration >= 1`. Later calls, a new instance, and an instance opened
   after another one committed and crashed all answer the same record.
 
-The package's own tests prove the kit: the memory backend passes every case,
-and each deliberately broken variant of it (no atomicity, sequences reused
-after a truncation, a gap in the feed) fails the cases that guard what it
-breaks ([`memory-conformance.test.ts`](tests/memory-conformance.test.ts),
-[`kit-self.test.ts`](tests/kit-self.test.ts)).
+Since slice S85a the package has no test of its own for this kit: its
+memory-backend proofs went with `storage/memory`, and `postgres`' conformance
+suite runs it with `DORIC_TEST_DATABASE_URL` until S85b (a coverage gap
+accepted for one slice: deleting `storage/memory` deleted the in-package tests
+of the `rpc` backend adapters and of this kit).
 
 ## `storage/conformance`: the KV kit
 
@@ -1174,16 +963,10 @@ items the client sends (CI1–CI10), over a recording `Storage`;
 [`index-parity.test.ts`](tests/index-parity.test.ts), the index keys against
 the engine's golden file; [`keys.test.ts`](tests/keys.test.ts) and
 [`protocol.test.ts`](tests/protocol.test.ts), the helpers;
-[`memory-backends.test.ts`](tests/memory-backends.test.ts), the memory
-backends; [`rpc-backend.test.ts`](tests/rpc-backend.test.ts),
-[`rpc-secrets.test.ts`](tests/rpc-secrets.test.ts),
-[`rpc-storage.test.ts`](tests/rpc-storage.test.ts),
-[`rpc-chunks.test.ts`](tests/rpc-chunks.test.ts) and
-[`rpc-chunks-export.test.ts`](tests/rpc-chunks-export.test.ts), `storage/rpc`
-and its chunked codec; and the `storage.backend/v1` kit's suites,
-[`memory-conformance.test.ts`](tests/memory-conformance.test.ts),
-[`rpc-conformance.test.ts`](tests/rpc-conformance.test.ts) and
-[`kit-self.test.ts`](tests/kit-self.test.ts).
+[`client-call.test.ts`](tests/client-call.test.ts), `client/call.ts`;
+and [`rpc-chunks.test.ts`](tests/rpc-chunks.test.ts) and
+[`rpc-chunks-export.test.ts`](tests/rpc-chunks-export.test.ts), the chunked
+codec.
 
 [`tests/bench/rk27.ts`](tests/bench/rk27.ts) is a script, not a test: it
 measures RK27's write stalls over
@@ -1209,11 +992,9 @@ its step "Run the RK27 measurements"
 ## Related documents
 
 - [Storage and history](../../docs/architecture/bundles/storage.md): the
-  storage contracts, the data model and the `storage/v1` facade.
+  storage contracts and the data model.
 - [postgres README](../../bundles/foundation/postgres/README.md): the shipped
   backend and the full shape of `storage.backend/v1` and `secrets.backend/v1`.
-- [core README](../../bundles/foundation/core/README.md#storagev1): the
-  `storage/v1` facade.
 - [sqlite README](../../bundles/foundation/sqlite/README.md): the
   `storage.kv/v1` engine behind `Kv` and `storage/testing`.
 - [gRPC processes](../../docs/designs/grpc-processes.md): the spec of

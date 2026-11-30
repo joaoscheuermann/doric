@@ -4,7 +4,7 @@
 import type { JsonObject } from '@bufbuild/protobuf';
 import type { HandlerContext, ServiceImpl } from '@connectrpc/connect';
 import { ContractError } from 'bundle/contracts';
-import { decodeJson } from 'storage/rpc';
+import { decodeJson } from 'storage/rpc/chunks';
 
 import type { PromptSession } from '../../contracts/executor.js';
 import {

@@ -1,22 +1,6 @@
-import { randomUUID } from 'node:crypto';
-import { readdir, readFile } from 'node:fs/promises';
-
-import { PrismaPg } from '@prisma/adapter-pg';
-import { createTestServices } from 'bundle';
-import {
-  ContractError,
-  type Disposable,
-  type Storage,
-  type StorageBackend,
-  StorageBackendV1,
-  type StorageCapabilities,
-  type StorageTypeDefinition,
-} from 'bundle/contracts';
-import pg from 'pg';
-import { createPostgres, PrismaClient } from 'postgres/testing';
-import { jsonStorage } from 'storage';
-import { createMemoryStore, memoryStorageBackend } from 'storage/memory';
-import { openTestEngine } from 'storage/testing';
+import { ContractError } from 'bundle/contracts';
+import { type JsonCommitBatch, type JsonStorage, jsonStorage } from 'storage';
+import { openTestEngine, type TestEngine } from 'storage/testing';
 
 import type { DoricConfiguration } from '../../src/contracts/configuration.js';
 import type {
@@ -30,244 +14,123 @@ import {
 import {
   createRuntimeStores,
   type RuntimeStores,
-  runtimeStorageTypes,
   type ThreadStoreOptions,
 } from '../../src/host/store/index.js';
 
-/** The PostgreSQL the database cases run against; they skip without it. */
-export const connectionString = process.env.DORIC_TEST_DATABASE_URL;
-
-/**
- * `storage/v1` over a backend, as the core facade serves it to the runtime:
- * a type is declared to the backend before its first operation, and every
- * put is validated against the defined type's schema. (Ownership is the
- * facade's own concern and is tested in `bundles/foundation/core`.)
- */
-export const storageOver = (backend: StorageBackend): Storage => {
-  const types = new Map<string, StorageTypeDefinition>();
-  const declared = new Map<string, Promise<void>>();
-
-  const ready = (type: string): Promise<void> => {
-    const definition = types.get(type);
-    if (definition === undefined)
-      throw new ContractError(
-        'unknown_type',
-        `Storage type ${type} is not defined.`,
-      );
-    let pending = declared.get(type);
-    if (pending === undefined) {
-      pending = backend.declareType({
-        type,
-        indexes: definition.indexes.map(({ name, fields, unique }) => ({
-          name,
-          fields: [...fields],
-          ...(unique === undefined ? {} : { unique }),
-        })),
-      });
-      declared.set(type, pending);
-    }
-    return pending;
-  };
-
-  return {
-    defineType(definition): Disposable {
-      types.set(definition.type, definition);
-      return { dispose: () => undefined };
-    },
-    async get(key) {
-      await ready(key.type);
-      return backend.get(key);
-    },
-    async query(query) {
-      await ready(query.type);
-      return backend.query(query);
-    },
-    read: (request) => backend.read(request),
-    async commit(batch) {
-      for (const key of [
-        ...(batch.expect ?? []),
-        ...(batch.put ?? []),
-        ...(batch.delete ?? []),
-      ])
-        await ready(key.type);
-      for (const put of batch.put ?? []) {
-        const parsed = types.get(put.type)?.schema.safeParse(put.value);
-        if (parsed?.success === false)
-          throw new ContractError(
-            'invalid_input',
-            `Invalid ${put.type} document: ${parsed.error.message}`,
-          );
-      }
-      return backend.commit(batch);
-    },
-    health: () => backend.health(),
-    putBlob: (bytes) => backend.putBlob(bytes),
-    getBlob: (hash) => backend.getBlob(hash),
-    deleteBlob: (hash) => backend.deleteBlob(hash),
-  };
-};
-
-/** One storage under test, with the runtime's types defined. */
+/** One storage under test, with the runtime's types. */
 export interface Backend {
   readonly name: string;
-  readonly storage: Storage;
+  readonly storage: JsonStorage;
   /** A second storage client over the same data (another process). */
-  second(): Storage;
-  /** Counts of backend calls by method, for the cost assertions. */
+  second(): JsonStorage;
+  /** Counts of storage calls by method, for the cost assertions. */
   readonly calls: Map<string, number>;
   close(): Promise<void>;
 }
 
-/** `target` with each method call counted in `calls` by its name. */
-const counted = <Target extends object>(
-  target: Target,
-  calls: Map<string, number>,
-): Target =>
-  new Proxy(target, {
-    get(target, property, receiver) {
-      const value = Reflect.get(target, property, receiver) as unknown;
-      if (typeof value !== 'function') return value;
-      return (...args: unknown[]) => {
-        const name = String(property);
-        calls.set(name, (calls.get(name) ?? 0) + 1);
-        return (value as (...input: unknown[]) => unknown).apply(target, args);
-      };
-    },
-  });
+/** The items of `batch` a batch limit counts. */
+const itemsOf = (batch: JsonCommitBatch): number =>
+  (batch.expect?.length ?? 0) +
+  (batch.put?.length ?? 0) +
+  (batch.delete?.length ?? 0) +
+  (batch.dropStreams?.length ?? 0) +
+  (batch.truncate === undefined ? 0 : 1) +
+  (batch.append ?? []).reduce((sum, { events }) => sum + events.length, 0);
 
-const defined = (storage: Storage): Storage => {
-  for (const type of runtimeStorageTypes) storage.defineType(type);
-  return storage;
-};
+type Method = (...args: unknown[]) => Promise<unknown>;
 
-export const memoryBackend = (
-  limits?: Partial<StorageCapabilities>,
-): Backend => {
-  const store = createMemoryStore();
-  const services = createTestServices({
-    bundle: { id: 'runtime' },
-    provide: [
-      memoryStorageBackend(store, limits === undefined ? {} : { limits }),
-    ],
-  });
-  const backend = services.services.use(StorageBackendV1);
-  const calls = new Map<string, number>();
-  return {
-    name: 'memory',
-    storage: defined(storageOver(counted(backend, calls))),
-    second: () => defined(storageOver(backend)),
-    calls,
-    close: () => services.dispose(),
-  };
-};
+/** The methods of `JsonStorage`, each delegated to the lazily opened engine. */
+const methods = [
+  'get',
+  'query',
+  'read',
+  'commit',
+  'health',
+  'putBlob',
+  'getBlob',
+  'deleteBlob',
+] as const satisfies readonly (keyof JsonStorage)[];
 
 /**
- * The runtime's storage on the `sqlite` engine: one test engine, the
- * runtime's files registered as `runtime` twice (the storage under test and
- * the one `second()` answers, opened up front since `second()` is
- * synchronous), each served in today's JSON shape by `jsonStorage` with the
- * runtime's codecs. The engine declares the types from the files, so
- * `defineType` does nothing; the counted calls are those of the JSON storage.
+ * A `Backend` on one test SQLite engine, opened lazily on first use, so the
+ * call is synchronous. With `maxBatch`, a commit counting more than
+ * `maxBatch` items (expect + put + delete + dropStreams + truncate as 1 +
+ * events) rejects with `ContractError('limit_exceeded')` and writes nothing.
  */
-export const sqliteBackend = async (): Promise<Backend> => {
-  const engine = await openTestEngine();
-  try {
-    const first = await engine.storage('runtime', runtimeStorageFiles);
-    const other = await engine.storage('runtime', runtimeStorageFiles);
-    const shaped = (storage: Omit<Storage, 'defineType'>): Storage => ({
-      ...storage,
-      defineType: () => ({ dispose: () => undefined }),
-    });
-    const calls = new Map<string, number>();
-    return {
-      name: 'sqlite',
-      storage: shaped(counted(jsonStorage(first, runtimeCodecs), calls)),
-      second: () => shaped(jsonStorage(other, runtimeCodecs)),
-      calls,
-      close: () => engine.close(),
+export const sqliteBackend = (options?: {
+  readonly maxBatch?: number;
+}): Backend => {
+  let opened: Promise<TestEngine> | undefined;
+  let closed = false;
+  const engine = (): Promise<TestEngine> => {
+    if (closed)
+      return Promise.reject(
+        new ContractError('unavailable', 'The test engine is closed.'),
+      );
+    opened ??= openTestEngine();
+    return opened;
+  };
+  const maxBatch = options?.maxBatch;
+
+  /** A JSON storage on its own client of the engine, opened on first call. */
+  const lazy = (calls?: Map<string, number>): JsonStorage => {
+    let opening: Promise<JsonStorage> | undefined;
+    const ready = (): Promise<JsonStorage> => {
+      opening ??= engine().then(async (open) =>
+        jsonStorage(
+          await open.storage('runtime', runtimeStorageFiles),
+          runtimeCodecs,
+        ),
+      );
+      return opening;
     };
-  } catch (error) {
-    await engine.close();
-    throw error;
-  }
-};
 
-const migrations = 'bundles/foundation/postgres/prisma/migrations';
+    const delegate =
+      (property: (typeof methods)[number]): Method =>
+      async (...args: unknown[]) => {
+        calls?.set(property, (calls.get(property) ?? 0) + 1);
+        if (
+          property === 'commit' &&
+          maxBatch !== undefined &&
+          itemsOf(args[0] as JsonCommitBatch) > maxBatch
+        )
+          throw new ContractError(
+            'limit_exceeded',
+            `The batch holds more than ${maxBatch} items.`,
+          );
+        const storage = (await ready()) as unknown as Record<string, Method>;
+        const method = storage[property];
+        if (method === undefined) throw new Error(`No method ${property}.`);
+        return method.apply(storage, args);
+      };
 
-/** A fresh PostgreSQL schema with every migration, dropped by `close`. */
-export const postgresBackend = async (): Promise<Backend> => {
-  if (connectionString === undefined)
-    throw new Error('DORIC_TEST_DATABASE_URL is not set.');
-  const releases: (() => Promise<unknown>)[] = [];
-  const close = async () => {
-    for (const release of releases.splice(0).reverse()) await release();
+    // A plain object with own methods, so callers may spread or wrap it.
+    return Object.fromEntries(
+      methods.map((property) => [property, delegate(property)]),
+    ) as unknown as JsonStorage;
   };
-  const schema = `runtime_${randomUUID().replaceAll('-', '')}`;
-  const admin = new pg.Client({ connectionString });
-  await admin.connect();
-  releases.push(() => admin.end());
-  await admin.query(`CREATE SCHEMA "${schema}"`);
-  releases.push(() => admin.query(`DROP SCHEMA "${schema}" CASCADE`));
-  const address = new URL(connectionString);
-  address.searchParams.set('options', `-c search_path=${schema}`);
-  const url = address.toString();
-  const sql = new pg.Client({ connectionString: url });
-  await sql.connect();
-  releases.push(() => sql.end());
-  for (const name of (await readdir(migrations))
-    .filter((entry) => entry !== 'migration_lock.toml')
-    .sort())
-    await sql.query(
-      await readFile(`${migrations}/${name}/migration.sql`, 'utf8'),
-    );
-  const open = (): StorageBackend => {
-    const database = new PrismaClient({
-      adapter: new PrismaPg({ connectionString: url }, { schema }),
-    });
-    const postgres = createPostgres({
-      environment: {},
-      database: () => database,
-    });
-    const services = createTestServices({
-      bundle: { id: 'runtime' },
-      provide: [postgres.storage],
-    });
-    releases.push(async () => {
-      await services.dispose();
-      await database.$disconnect();
-    });
-    return services.services.use(StorageBackendV1);
-  };
+
   const calls = new Map<string, number>();
   return {
-    name: 'postgres',
-    storage: defined(storageOver(counted(open(), calls))),
-    second: () => defined(storageOver(open())),
+    name: 'sqlite',
+    storage: lazy(calls),
+    second: () => lazy(),
     calls,
-    close,
+    async close() {
+      closed = true;
+      const open = opened;
+      opened = undefined;
+      if (open !== undefined) await (await open).close();
+    },
   };
 };
 
-/**
- * The backends every store case runs on: memory, the `sqlite` engine through
- * `jsonStorage`, and PostgreSQL when set.
- */
+/** The backends every store case runs on: the `sqlite` engine. */
 export const backends: readonly {
   readonly name: string;
   readonly open: () => Promise<Backend>;
   readonly skip: string | false;
-}[] = [
-  { name: 'memory', open: async () => memoryBackend(), skip: false },
-  { name: 'sqlite', open: sqliteBackend, skip: false },
-  {
-    name: 'postgres',
-    open: postgresBackend,
-    skip:
-      connectionString === undefined
-        ? 'DORIC_TEST_DATABASE_URL is not set'
-        : false,
-  },
-];
+}[] = [{ name: 'sqlite', open: async () => sqliteBackend(), skip: false }];
 
 /**
  * A scripted executor history, standing in for Direct's: `messages` is the
@@ -331,7 +194,7 @@ export const testExecutor = {
 };
 
 export const stores = (
-  storage: Storage,
+  storage: JsonStorage,
   options?: Partial<ThreadStoreOptions>,
 ): RuntimeStores =>
   createRuntimeStores(storage, { executor: testExecutor, ...options });

@@ -29,7 +29,7 @@ import {
 import type { HostContext } from 'bundle/host';
 
 import type { IndexScalar } from '../keys.js';
-import { clientFailure, connectOptionsOf } from '../rpc/call.js';
+import { clientFailure, connectOptionsOf } from './call.js';
 import type {
   CommitBatch,
   DocumentKey,

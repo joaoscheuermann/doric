@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 
 import type { WorkspaceService } from '../../src/host/domain/types.js';
 import { messagesOf } from '../support/executor.js';
@@ -20,10 +20,13 @@ const createThread = async (service: WorkspaceService, projectId: string) => {
 
 /**
  * A live Thread whose turns append two provider messages each and can be held
- * open, so running and queued states are deterministic.
+ * open, so running and queued states are deterministic. The harness is
+ * disposed after the case, also when an assertion fails.
  */
-const conversation = async () => {
+const conversation = async (t: TestContext) => {
   const published: string[] = [];
+  /** The prompts whose turn the runtime published as settled. */
+  const settled = new Set<string>();
   const gates = new Map<
     string,
     { readonly started: () => void; readonly held: Promise<void> }
@@ -40,8 +43,18 @@ const conversation = async () => {
       return `${job.prompt} answer`;
     },
   });
+  t.after(() => harness.dispose());
   harness.listen((notice) => {
     if (notice.kind === 'event') published.push(notice.value.type);
+    // A Thread's turn has settled once the runtime publishes it `ready` with
+    // that turn's result: the stored state alone can turn `ready` before the
+    // turn's trailing events are committed.
+    if (
+      notice.kind === 'threadUpdated' &&
+      notice.value.state === 'ready' &&
+      notice.value.result !== undefined
+    )
+      settled.add(notice.value.result.promptId);
   });
   const { service } = harness;
   const project = await harness.readyProject();
@@ -65,12 +78,7 @@ const conversation = async () => {
     const promptId = await submit(prompt);
     await turn.started;
     turn.release();
-    await harness.waitFor(
-      async () =>
-        (await service.threads.find(thread.id))?.result?.promptId ===
-          promptId &&
-        (await service.threads.find(thread.id))?.state === 'ready',
-    );
+    await harness.waitFor(async () => settled.has(promptId));
     return promptId;
   };
   const events = async (id = thread.id) => {
@@ -113,9 +121,9 @@ const conversation = async () => {
   };
 };
 
-void test('rewinds an earlier prompt onto the history that preceded it', async () => {
+void test('rewinds an earlier prompt onto the history that preceded it', async (t) => {
   const { service, harness, thread, published, gate, run, events, record } =
-    await conversation();
+    await conversation(t);
   const first = await run('first');
   const firstEnd = (await record()).thread.lastSequence;
   const second = await run('second');
@@ -192,12 +200,11 @@ void test('rewinds an earlier prompt onto the history that preceded it', async (
 
   assert.ok(last.sequence > after[3].sequence);
   assert.ok(history.thread.lastSequence >= last.sequence);
-  await harness.dispose();
 });
 
-void test('truncates to empty history when the first turn is edited', async () => {
+void test('truncates to empty history when the first turn is edited', async (t) => {
   const { service, harness, thread, gate, run, events, record } =
-    await conversation();
+    await conversation(t);
   const first = await run('first');
   await run('second');
   const lastSequence = (await record()).thread.lastSequence;
@@ -228,12 +235,11 @@ void test('truncates to empty history when the first turn is edited', async () =
     { role: 'user', content: 'edited' },
     { role: 'assistant', content: 'edited answer' },
   ]);
-  await harness.dispose();
 });
 
-void test('refuses to rewind while the Thread is running', async () => {
+void test('refuses to rewind while the Thread is running', async (t) => {
   const { service, harness, thread, gate, submit, events, record } =
-    await conversation();
+    await conversation(t);
   const running = gate('first');
   const promptId = await submit('first');
   await running.started;
@@ -256,12 +262,11 @@ void test('refuses to rewind while the Thread is running', async () => {
     { role: 'user', content: 'first' },
     { role: 'assistant', content: 'first answer' },
   ]);
-  await harness.dispose();
 });
 
-void test('refuses to rewind while inputs are queued and preserves their order', async () => {
+void test('refuses to rewind while inputs are queued and preserves their order', async (t) => {
   const { service, harness, thread, gate, submit, events, record } =
-    await conversation();
+    await conversation(t);
   const first = gate('first');
   const second = gate('second');
   const third = gate('third');
@@ -296,12 +301,11 @@ void test('refuses to rewind while inputs are queued and preserves their order',
     { role: 'user', content: 'third' },
     { role: 'assistant', content: 'third answer' },
   ]);
-  await harness.dispose();
 });
 
-void test('rejects a prompt that belongs to another Thread', async () => {
+void test('rejects a prompt that belongs to another Thread', async (t) => {
   const { service, harness, thread, gate, submit, run, events, record } =
-    await conversation();
+    await conversation(t);
   const other = await createThread(service, thread.projectId);
   const own = await run('first');
   const foreign = gate('foreign');
@@ -321,5 +325,4 @@ void test('rejects a prompt that belongs to another Thread', async () => {
     { role: 'assistant', content: 'first answer' },
   ]);
   assert.equal(before[0]?.promptId, own);
-  await harness.dispose();
 });

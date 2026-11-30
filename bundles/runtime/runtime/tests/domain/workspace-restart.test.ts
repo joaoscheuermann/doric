@@ -4,7 +4,7 @@ import test from 'node:test';
 
 import type { ThreadEvent } from '../../src/contracts/model.js';
 import type { ThreadStore } from '../../src/host/store/types.js';
-import { postgresBackend } from '../store/support.js';
+import { sqliteBackend } from '../store/support.js';
 import { testExecution } from '../support/execution.js';
 import { messagesOf, testHistoryFormat } from '../support/executor.js';
 import { fakeSandbox } from '../support/sandbox.js';
@@ -17,14 +17,12 @@ import {
 
 /*
  * Ported from agents/doric tests/workspace-restart.test.ts (design 57 §13.1,
- * stage 5 "Restart"; §13.2: PostgreSQL-backed): a runtime booting over the
- * durable records a previous host left, on the PostgreSQL storage. The boot
+ * stage 5 "Restart"; §13.2): a runtime booting over the durable records a
+ * previous host left, on the `sqlite` test engine's storage. The boot
  * is `runtime/v2.recover()`, today's reconcile and resume sequence.
  */
 
-const connectionString = process.env.DORIC_TEST_DATABASE_URL;
 void test('recovery dispatches persisted edits and never makes started or machine inputs editable', {
-  skip: connectionString === undefined,
   timeout: 10_000,
 }, async () => {
   const texts: string[] = [];
@@ -123,7 +121,6 @@ void test('recovery dispatches persisted edits and never makes started or machin
 });
 
 void test('removing a delegated queued input returns one cancellation result to its paused parent', {
-  skip: connectionString === undefined,
   timeout: 10_000,
 }, async () => {
   const host = await restart();
@@ -186,7 +183,6 @@ void test('removing a delegated queued input returns one cancellation result to 
 });
 
 void test('removed queued and paused prompts stay closed when replayed after recovery', {
-  skip: connectionString === undefined,
   timeout: 10_000,
 }, async () => {
   const host = await restart();
@@ -254,7 +250,6 @@ void test('removed queued and paused prompts stay closed when replayed after rec
 });
 
 void test('boot queues an exhausted child result without reopening its paused parent', {
-  skip: connectionString === undefined,
   timeout: 10_000,
 }, async () => {
   const host = await restart();
@@ -302,7 +297,6 @@ void test('boot queues an exhausted child result without reopening its paused pa
 });
 
 void test('boot preserves the interrupted input before results and human prompts queued during its pause', {
-  skip: connectionString === undefined,
   timeout: 10_000,
 }, async () => {
   const finished = deferred();
@@ -381,7 +375,6 @@ void test('boot preserves the interrupted input before results and human prompts
 });
 
 void test('durably rejects a paused prompt superseded by new user input', {
-  skip: connectionString === undefined,
   timeout: 10_000,
 }, async () => {
   const host = await restart();
@@ -425,7 +418,6 @@ void test('durably rejects a paused prompt superseded by new user input', {
 });
 
 void test('delivers an exhausted delegated prompt to its parent exactly once', {
-  skip: connectionString === undefined,
   timeout: 10_000,
 }, async () => {
   const host = await restart();
@@ -495,7 +487,7 @@ const snapshot = {
 
 /**
  * A host booting over the durable records a previous one left: the real
- * stores on PostgreSQL and the real runtime, with the sandbox and the
+ * stores on the `sqlite` test engine and the real runtime, with the sandbox and the
  * execution standing in as the case needs them.
  */
 const restart = async (
@@ -504,8 +496,7 @@ const restart = async (
     readonly sandboxReady?: Promise<void>;
   } = {},
 ) => {
-  assert.ok(connectionString);
-  const backend = await postgresBackend();
+  const backend = sqliteBackend();
   /** The prompts that reached execution, in the order they did. */
   const ran: string[] = [];
   const execute = options.execute ?? (async () => 'done');
@@ -572,7 +563,6 @@ const until = async (
 };
 
 void test('boot restores idle Projects without rerunning prompts or reviving terminal Projects', {
-  skip: connectionString === undefined,
   timeout: 10_000,
 }, async () => {
   const ready = deferred();
@@ -643,7 +633,6 @@ void test('boot restores idle Projects without rerunning prompts or reviving ter
 });
 
 void test('boot prioritizes owed prompts before idle Projects and leaves paused work alone', {
-  skip: connectionString === undefined,
   timeout: 10_000,
 }, async () => {
   const host = await restart();
@@ -815,7 +804,6 @@ void test('boot prioritizes owed prompts before idle Projects and leaves paused 
 });
 
 void test('continues a resumed prompt from the history it had already written', {
-  skip: connectionString === undefined,
   timeout: 10_000,
 }, async () => {
   const read: unknown[][] = [];
@@ -887,7 +875,6 @@ void test('continues a resumed prompt from the history it had already written', 
 });
 
 void test('T-12 closes a prompt the host interrupted three times with the English resume_exhausted message and still honours the reader', {
-  skip: connectionString === undefined,
   timeout: 10_000,
 }, async () => {
   const host = await restart();
@@ -1015,7 +1002,6 @@ void test('T-12 closes a prompt the host interrupted three times with the Englis
 });
 
 void test('resumes one reader-paused prompt on demand, bringing its Project back', {
-  skip: connectionString === undefined,
   timeout: 10_000,
 }, async () => {
   // The run is held open, so the prompt is still the Thread's own work when the

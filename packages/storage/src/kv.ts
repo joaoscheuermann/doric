@@ -16,7 +16,7 @@ import type {
   RangeResponse,
 } from 'bundle/contracts/gen/doric/storage/kv/v1/kv_pb.js';
 
-import { clientFailure, connectOptionsOf } from './rpc/call.js';
+import { clientFailure, connectOptionsOf } from './client/call.js';
 
 /**
  * An ordered byte-keyed store with versions, positions and conditional

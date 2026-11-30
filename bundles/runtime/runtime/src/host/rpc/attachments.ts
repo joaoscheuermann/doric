@@ -3,7 +3,7 @@
 
 import type { ServiceImpl } from '@connectrpc/connect';
 import { type Call, ContractError, callOf } from 'bundle/contracts';
-import { chunkBytes, joinChunks } from 'storage/rpc';
+import { chunkBytes, joinChunks } from 'storage/rpc/chunks';
 
 import {
   ATTACHMENT_MAX_BYTES,

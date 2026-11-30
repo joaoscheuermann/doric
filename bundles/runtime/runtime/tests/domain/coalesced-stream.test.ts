@@ -10,7 +10,7 @@ import {
 } from '../../src/contracts/deltas.js';
 import type { ThreadEvent } from '../../src/contracts/model.js';
 import type { ThreadWatchItem } from '../../src/contracts/watches.js';
-import { memoryBackend } from '../store/support.js';
+import { sqliteBackend } from '../store/support.js';
 import { fakeSandbox } from '../support/sandbox.js';
 import { createHarness, deferred, type HarnessRun } from './support/harness.js';
 
@@ -130,7 +130,7 @@ void test('a live Thread watch reads a coalesced stream exactly as a fresh repla
 void test('a host stopped mid-stream published only what is durable, and the resumed prompt continues the same log', {
   timeout: 10_000,
 }, async () => {
-  const backend = memoryBackend();
+  const backend = sqliteBackend();
   const before = coalesce(tokens(12, 'text.delta'), 4);
   const after = coalesce(tokens(6, 'text.delta'), 4);
   const streamed = deferred();

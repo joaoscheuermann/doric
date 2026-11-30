@@ -4,7 +4,7 @@ import test from 'node:test';
 
 import { mergeDeltas, type StreamDelta } from '../../src/contracts/deltas.js';
 import { testExecution } from '../support/execution.js';
-import { memoryBackend, snapshot, stores } from './support.js';
+import { snapshot, sqliteBackend, stores } from './support.js';
 
 /*
  * The storage cost of a streamed run (design 57 R6, host-stages-crossreview
@@ -42,7 +42,7 @@ const coalesced = (): StreamDelta[] => {
 };
 
 void test('stores 10k streamed tokens coalesced with one commit and one read per event', async (context) => {
-  const backend = memoryBackend();
+  const backend = sqliteBackend();
   try {
     const { projects, threads } = stores(backend.storage);
     const { project } = await projects.create('Cost', snapshot(), 'blue');
@@ -64,7 +64,7 @@ void test('stores 10k streamed tokens coalesced with one commit and one read per
       await threads.appendEvent(thread.id, promptId, event);
     const elapsed = performance.now() - started;
     context.diagnostic(
-      `${tokens} tokens in ${events.length} appends in ${elapsed.toFixed(0)} ms (memory backend)`,
+      `${tokens} tokens in ${events.length} appends in ${elapsed.toFixed(0)} ms (sqlite backend)`,
     );
     const commits = backend.calls.get('commit') ?? 0;
     assert.ok(commits <= Math.ceil(tokens / batch));
