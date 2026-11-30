@@ -2,9 +2,10 @@
 //! The engine bundle `sqlite` (spec `docs/designs/grpc-processes.md`, section
 //! 17, "The engine"): it provides `storage.kv/v1` over the one SQLite file
 //! `$DORIC_STORAGE_PATH/doric.sqlite3`, and `storage/v2`'s `Register`, `Commit`,
-//! `Get`, `Query`, `Read`, `PutBlob`, `GetBlob`, `DeleteBlob`, `Health` and
-//! `Watch`; it decodes the values of indexed types with each bundle's
-//! descriptors, while the engine library reads no value.
+//! `Get`, `Query`, `Read`, `PutBlob`, `GetBlob`, `DeleteBlob`, `Health`,
+//! `Watch`, and, for the caller `doric` only, `Import` and `Inspect`; it
+//! decodes the values of indexed types with each bundle's descriptors, while
+//! the engine library reads no value.
 //!
 //! Every `storage.kv/v1` handler ([`kv`]) first refuses any caller but `doric`
 //! (`not_owner`), then checks the counts, then each key's prefix and size
@@ -72,13 +73,15 @@ impl Bundle for Engine {
     /// `doric.storage.v2.StorageService`'s `Register`, unary, `Commit`,
     /// client-streaming, `Get`, `Query` and `Read`, server-streaming,
     /// `PutBlob`, client-streaming, `GetBlob`, server-streaming, `DeleteBlob`
-    /// and `Health`, unary, and `Watch`, server-streaming.
+    /// and `Health`, unary, `Watch`, server-streaming, `Import`,
+    /// client-streaming, and `Inspect`, server-streaming.
     fn services(&self) -> Services {
         let (get, range, commit) = (self.clone(), self.clone(), self.clone());
         let (register, documents, read) = (self.clone(), self.clone(), self.clone());
         let (pages, entries) = (self.clone(), self.clone());
         let (health, put_blob) = (self.clone(), self.clone());
         let (get_blob, delete_blob, watch) = (self.clone(), self.clone(), self.clone());
+        let (import, inspect) = (self.clone(), self.clone());
 
         Services::new()
             .server_stream(
@@ -150,6 +153,17 @@ impl Bundle for Engine {
             .server_stream(
                 "/doric.storage.v2.StorageService/Watch",
                 move |call, request| watch.watch(call, request),
+            )
+            .client_stream(
+                "/doric.storage.v2.StorageService/Import",
+                move |call, requests| {
+                    let import = import.clone();
+                    async move { import.import_records(call, requests).await }
+                },
+            )
+            .server_stream(
+                "/doric.storage.v2.StorageService/Inspect",
+                move |call, request| inspect.inspect(call, request),
             )
     }
 
@@ -436,6 +450,8 @@ impl Engine {
     }
 }
 
+#[path = "main/admin.rs"]
+mod admin;
 #[path = "main/reads.rs"]
 mod reads;
 #[path = "main/watch.rs"]

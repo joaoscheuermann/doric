@@ -1,8 +1,11 @@
 //! Generates, from the exported protos (`dist/proto`, the root `proto-export`
 //! target), the messages of `doric.storage.v2` and `doric.storage.layout.v1`,
-//! which `src/lib.rs` includes from `OUT_DIR`.
+//! which `src/lib.rs` includes from `OUT_DIR`, and writes
+//! `$OUT_DIR/descriptors.binpb`, the binary `FileDescriptorSet` of
+//! `doric/storage/layout/v1/layout.proto` alone, which `src/lib.rs` embeds as
+//! `DESCRIPTORS` for `Inspect`'s `record_json`.
 
-use std::path::PathBuf;
+use std::{env, path::PathBuf};
 
 /// The storage service is served through the SDK, so only its messages are
 /// generated.
@@ -18,6 +21,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let mut descriptors = protox::compile(&files, [&root])?;
+    // The layout imports nothing, so its one file decodes alone.
+    let mut layout = descriptors.clone();
+    layout.file.retain(|file| file.name() == LAYOUT);
+    std::fs::write(
+        PathBuf::from(env::var("OUT_DIR")?).join("descriptors.binpb"),
+        prost::Message::encode_to_vec(&layout),
+    )?;
     // Their other imports carry only options; the well-known types stay in the
     // set for the generator's message graph, and are `prost_types`'.
     descriptors.file.retain(|file| {

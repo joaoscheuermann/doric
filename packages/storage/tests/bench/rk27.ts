@@ -10,16 +10,22 @@
 //   title]` over 100,000 `Note`s of 1,024 bytes each, written in 10
 //   commits of 10,000: the rebuild limit since S77c2 (S77c first measured
 //   200,000, 9,876 ms).
-//
-// S87 adds measurement (c), an `Import` of the same size.
+// - (c), three runs, judged by the slowest: one `Import` by the caller
+//   `doric` of 10,000 `Note` documents whose values total 67,108,864 bytes,
+//   (b)'s puts, with `start`'s descriptor set registered in the same
+//   transaction.
 
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { availableParallelism, cpus } from 'node:os';
 import { performance } from 'node:perf_hooks';
 
+import type { MessageInitShape } from '@bufbuild/protobuf';
 import { create, toBinary } from '@bufbuild/protobuf';
+import { FileDescriptorSetSchema } from '@bufbuild/protobuf/wkt';
 import type { CallOptions } from 'bundle/contracts';
+import { closure } from 'bundle/contracts';
+import type { ImportRequestSchema } from 'bundle/contracts/gen/doric/storage/v2/storage_pb.js';
 
 import type { DocumentPut, Storage } from '../../src/client/types.js';
 import { note, padded } from '../../src/conformance/v2/fixtures.js';
@@ -114,6 +120,65 @@ const batchPuts = (): DocumentPut[] => {
   return puts;
 };
 
+/** The `updatedAt` of (c)'s documents. */
+const importedAt = '2026-01-01T00:00:00.000Z';
+
+/** The most bytes of one `ImportRequest.chunk`. */
+const chunkBytes = 1_048_576;
+
+/**
+ * (c)'s call: `start { owner: conformanceBundle, descriptorSet }`, the
+ * descriptor set being `closure(conformanceFiles)`'s as `registerOver`
+ * builds it, then, per put in order, `document { type, id, revision: 1,
+ * updatedAt: importedAt }` and its value's binary in chunks of 1 to
+ * 1,048,576 bytes. It is built before the timer starts. Pure.
+ */
+const importRequests = (
+  puts: readonly DocumentPut[],
+): readonly MessageInitShape<typeof ImportRequestSchema>[] => {
+  const descriptorSet = toBinary(
+    FileDescriptorSetSchema,
+    create(FileDescriptorSetSchema, {
+      file: closure(conformanceFiles).map((file) => file.proto),
+    }),
+  );
+  const requests: MessageInitShape<typeof ImportRequestSchema>[] = [
+    {
+      item: {
+        case: 'start',
+        value: { owner: conformanceBundle, descriptorSet },
+      },
+    },
+  ];
+
+  for (const put of puts) {
+    const value = toBinary(NoteSchema, put.value as Note);
+
+    requests.push({
+      item: {
+        case: 'document',
+        value: {
+          type: put.type,
+          id: put.id,
+          revision: 1,
+          updatedAt: importedAt,
+        },
+      },
+    });
+
+    for (let offset = 0; offset < value.length; offset += chunkBytes) {
+      requests.push({
+        item: {
+          case: 'chunk',
+          value: value.subarray(offset, offset + chunkBytes),
+        },
+      });
+    }
+  }
+
+  return requests;
+};
+
 const print = (line: Record<string, unknown>): void => {
   process.stdout.write(`${JSON.stringify(line)}\n`);
 };
@@ -158,6 +223,32 @@ const main = async (): Promise<void> => {
       commits.push(ms);
       print({
         measurement: 'rk27.b',
+        run,
+        items: batchItems,
+        bytes: batchBytes,
+        ms,
+      });
+    }
+
+    const requests = importRequests(puts);
+    const imports: number[] = [];
+
+    for (let run = 1; run <= 3; run += 1) {
+      await engine.reset();
+
+      const start = performance.now();
+      const response = await engine.raw('doric').import(
+        (async function* () {
+          yield* requests;
+        })(),
+        { timeoutMs: 30_000 },
+      );
+      const ms = performance.now() - start;
+
+      assert.equal(response.documents, batchItems, 'the documents imported');
+      imports.push(ms);
+      print({
+        measurement: 'rk27.c',
         run,
         items: batchItems,
         bytes: batchBytes,
@@ -218,6 +309,7 @@ const main = async (): Promise<void> => {
           }
         : {}),
       commitOver5s: Math.max(...commits) > stallMs,
+      importOver5s: Math.max(...imports) > stallMs,
     });
   } finally {
     await engine.close();

@@ -4,10 +4,12 @@
 //! "The layout"): the tuple encoding of every key ([`keys`]), the layout's
 //! records ([`layout`]), a bundle's descriptors and the index values of a
 //! protobuf value decoded with them ([`schema`]), `Register` ([`register`]),
-//! `Commit` ([`commit`]), `Get` ([`documents`]) and `Query` ([`query`]).
+//! `Commit` ([`commit`]), `Get` ([`documents`]), `Query` ([`query`]), and
+//! `Import` and `Inspect` ([`admin`]).
 
 use doric_bundle::{Caller, ContractError};
 
+pub mod admin;
 pub mod blobs;
 pub mod commit;
 pub mod documents;
@@ -21,6 +23,14 @@ pub mod streams;
 #[cfg(test)]
 mod testing;
 pub mod watch;
+
+/// The binary `google.protobuf.FileDescriptorSet` that `build.rs` writes to
+/// `$OUT_DIR/descriptors.binpb`: exactly one file,
+/// `doric/storage/layout/v1/layout.proto`, the layout's records, which
+/// imports nothing. It always decodes with `prost_reflect::DescriptorPool::decode`,
+/// and every message of `doric.storage.layout.v1` resolves in it by its full
+/// name. It changes only when `layout.proto` changes.
+pub const DESCRIPTORS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/descriptors.binpb"));
 
 /// The generated messages of `doric.storage.v2`.
 #[allow(clippy::all)]

@@ -47,6 +47,10 @@ import {
 import { Environment } from '../../src/contracts/gen/doric/platform/v1/options_pb.js';
 import { file_doric_settings_v1_settings } from '../../src/contracts/gen/doric/settings/v1/settings_pb.js';
 import {
+  file_doric_storage_v2_storage,
+  StorageService,
+} from '../../src/contracts/gen/doric/storage/v2/storage_pb.js';
+import {
   file_doric_tools_v1_tools,
   ToolsService,
 } from '../../src/contracts/gen/doric/tools/v1/tools_pb.js';
@@ -265,14 +269,59 @@ describe('servedMethods', () => {
       return info;
     });
     const resolved = resolveHost({
-      sqlite: { mode: 'alive', provides: ['storage.kv/v1@1.0.0', 'storage/v2@2.0.0'] },
+      sqlite: {
+        mode: 'alive',
+        provides: ['storage.kv/v1@1.0.0', 'storage/v2@2.0.0'],
+      },
       demo: { mode: 'alive', provides: ['demo/v1@1.0.0'] },
     });
-    const paths = servedMethods(storageIndex, resolved, platform).map((info) => info.path);
+    const paths = servedMethods(storageIndex, resolved, platform).map(
+      (info) => info.path,
+    );
 
-    assert.ok(!paths.some((entry) => entry.startsWith('/doric.storage.')), paths.join(', '));
+    assert.ok(
+      !paths.some((entry) => entry.startsWith('/doric.storage.')),
+      paths.join(', '),
+    );
     assert.ok(paths.includes('/demo.v1.DemoService/Echo'));
     assert.ok(paths.includes('/demo.v1.DemoService/Watch'));
+  });
+
+  test('serves no method of storage/v2 StorageService, Import and Inspect included, over a catalog that provides storage/v2', () => {
+    const storageIndex = createCatalogIndex([
+      file_doric_storage_v2_storage,
+      demoHost,
+    ]);
+    const methods = StorageService.methods.map(({ name }) => name);
+
+    assert.ok(methods.includes('Import'), methods.join(', '));
+    assert.ok(methods.includes('Inspect'), methods.join(', '));
+
+    const storagePaths = methods.map((method) =>
+      path('doric.storage.v2.StorageService', method),
+    );
+    const platform = storagePaths.map((entry) => {
+      const info = storageIndex.method(entry);
+
+      assert.ok(info !== undefined, entry);
+
+      return info;
+    });
+    const resolved = resolveHost({
+      sqlite: {
+        mode: 'alive',
+        provides: ['storage.kv/v1@1.0.0', 'storage/v2@2.0.0'],
+      },
+      demo: { mode: 'alive', provides: ['demo/v1@1.0.0'] },
+    });
+    const paths = servedMethods(storageIndex, resolved, platform).map(
+      (info) => info.path,
+    );
+
+    for (const entry of storagePaths) {
+      assert.ok(!paths.includes(entry), entry);
+    }
+    assert.ok(paths.includes('/demo.v1.DemoService/Echo'));
   });
 });
 

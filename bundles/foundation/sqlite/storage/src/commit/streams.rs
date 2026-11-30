@@ -124,29 +124,47 @@ fn append(
                 u32::MAX
             ))
         })?;
-        let first = event.len().min(CHUNK_BYTES);
-        let mut chunk_count = 0;
-        for part in event[first..].chunks(CHUNK_BYTES) {
-            chunk_count += 1;
-            txn.put(
-                &layout::entry_chunk(bundle, stream, last, chunk_count),
-                part,
-            )?;
-        }
-        let header = StreamEntryHeader {
-            created_at: created_at.to_owned(),
-            value_size: u32::try_from(event.len()).expect("an event holds at most 3 MiB"),
-            chunk_count,
-            chunk: event[..first].to_vec(),
-        };
-        txn.put(
-            &layout::entry(bundle, stream, last),
-            &header.encode_to_vec(),
-        )?;
+        store_entry(txn, bundle, stream, last, event, created_at)?;
     }
     let stored = StreamHead {
         last_sequence: last,
     };
     txn.put(&head, &stored.encode_to_vec())?;
     Ok(())
+}
+
+/// Writes the entry `event` of `stream` at `sequence` under `bundle`'s
+/// prefix: its chunks after the first 983,040 bytes, then its header with
+/// `created_at`. It writes no head and checks no sequence.
+///
+/// # Errors
+///
+/// The errors of the transaction.
+pub(crate) fn store_entry(
+    txn: &mut dyn WriteTxn,
+    bundle: &str,
+    stream: &str,
+    sequence: u32,
+    event: &[u8],
+    created_at: &str,
+) -> Result<(), ContractError> {
+    let first = event.len().min(CHUNK_BYTES);
+    let mut chunk_count = 0;
+    for part in event[first..].chunks(CHUNK_BYTES) {
+        chunk_count += 1;
+        txn.put(
+            &layout::entry_chunk(bundle, stream, sequence, chunk_count),
+            part,
+        )?;
+    }
+    let header = StreamEntryHeader {
+        created_at: created_at.to_owned(),
+        value_size: u32::try_from(event.len()).expect("an event holds at most 3 MiB"),
+        chunk_count,
+        chunk: event[..first].to_vec(),
+    };
+    txn.put(
+        &layout::entry(bundle, stream, sequence),
+        &header.encode_to_vec(),
+    )
 }

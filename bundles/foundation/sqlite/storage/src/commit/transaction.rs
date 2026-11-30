@@ -27,14 +27,14 @@ pub(super) struct Plan {
 
 /// One index key of a put, without the bundle's prefix.
 #[derive(Debug)]
-struct IndexKey {
+pub(crate) struct IndexKey {
     key: Vec<u8>,
     index: String,
     unique: bool,
 }
 
 /// A put of a batch: its type, id and value.
-type Put<'a> = (&'a str, &'a str, &'a [u8]);
+pub(crate) type Put<'a> = (&'a str, &'a str, &'a [u8]);
 
 /// The plan of each put of `items`, in batch order, read in one transaction:
 /// each item's declaration in batch order, then, for a put, its index keys.
@@ -205,9 +205,8 @@ fn change(
     Ok(change)
 }
 
-/// Writes the put `put` with its index keys `keys`: its header, its chunks
-/// and its keys, removing the chunks and keys of its last header it no longer
-/// has; reads its last header from `txn`.
+/// Writes the put `put` with its index keys `keys` at the next revision, the
+/// stored one plus 1 ([`store_document`]).
 ///
 /// # Errors
 ///
@@ -217,12 +216,48 @@ fn change(
 fn put_one(
     txn: &mut dyn WriteTxn,
     bundle: &str,
-    (type_id, id, value): Put<'_>,
+    put: Put<'_>,
     keys: &[IndexKey],
     updated_at: &str,
 ) -> Result<(), ContractError> {
+    let (type_id, id, _) = put;
+    let old = stored_header(txn, bundle, type_id, id)?;
+    let revision = old
+        .as_ref()
+        .map_or(0, |header| header.revision)
+        .checked_add(1)
+        .ok_or_else(|| {
+            ContractError::new(
+                "internal",
+                format!(
+                    "The document \"{id}\" of \"{type_id}\" has no revision after {}.",
+                    u32::MAX
+                ),
+            )
+        })?;
+    store_document(txn, bundle, put, keys, old, revision, updated_at)
+}
+
+/// Writes the document `put` of `bundle` with `revision`, `updated_at` and the
+/// index keys `keys`: its header, its chunks and its keys, removing the
+/// chunks and keys of `old`, its stored header as the caller read it, that it
+/// no longer has. `put_one` is this with the stored revision + 1.
+///
+/// # Errors
+///
+/// `unique_conflict` (details `{type, index}`) for a unique key another
+/// document holds, checked before any write of this put; the errors of the
+/// transaction.
+pub(crate) fn store_document(
+    txn: &mut dyn WriteTxn,
+    bundle: &str,
+    (type_id, id, value): Put<'_>,
+    keys: &[IndexKey],
+    old: Option<DocumentHeader>,
+    revision: u32,
+    updated_at: &str,
+) -> Result<(), ContractError> {
     let document = layout::document(bundle, type_id, id);
-    let old: Option<DocumentHeader> = stored_header(txn, bundle, type_id, id)?;
     for key in keys.iter().filter(|key| key.unique) {
         if let Some((holder, _)) = txn.get(&layout::prefixed(bundle, &key.key))?
             && holder != id.as_bytes()
@@ -240,19 +275,6 @@ fn put_one(
             ));
         }
     }
-    let revision = old
-        .as_ref()
-        .map_or(0, |header| header.revision)
-        .checked_add(1)
-        .ok_or_else(|| {
-            ContractError::new(
-                "internal",
-                format!(
-                    "The document \"{id}\" of \"{type_id}\" has no revision after {}.",
-                    u32::MAX
-                ),
-            )
-        })?;
 
     let head = value.len().min(CHUNK_BYTES);
     let mut chunk_count = 0;
@@ -296,7 +318,7 @@ fn put_one(
 ///
 /// `unknown_type` for a type with no stored declaration; the errors of
 /// [`stored_declaration`].
-fn declared(
+pub(crate) fn declared(
     txn: &mut dyn ReadTxn,
     declarations: &mut BTreeMap<String, TypeDeclaration>,
     bundle: &str,
@@ -320,7 +342,7 @@ fn declared(
 /// `internal` for a stored schema that is missing or does not decode, or that
 /// lacks the declaration's message; the errors of [`schema::json_form`],
 /// [`schema::index_values`] and [`layout::index`].
-fn index_keys(
+pub(crate) fn index_keys(
     txn: &mut dyn ReadTxn,
     pools: &Pools,
     bundle: &str,

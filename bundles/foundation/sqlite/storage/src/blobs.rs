@@ -93,7 +93,7 @@ pub async fn put<E: KvEngine>(
 
 /// Writes the blob `bytes` of `bundle` under `hash` in `txn`, unless its
 /// header exists.
-fn write(
+pub(crate) fn write(
     txn: &mut dyn WriteTxn,
     bundle: &str,
     hash: &str,

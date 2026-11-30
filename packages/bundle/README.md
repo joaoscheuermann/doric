@@ -88,11 +88,11 @@ and `secrets.backend/v1`, the shape of the spec's "Storage until phase 4"), the
 it is a basic host contract (S75a), `sqlite`'s native manifest provides it (S75b), and it
 serves only the caller `doric` (S76)), the `storage/v2` contract of phase 4
 (`doric/storage/v2/storage.proto`, `doric.storage.v2`, `2.0.0`, with
-ten methods, `Register`, `Get`, `Query`, `Read`, `Commit`, `Health`, `PutBlob`,
-`GetBlob`, `DeleteBlob` and `Watch`; `RegisterRequest` carries a descriptor set of at most 2 MiB,
+twelve methods, `Register`, `Get`, `Query`, `Read`, `Commit`, `Health`, `PutBlob`,
+`GetBlob`, `DeleteBlob` and `Watch`, and the platform-only `Import` and `Inspect` (S87a); `RegisterRequest` carries a descriptor set of at most 2 MiB,
 `QueryPage` has `optional string next_cursor`, and the other messages are
 copied from `storage/v1`; a basic host contract since S77a1, whose `Register`
-`sqlite` serves since S77a2, `Commit` and `Get` since S77a3a, `Query` since S77a3b, `Read` and `Commit`'s stream items since S78a, `Health`, `PutBlob`, `GetBlob` and `DeleteBlob` since S78b and `Watch` since S78c, so all ten; `storage/v1`, which `core` served until
+`sqlite` serves since S77a2, `Commit` and `Get` since S77a3a, `Query` since S77a3b, `Read` and `Commit`'s stream items since S78a, `Health`, `PutBlob`, `GetBlob` and `DeleteBlob` since S78b and `Watch` since S78c, and `Import` and `Inspect` (its `document` and `entries` scopes) to the caller `doric` only since S87a; `storage/v1`, which `core` served until
 S84, was deleted in S85b), `events/v1`
 1.2.0 (`doric/events/v1/events.proto`), whose handler service
 `EventSinkService` (`Append` of `{ stream, type, row }`) the instance that

@@ -54,7 +54,8 @@ index-key encoding (`storage/src/keys.rs`) and serves `storage/v2`'s
 S77a3b), `Read` (`storage/src/streams.rs`, S78a), and `PutBlob`, `GetBlob`,
 `DeleteBlob` (`storage/src/blobs.rs`) and `Health` (`storage/src/health.rs`,
 S78b), and `Watch` (`storage/src/watch.rs`, `storage/src/main/watch.rs`,
-S78c). It keeps no cache of document headers or stream heads: S78d removed
+S78c), and, to `doric` only, `Import` and `Inspect` (`storage/src/admin.rs`,
+`storage/src/admin/`, `storage/src/main/admin.rs`, S87a). It keeps no cache of document headers or stream heads: S78d removed
 the cache of A80 (A84), and `DORIC_SQLITE_CACHE` is gone; activation reads only
 `DORIC_STORAGE_PATH`.
 Add to it no slot, route or record type of its own; what a record means belongs
@@ -105,7 +106,8 @@ to the bundle that registers its descriptors.
   `set_var`, which `forbid(unsafe_code)` with edition 2024 forbids.
 - Serve the `storage/v2` methods other than `Import`, `Inspect` and `Check`
   to bundles only: refuse the caller `doric` with `not_owner`. `Import`,
-  `Inspect` and `Check` are `doric`-only (S87–S88).
+  `Inspect` and `Check` are `doric`-only (`Import` and `Inspect` since S87a,
+  `Check` in S88).
 - Change the engine's own records only in
   `proto/doric/storage/layout/v1/layout.proto`, generated for Rust only by
   `storage/build.rs`.

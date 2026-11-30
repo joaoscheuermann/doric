@@ -12,14 +12,20 @@
 // (an append's `expectedSequence` is not the stream's `lastSequence`),
 // `unique_conflict` (a put violates a unique index), `limit_exceeded` (with
 // `details.limit`: the batch, a document, an append or a blob goes over the
-// engine's limits, or a `RegisterRequest`'s `descriptor_set` passes 2,097,152
-// bytes, `"descriptorSet"`), `unknown_type`, `invalid_index_value` (an indexed
-// field holds an object or an array), `invalid_stream` (a stream id does not
-// follow `<owner>.<family>/<key>`), `invalid_input` (a value of a type with
-// indexes does not decode with the type's schema, an empty batch, a read after
-// the stream's `lastSequence`, or a malformed cursor) and `not_owner` (a type,
-// stream or blob outside the caller's prefix, or the caller `doric`). A commit
-// that fails applies nothing.
+// engine's limits, or a `RegisterRequest`'s or an `ImportStart`'s
+// `descriptor_set` passes 2,097,152 bytes, `"descriptorSet"`), `unknown_type`,
+// `invalid_index_value` (an indexed field holds an object or an array),
+// `invalid_stream` (a stream id does not follow `<owner>.<family>/<key>`),
+// `invalid_input` (a value of a type with indexes does not decode with the
+// type's schema, an empty batch, a read after the stream's `lastSequence`, or
+// a malformed cursor) and `not_owner` (a type, stream or blob outside the
+// caller's prefix, or the caller `doric`). A commit that fails applies nothing.
+//
+// `Import` and `Inspect` serve only the caller `doric`; any other caller is
+// `not_owner`. They name the prefix in the request: an `Import`'s
+// `ImportStart.owner`, an `Inspect`'s type or stream namespace. An `Import`
+// that fails writes nothing; its errors name the failing record in
+// `details` (`type` and `id`, `stream` and `sequence`, or `hash`).
 syntax = "proto3";
 
 package doric.storage.v2;
@@ -56,6 +62,13 @@ service StorageService {
   rpc DeleteBlob(DeleteBlobRequest) returns (DeleteBlobResponse);
   // Live changes of the caller's named types and streams: one response per commit that touches them.
   rpc Watch(WatchRequest) returns (stream WatchResponse);
+  // The caller `doric` only: the migration's writes. `start` first, then one
+  // owner's records, applied in one write transaction at the end of the
+  // stream, all or none.
+  rpc Import(stream ImportRequest) returns (ImportResponse);
+  // The caller `doric` only: one scope read in one read transaction, each
+  // record as an `item` followed by its value's chunks.
+  rpc Inspect(InspectRequest) returns (stream InspectResponse);
 }
 
 // The caller's storage descriptors.
@@ -507,4 +520,233 @@ message WatchStream {
   string stream = 1;
   // The stream's last sequence after the commit; 0 when dropped.
   double last_sequence = 2;
+}
+
+// Asks one scope of the store. Exactly one scope is set.
+message InspectRequest {
+  // The scope.
+  oneof scope {
+    option (buf.validate.oneof).required = true;
+    // One document, under the prefix of its type's namespace.
+    InspectDocument document = 1;
+    // A stream's entries, under the prefix of its owner.
+    InspectEntries entries = 2;
+    // The keys under `bundle`'s prefix whose tuple starts with `tuple`
+    // (S88; until then `invalid_input`).
+    InspectTuples tuples = 3;
+    // The keys of `[start, end)` (S88; until then `invalid_input`).
+    InspectRaw raw = 4;
+  }
+}
+
+// One document, by its key.
+message InspectDocument {
+  // The storage type, `<namespace>.<name>/v<major>`; its namespace names the
+  // prefix read.
+  string type = 1;
+  // The document's id within the type.
+  string id = 2;
+}
+
+// A stream's entries after a sequence.
+message InspectEntries {
+  // The stream's id, `<owner>.<family>/<key>`; its owner names the prefix
+  // read.
+  string stream = 1;
+  // The sequence the read starts after.
+  uint32 after_sequence = 2;
+  // The most entries answered, 1 to 1000.
+  uint32 limit = 3;
+}
+
+// The keys under a bundle's prefix whose tuple starts with `tuple`.
+message InspectTuples {
+  // The bundle whose prefix is read.
+  string bundle = 1;
+  // The leading elements of the tuple; each a string, a number, a boolean or
+  // null.
+  repeated google.protobuf.Value tuple = 2;
+  // Where the read continues: the keys after this whole key; empty from the
+  // start.
+  bytes after = 3;
+  // The most keys answered, 1 to 1000.
+  uint32 limit = 4;
+}
+
+// The keys of a byte range.
+message InspectRaw {
+  // The first key of the range.
+  bytes start = 1;
+  // The key the range ends before.
+  bytes end = 2;
+  // The most keys answered, 1 to 1000.
+  uint32 limit = 3;
+}
+
+// One part of an `Inspect` read: an item, then its value's chunks.
+message InspectResponse {
+  // The part.
+  oneof part {
+    option (buf.validate.oneof).required = true;
+    // The next record.
+    InspectItem item = 1;
+    // The next bytes of the current item's value, at most 1 MiB.
+    bytes chunk = 2 [(buf.validate.field).bytes = {
+      min_len: 1
+      max_len: 1048576
+    }];
+  }
+}
+
+// One record of the store, decoded.
+message InspectItem {
+  // The whole key, prefix included.
+  bytes key = 1;
+  // The bytes before the key's first `/`, or empty.
+  string prefix = 2;
+  // The key's tuple after the prefix, decoded; empty when it does not decode.
+  repeated google.protobuf.Value tuple = 3;
+  // The record's version: the position of the commit that wrote it, a whole
+  // number.
+  double version = 4 [(buf.validate.field).cel = {
+    id: "version.integer"
+    message: "version must be a whole number"
+    expression: "this == double(int(this))"
+  }];
+  // The layout record in protobuf's JSON mapping, without `chunk`.
+  string record_json = 5;
+  // The bytes of the chunks that follow.
+  uint32 value_size = 6;
+}
+
+// One item of an `Import`. `start` comes first and once. A `document`,
+// `entry` or `blob` is followed by its value's chunks; a document item with no
+// chunk has the empty value; an entry needs at least one chunk.
+message ImportRequest {
+  // The item.
+  oneof item {
+    option (buf.validate.oneof).required = true;
+    // The call's owner and descriptors: the first item, and only the first.
+    ImportStart start = 1;
+    // A document; its value's chunks follow.
+    ImportDocument document = 2;
+    // A stream entry; its value's chunks follow.
+    ImportEntry entry = 3;
+    // A stream's `lastSequence`.
+    ImportStreamHead stream_head = 4;
+    // A stream's truncation mark; at most one per stream in a call.
+    ImportTruncation truncation = 5;
+    // A blob; its bytes' chunks follow.
+    ImportBlob blob = 6;
+    // The next bytes of the current document's, entry's or blob's value, at
+    // most 1 MiB.
+    bytes chunk = 7 [(buf.validate.field).bytes = {
+      min_len: 1
+      max_len: 1048576
+    }];
+  }
+}
+
+// The owner of a call's records, and its descriptors.
+message ImportStart {
+  // The bundle id under whose prefix every record of the call goes: matches
+  // `^[a-z][a-z0-9-]*$` and is not `doric`.
+  string owner = 1;
+  // The owner's binary `google.protobuf.FileDescriptorSet`, at most
+  // 2,097,152 bytes, registered as `Register` does, without the generation
+  // rule; empty registers nothing.
+  bytes descriptor_set = 2;
+}
+
+// A document with the revision and time the migration gives.
+message ImportDocument {
+  // The storage type, of the owner's namespace.
+  string type = 1;
+  // The document's id within the type.
+  string id = 2;
+  // The document's revision, a whole number from 1 to 4294967295.
+  double revision = 3 [(buf.validate.field).cel = {
+    id: "revision.integer"
+    message: "revision must be a whole number"
+    expression: "this == double(int(this))"
+  }];
+  // When the document was last written (ISO-8601, UTC), stored as given.
+  string updated_at = 4;
+}
+
+// A stream entry with the sequence and time the migration gives.
+message ImportEntry {
+  // The stream's id, of the owner.
+  string stream = 1;
+  // The entry's sequence, a whole number from 1, at most the stream's
+  // `lastSequence`.
+  double sequence = 2 [
+    (buf.validate.field).double.gt = 0,
+    (buf.validate.field).cel = {
+      id: "sequence.integer"
+      message: "sequence must be a whole number"
+      expression: "this == double(int(this))"
+    }
+  ];
+  // When the entry was committed (ISO-8601, UTC), stored as given.
+  string created_at = 3;
+}
+
+// A stream's counter.
+message ImportStreamHead {
+  // The stream's id, of the owner.
+  string stream = 1;
+  // The stream's `lastSequence`, a whole number from 0.
+  double last_sequence = 2 [
+    (buf.validate.field).double.gte = 0,
+    (buf.validate.field).cel = {
+      id: "last_sequence.integer"
+      message: "lastSequence must be a whole number"
+      expression: "this == double(int(this))"
+    }
+  ];
+}
+
+// A stream's truncation mark.
+message ImportTruncation {
+  // The stream's id, of the owner.
+  string stream = 1;
+  // Entries above this sequence were removed; at most `at_sequence`.
+  double after_sequence = 2 [
+    (buf.validate.field).double.gte = 0,
+    (buf.validate.field).cel = {
+      id: "after_sequence.integer"
+      message: "afterSequence must be a whole number"
+      expression: "this == double(int(this))"
+    }
+  ];
+  // The stream's `lastSequence` when the truncation committed.
+  double at_sequence = 3 [
+    (buf.validate.field).double.gte = 0,
+    (buf.validate.field).cel = {
+      id: "at_sequence.integer"
+      message: "atSequence must be a whole number"
+      expression: "this == double(int(this))"
+    }
+  ];
+}
+
+// A blob; the bytes that follow must hash to `hash`.
+message ImportBlob {
+  // The blob's hash, `sha256:<hex>`.
+  string hash = 1 [(buf.validate.field).string.pattern = "^sha256:[0-9a-f]{64}$"];
+}
+
+// What the call wrote, per kind of item.
+message ImportResponse {
+  // The `document` items.
+  uint32 documents = 1;
+  // The `entry` items.
+  uint32 entries = 2;
+  // The `stream_head` items.
+  uint32 stream_heads = 3;
+  // The `truncation` items.
+  uint32 truncations = 4;
+  // The `blob` items, those already stored included.
+  uint32 blobs = 5;
 }

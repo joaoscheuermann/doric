@@ -3,7 +3,7 @@
 //! ([`Batch`]), then applied all or none ([`apply`]), stream items after the
 //! documents ([`streams`]).
 
-mod streams;
+pub(crate) mod streams;
 pub(crate) mod transaction;
 
 use std::{

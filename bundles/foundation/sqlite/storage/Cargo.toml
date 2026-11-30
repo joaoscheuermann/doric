@@ -3,7 +3,7 @@ name = "doric-storage"
 version = "0.0.0"
 edition.workspace = true
 publish = false
-description = "The engine bundle `sqlite`: `storage.kv/v1` over one SQLite file, and `storage/v2` (`Register`, `Commit`, `Get`, `Query`, `Read`, `PutBlob`, `GetBlob`, `DeleteBlob` and `Health`) with its layout library."
+description = "The engine bundle `sqlite`: `storage.kv/v1` over one SQLite file, and `storage/v2` (`Register`, `Commit`, `Get`, `Query`, `Read`, `PutBlob`, `GetBlob`, `DeleteBlob`, `Health`, `Import` and `Inspect`) with its layout library."
 
 [[bin]]
 name = "doric-sqlite"
@@ -23,6 +23,7 @@ tokio.workspace = true
 tokio-stream.workspace = true
 
 [build-dependencies]
+prost.workspace = true
 protox.workspace = true
 tonic-prost-build.workspace = true
 

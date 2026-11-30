@@ -10,7 +10,7 @@ SQLite file, through `rusqlite` 0.43.0 with SQLite bundled, and only to the
 caller `doric`, the platform. It holds all of storage (A79): the engine
 `doric-sqlite` reads no value, and `doric-storage` decodes values with each
 bundle's descriptors (`storage/src/schema.rs`), owns the index-key encoding
-(`storage/src/keys.rs`) and serves `storage/v2`'s `Register` (S77a2), `Commit` and `Get` (S77a3a), `Query` (S77a3b), `Read` and `Commit`'s stream items (S78a), and `PutBlob`, `GetBlob`, `DeleteBlob` and `Health` (S78b), and `Watch` (S78c). Every write reads document headers and stream heads from SQLite inside the writer's transaction; the cache of A80, which `DORIC_SQLITE_CACHE` turned on or off, was removed by S78d (A84), and `DORIC_SQLITE_CACHE` is no longer read. It is section
+(`storage/src/keys.rs`) and serves `storage/v2`'s `Register` (S77a2), `Commit` and `Get` (S77a3a), `Query` (S77a3b), `Read` and `Commit`'s stream items (S78a), and `PutBlob`, `GetBlob`, `DeleteBlob` and `Health` (S78b), and `Watch` (S78c), and, to the caller `doric` only, `Import` and `Inspect` (S87a). Every write reads document headers and stream heads from SQLite inside the writer's transaction; the cache of A80, which `DORIC_SQLITE_CACHE` turned on or off, was removed by S78d (A84), and `DORIC_SQLITE_CACHE` is no longer read. It is section
 17, "The engine", of
 [`docs/designs/grpc-processes.md`](../../../docs/designs/grpc-processes.md);
 see [`docs/features/bundle-processes.md`](../../../docs/features/bundle-processes.md),
@@ -27,10 +27,13 @@ see [`docs/features/bundle-processes.md`](../../../docs/features/bundle-processe
   builders `document`, `chunk`, `index` and `prefixed`), `register`, `commit`
   (`Batch`, `Items`, `apply`, `Clock`), `documents` (`check`, `get`), `query`
   (`LIMIT`, `Plan`, `check`, `page`), `streams` (`check`, `checked`, `read`),
-  `blobs`, `health` and `watch`, and the helper `bundle`;
+  `blobs`, `health`, `watch` and `admin` (`Import` and `Inspect`), the
+  constant `DESCRIPTORS` (the layout's descriptor set, embedded by `build.rs`),
+  and the helper `bundle`;
   [`storage/src/main.rs`](storage/src/main.rs) serves
   `/doric.storage.v2.StorageService/Register`, `/Commit`, `/Get`, `/Query`,
-  `/Read`, `/PutBlob`, `/GetBlob`, `/DeleteBlob`, `/Health` and `/Watch`, each
+  `/Read`, `/PutBlob`, `/GetBlob`, `/DeleteBlob`, `/Health`, `/Watch`, `/Import`
+  and `/Inspect`, each
   `unavailable` before activation once the caller and the request pass their
   checks; `storage/src/main/reads.rs` holds `stream_read`, `ANSWERS` and
   `query_documents`, `storage/src/blobs.rs` the blobs and
@@ -91,6 +94,17 @@ the one it opened.
   (`ANSWERS`), and `query_documents`, which serves `Query`.
 - [`storage/src/main/watch.rs`](storage/src/main/watch.rs): the `Watch`
   handler.
+- [`storage/src/main/admin.rs`](storage/src/main/admin.rs): the `Import` and
+  `Inspect` handlers, which refuse any caller but `doric` with `not_owner`
+  (S87a).
+- [`storage/src/admin.rs`](storage/src/admin.rs): the admin module, the
+  platform's own methods of `storage/v2`;
+  [`admin/import.rs`](storage/src/admin/import.rs) checks each `Import` item as
+  it arrives and the call at its end, and
+  [`admin/import/write.rs`](storage/src/admin/import/write.rs) writes the call in
+  one write transaction; [`admin/inspect.rs`](storage/src/admin/inspect.rs)
+  reads one `Inspect` scope in one read transaction; the tests are in
+  `admin/tests.rs` and `admin/tests/{indexes,inspect,records,refusals,schemas}.rs`.
 - [`storage/src/kv.rs`](storage/src/kv.rs): the three handlers. Each refuses
   any caller but `doric` with `not_owner`, message
   `storage.kv/v1 serves only the platform.` and no details, before any limit,
@@ -170,7 +184,10 @@ the one it opened.
   `documents_set_with_title`.
 - [`storage/build.rs`](storage/build.rs): generates the messages of
   `storage/v2` and `layout.proto` with services cleared, keeping the
-  `google/protobuf/*` files prost-build needs for `google.protobuf.Value`.
+  `google/protobuf/*` files prost-build needs for `google.protobuf.Value`, and
+  writes `$OUT_DIR/descriptors.binpb`, the `FileDescriptorSet` of `layout.proto`
+  alone (with `prost` as a build-dependency), which `src/lib.rs` embeds as
+  `DESCRIPTORS` for `Inspect`'s `record_json`.
 - [`engine/src/access.rs`](engine/src/access.rs): guarantee 8, isolation: a
   caller names only keys under its own prefix, the UTF-8 bytes of
   `<bundleId>/`; `doric` passes any key.
@@ -441,6 +458,45 @@ Each checks the caller first: `doric` is `not_owner`
   falls behind by 1,024 responses (`BUFFER`) gets the responses it holds, then
   `unavailable` with the message `Watch fell behind.`
 
+### `storage/v2` `Import` and `Inspect`
+
+Only the caller `doric` reaches them; any other caller is `not_owner`, with
+`Only the platform calls storage/v2's Import, Inspect and Check.` (`Check` comes
+in S88).
+
+- `Import` (`admin/import.rs`, `admin/import/write.rs`): its first item is
+  `ImportStart { owner, descriptorSet }`, registered as `Register` does without
+  the generation rule; the items after it write that owner's documents (with
+  their revision and `updatedAt`), entries (with their sequence and
+  `createdAt`), stream heads, truncation marks and blobs, timestamps stored as
+  given, in one write transaction of at most 10,000 items and 67,108,864 bytes.
+  As each item arrives: an item with no case, a first item that is not `start`
+  or a second `start`, a bad `owner`, `register::prepare_import`'s
+  descriptor-set errors (`limit_exceeded` `descriptorSet`, `invalid_input`,
+  `not_owner`), a bad stream (`invalid_stream`), an entry with no chunk when
+  the next item arrives, a chunk that follows nothing, a chunk of 0
+  bytes or over 1 MiB, a bad revision or sequence, a second truncation mark of
+  one stream in the call, a malformed blob hash (`invalid_input`), a key of
+  another namespace (`not_owner`), then the size limits (`limit_exceeded`
+  `document`, `append`, `blob`, `batch`). At the end: a call with no item, an
+  entry with no chunk (a document with no chunk is imported with the empty
+  value, as `Commit`'s put stores it), a blob whose bytes do not hash to its key
+  (`invalid_input`). In the transaction: first
+  `register::write`'s errors (`unique_conflict`, `limit_exceeded` `rebuild`),
+  before any record; then, in item order: `unknown_type`, the
+  index-key errors, `unique_conflict`, and an entry past its stream's
+  `lastSequence` (`invalid_input`), so a call's `stream_head` precedes its
+  entries. Every error of one item carries its key in `details`: `type` and
+  `id`, `stream` and `sequence`, `stream` for a head or a mark, `hash` for a
+  blob. It publishes no `Watch` change.
+- `Inspect` (`admin/inspect.rs`): the `document` and `entries` scopes, in one
+  read transaction; `tuples` and `raw` answer `invalid_input`
+  (`Inspect's tuples and raw scopes come with the inspection tool.`) until S88;
+  a scope of the namespace `doric` is `invalid_input`; `limit` is 1 to 1,000.
+  Each item holds the key, its prefix, its tuple, its version and the header in
+  `record_json`, then the value in chunks of at most 1 MiB; an entry the stream
+  does not hold, truncated or past its head, has no item and no error.
+
 ## Limits
 
 | Limit         | Value            | Of                                                              |
@@ -601,4 +657,7 @@ the binary `doric-sqlite` and the library `doric_sqlite`.
   heads removed (A84); every write reads them inside the writer's transaction,
   and `DORIC_SQLITE_CACHE` is no longer read.
 - S84: `sqlite` in the composition.
-- S88: read-only mode, with the inspection tool; the spec records the deferral.
+- S87a (done, not yet committed): `storage/v2`'s `Import` and `Inspect`
+  (`document` and `entries`), for the migration's `copy`.
+- S88: read-only mode, with the inspection tool, `Check` and `Inspect`'s
+  `tuples` and `raw` scopes; the spec records the deferral.

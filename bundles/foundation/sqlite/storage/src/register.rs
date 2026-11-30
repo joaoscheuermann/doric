@@ -88,6 +88,29 @@ pub struct Registration {
 /// errors of `pool` and `declarations`.
 pub fn prepare(caller: &Caller, descriptor_set: Vec<u8>) -> Result<Registration, ContractError> {
     let bundle = crate::bundle(caller)?;
+    prepared(bundle, caller.generation, descriptor_set)
+}
+
+/// [`prepare`] for the bundle `owner` without the caller check, at
+/// generation 0: [`schema::pool`](crate::schema::pool) and
+/// [`schema::declarations`](crate::schema::declarations) with `owner`, and the
+/// SHA-256 of the bytes. Pure. The caller checks `owner` first.
+///
+/// # Errors
+///
+/// `limit_exceeded` (`details.limit` `"descriptorSet"`) above
+/// [`DESCRIPTOR_SET_BYTES`](crate::schema::DESCRIPTOR_SET_BYTES) bytes; the
+/// other errors of `pool` and `declarations` (`invalid_input`, `not_owner`).
+pub fn prepare_import(owner: &str, descriptor_set: Vec<u8>) -> Result<Registration, ContractError> {
+    prepared(owner, 0, descriptor_set)
+}
+
+/// The registration of `descriptor_set` for `bundle` at `generation`.
+fn prepared(
+    bundle: &str,
+    generation: u32,
+    descriptor_set: Vec<u8>,
+) -> Result<Registration, ContractError> {
     let pool = schema::pool(&descriptor_set)?;
     let mut types = schema::declarations(&pool, bundle)?;
     let hash = doric_sqlite::hex(&<sha2::Sha256 as sha2::Digest>::digest(&descriptor_set));
@@ -95,8 +118,8 @@ pub fn prepare(caller: &Caller, descriptor_set: Vec<u8>) -> Result<Registration,
         declaration.schema.clone_from(&hash);
     }
     Ok(Registration {
-        bundle: caller.bundle_id.clone(),
-        generation: caller.generation,
+        bundle: bundle.to_owned(),
+        generation,
         hash,
         set: descriptor_set,
         pool,
@@ -221,7 +244,7 @@ fn is_stored(txn: &mut dyn ReadTxn, registration: &Registration) -> Result<bool,
 /// # Errors
 ///
 /// The errors of [`backfill::rebuild`]; the errors of the transaction.
-fn write(
+pub(crate) fn write(
     txn: &mut dyn WriteTxn,
     registration: &Registration,
 ) -> Result<Vec<Rebuilt>, ContractError> {

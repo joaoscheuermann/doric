@@ -2,7 +2,7 @@
 
 - Status: `accepted` (phases 0–3 built; phase 3 closed by the owner's decision
   A75 with T8, AC3.6 and the host and desktop end-to-end tests on `postgres`
-  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S86 built (S86 not yet
+  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S87a built (S87a not yet
   committed), the host booting on `sqlite` since S84, see "Phase 4"; phases
   5–8 to come)
 
@@ -497,7 +497,24 @@ at the limit answers `backfillWithin5s: true` and `commitOver5s: false`, with no
 `rebuildLimit`, so the limit is confirmed by measurement.
 The owner made these sandbox release numbers binding, since the sandbox cannot
 produce the CI's numbers (PF5), and AC4.25 closes on them for (a) and (b), the
-confirming run closing (a); (c) comes with S87. No T4 row names S77c: it is AC4.25's measurement (PF4).
+confirming run closing (a); S87a closes (c), below. No T4 row names S77c: it is AC4.25's measurement (PF4).
+
+Slice S87a measured (c), one `Import` by the caller `doric` of 10,000 `Note`
+documents whose values total 67,108,864 bytes, with `start`'s descriptor set
+registered in the same transaction, three runs judged by the slowest, beside
+(b) and (a), on the same machine and release build with Node 22.23.5, from the
+working tree after `631e9c58` (S87a uncommitted). `rk27.ts` prints one `rk27.c`
+line per run.
+
+| Case      | What                                             | Runs                      | Result                    |
+| --------- | ------------------------------------------------ | ------------------------- | ------------------------- |
+| (c), S87a | one `Import` of 10,000 `Note` documents, 64 MiB  | 2,256, 2,160 and 2,178 ms | max 2,256 ms, under 5,000 |
+| (b), S87a | one `Commit` of the same size                    | 2,759, 2,434 and 2,394 ms | max 2,759 ms, under 5,000 |
+| (a), S87a | the backfill of 100,000 `Note`s for `byTagTitle` | 4,197 ms                  | within 5,000 ms           |
+
+All three stay under 5,000 ms, so AC4.25 holds for (a), (b) and (c); that run's
+`rk27.rule` line printed `backfillWithin5s: true`, `commitOver5s: false` and
+`importOver5s: false`.
 
 ### Phase 4: latency baseline (RK22)
 
@@ -2362,6 +2379,22 @@ event envelope is recognized by its descriptor's shape (a scalar `type` and a
 `PendingPrompts { prompts }`, and its dropped keys are reported in the 1.x
 shape, `pending[].…` (Q9).
 
+Slice S87a (spec version 6.84; S86 committed in `631e9c58`, S87a not yet
+committed) builds the engine's side of the copy: `storage/v2`'s `Import` and
+`Inspect` in `doric-storage`'s `admin` module, served to the caller `doric`
+only (`not_owner` for any other). `Import` writes one owner's documents,
+entries, stream heads, truncation marks and blobs with the values given, in one
+write transaction, registering `ImportStart`'s descriptor set first; each
+item's error carries its key in `details` (`type` and `id`, `stream` and
+`sequence`, `stream`, or `hash`); a chunk holds 1 to 1 MiB, a document with no chunk
+has the empty value and an entry needs one, timestamps are stored as given and a call holds one truncation mark
+per stream. `Inspect` answers the `document` and `entries` scopes; `tuples` and
+`raw` are `invalid_input` until S88, as is a scope of `doric`, and a read past a
+stream's head answers nothing. `build.rs` writes the layout's descriptors for
+`record_json`. S87 is split into S87a, S87b (the conversion's limits) and S87c
+(`copy`); `Check` and T4.10's `check` cases move to S88. RK27 (c) closes
+AC4.25, see "Phase 4: write stalls".
+
 ## Evolution
 
 - 2026-11-22: phase 0 of
@@ -3787,3 +3820,10 @@ sandbox pool` then `Sandbox pool configured` with the `logSandboxPool`
   limits until S87, the new `migrate/source.ts`, event types with no message
   kept whole, `rolled_back_at` null required for an applied migration, the 1.x
   `pending` array read as `PendingPrompts`.
+- 2026-11-30: phase 4, slice S87a, of
+  [the spec](../designs/grpc-processes.md) (version 6.84), not yet committed;
+  S86 committed in `631e9c58`. S87a adds `storage/v2`'s `Import` and `Inspect`
+  (`document` and `entries` scopes) to `sqlite`, and RK27's measurement (c):
+  one `Import` of 10,000 documents and 64 MiB in at most 2,256 ms, closing
+  AC4.25. Decisions: S87 split into S87a–S87c; `Check` and `tuples`/`raw` to
+  S88; one truncation mark per stream per call; item keys in error details.

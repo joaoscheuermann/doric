@@ -447,13 +447,16 @@ codec.
 [`tests/bench/rk27.ts`](tests/bench/rk27.ts) is a script, not a test: it
 measures RK27's write stalls over
 `openTestEngineAt(testEngineBinary('release'))`, (b) three `Commit`s of 10,000
-`Note` puts and 67,108,864 value bytes, then (a) a `Register` that adds the
+`Note` puts and 67,108,864 value bytes, then (c) three `Import`s by the caller
+`doric` of the same 10,000 documents, `start`'s descriptor set registered in
+the same transaction (S87a), then (a) a `Register` that adds the
 non-unique `byTagTitle[tag, title]` over 100,000 `Note`s of 1,024 bytes,
 written in 10 commits of 10,000: exactly the engine's `rebuild` limit
 (`REBUILD_DOCUMENTS`), so a change to that limit must change the literal
 `backfillDocuments`. It prints JSON lines: `rk27.environment`; `rk27.b`, one
-line per run, three in all; `rk27.a`; and `rk27.rule`, with `backfillWithin5s`,
-`rebuildLimit` (only when (a) takes over 5,000 ms) and `commitOver5s`. It
+line per run, three in all; `rk27.c`, likewise; `rk27.a`; and `rk27.rule`, with `backfillWithin5s`,
+`rebuildLimit` (only when (a) takes over 5,000 ms), `commitOver5s` and
+`importOver5s`. It
 exits 1 only on an error; without the release binary it says
 to run `npx nx run sqlite:compile:production`. Its results are in
 [the feature doc](../../docs/features/bundle-processes.md), "Phase 4: write
