@@ -16,7 +16,8 @@
 // that variable is unset.
 
 import assert from 'node:assert/strict';
-import { readdir } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test, { describe } from 'node:test';
 
 import { fromBinary } from '@bufbuild/protobuf';
@@ -47,6 +48,7 @@ import {
   dump,
   hex,
   hostBundles,
+  hostRoot,
   keysOf,
   legacyFixture,
   linesOf,
@@ -578,6 +580,33 @@ describe('storage-migrate.mjs check-source', () => {
         `the cut lines follow the dropped lines; ${run.stdout}`,
       );
       assert.equal(lines.at(-1), everyRowConverts);
+    },
+  );
+
+  test(
+    "S6: the chain loaded with T4.12's seed-v1.sql gives the seeded fixture's report",
+    needsDatabase,
+    async (t) => {
+      const loaded = await legacyFixture(t);
+
+      await loaded.migrate(
+        await readFile(
+          join(hostRoot, 'tests/fixtures/postgres-v1/seed-v1.sql'),
+          'utf8',
+        ),
+      );
+
+      const seeded = await seededFixture(t);
+      const fromSeed = await checkSource(['--source', loaded.url]);
+      const fromFixture = await checkSource(['--source', seeded.url]);
+
+      assert.equal(fromFixture.code, 0, fromFixture.output);
+      assert.equal(fromSeed.code, 0, fromSeed.output);
+      assert.equal(
+        fromSeed.stdout,
+        fromFixture.stdout,
+        'seed-v1.sql seeds the rows of persisted-v1.ts; regenerate it (its header) when they differ',
+      );
     },
   );
 });

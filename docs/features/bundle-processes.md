@@ -2,8 +2,8 @@
 
 - Status: `accepted` (phases 0–3 built; phase 3 closed by the owner's decision
   A75 with T8, AC3.6 and the host and desktop end-to-end tests on `postgres`
-  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S88b built (S88a committed in
-  `81efc346`, S88b, the inspection tool, not yet committed), the host booting on `sqlite` since S84, see "Phase 4"; phases
+  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S89 built (S88b committed in
+  `63b47a1f`, S89, the upgrade path, not yet committed), the host booting on `sqlite` since S84, see "Phase 4"; phases
   5–8 to come)
 
 ## Problem
@@ -2478,7 +2478,7 @@ writable directory for `-shm` (a read-only volume is untested),
 and `Check` or a large `raw` read holds one snapshot, so the host's WAL grows
 meanwhile.
 
-Slice S88b (spec version 6.88, not yet committed) adds the inspection tool
+Slice S88b (spec version 6.88, committed in `63b47a1f`) adds the inspection tool
 `storage-inspect.mjs` (`app/backend/doric-host/src/storage/inspect/`, built by
 `build-storage-scripts` beside `storage-migrate.mjs`) and `Check` at the end of
 `copy`'s step 10. The tool always starts the `sqlite` engine read-only, so it
@@ -2499,6 +2499,20 @@ computed in four places; a shared helper is a later refactor. Tests:
 `tests/storage/inspect.test.ts` (no database; its redaction case uses the
 `secrets/v1` descriptors, since no stored type has a secret field) and Y13–Y14
 of `copy.test.ts` (PostgreSQL).
+
+Slice S89 (spec version 6.89, not yet committed) adds the upgrade path. The
+overlay `app/backend/doric-host/compose.postgres-v1.yaml` brings 1.x's
+`postgres` back on its volume for the upgrade only and gives `migrate`
+`DORIC_V1_DATABASE_URL`, after `postgres` is healthy; `compose.yaml`'s
+`migrate` passes 1.x's two variables through, empty when unset, so `init`
+refuses an uncopied 1.x deployment; `.env.example` and the root
+`.example.env` no longer hold 1.x's variables. The host README's
+[Upgrading from 1.x](../../app/backend/doric-host/README.md#upgrading-from-1x)
+gives the steps and the rollback. T4.12
+(`tests/compose/upgrade.test.mjs`, target `doric-host:test-compose`) runs
+those steps with Docker Compose, only in CI's job `compose-upgrade`; case S6
+of `tests/storage/migrate.test.ts` checks its seed,
+`tests/fixtures/postgres-v1/seed-v1.sql`, against the seeded fixture.
 
 ## Evolution
 
@@ -3970,3 +3984,16 @@ sandbox pool` then `Sandbox pool configured` with the `logSandboxPool`
   `readItems`, `decodeValue` and `redact` (taking the registry) in
   `render.ts`; `Schemas` caches `storedMessages` per registry; `null` for a
   missing `revision` or `updatedAt`.
+- 2026-11-30: phase 4, slice S89, of
+  [the spec](../designs/grpc-processes.md) (version 6.89), not yet committed;
+  S88b committed in `63b47a1f`. S89 adds `compose.postgres-v1.yaml`, the
+  pass-through of 1.x's variables to `migrate`, the host README's
+  "Upgrading from 1.x" with "Rolling back", and T4.12 with
+  `doric-host:test-compose` and CI's `compose-upgrade`. Decisions: 1.x's and
+  2.0.0's `migrate` share an image name, so the 2.0.0 images are built
+  before `run` and T4.12 ends with `--rmi local` (Q5); the seed is
+  edited to load into `public` and starts with a `TRUNCATE` of every table
+  but `_prisma_migrations` (Q6), and S6 guards it (Q7); 1.x has no release
+  tag, so step 1 names the last `main` before 2.0.0, and a deployment
+  started with `npm run doric:docker:build` adds `-p doric` (Q12); T4.12 runs
+  only in CI (Q13).

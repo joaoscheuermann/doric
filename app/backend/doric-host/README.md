@@ -35,6 +35,7 @@ with the [main README](../../../README.md).
 - [REST API](#rest-api)
 - [Socket.IO](#socketio)
 - [Docker deployment details](#docker-deployment-details)
+- [Upgrading from 1.x](#upgrading-from-1x)
 - [Provider kinds](#provider-kinds)
 - [Persistence and security](#persistence-and-security)
 - [Storage protection](#storage-protection)
@@ -82,8 +83,8 @@ described in the feature doc
 
 ### With Docker Compose
 
-[`compose.yaml`](compose.yaml) runs the host with PostgreSQL. The deploy
-credentials, the PostgreSQL password included, live only in
+[`compose.yaml`](compose.yaml) runs the host on the `sqlite` store in the
+volume `doric-data`. The credential key, the only secret, lives only in
 `app/backend/doric-host/.env`: copy [`.env.example`](.env.example) there and
 fill in its empty values. The root [`.gitignore`](../../../.gitignore) ignores
 that file, so it is never committed. Compose reads it only to fill in the
@@ -100,11 +101,6 @@ image built while the file exists contains it.
 
 `.env.example` holds these entries:
 
-- `DORIC_POSTGRES_USER=doric`: the PostgreSQL role Compose creates and the
-  host connects as.
-- `DORIC_POSTGRES_DB=doric`: the database Compose creates.
-- `DORIC_POSTGRES_PASSWORD`, empty: the role's password, for instance from
-  `openssl rand -hex 24`.
 - `DORIC_CREDENTIAL_KEY`, empty: the key that encrypts stored credential
   secrets, from `openssl rand -base64 32`; keep it across restarts.
 - `DORIC_SANDBOX_DOCKER_SOCKET=true`: shares the host's Docker socket with
@@ -189,7 +185,7 @@ dist/storage-migrate.mjs init` writes a fresh identity and layout marker into
   (`DORIC_BUNDLES_PATH`, or `bundles/` beside the script). It exits 0 when the
   marker is already there or once it wrote it, and 2, writing nothing, when the
   store holds keys without a marker or a 1.x database is configured (see
-  "Upgrading from 1.x", S89); it never clears a store. `copy` also writes the
+  [Upgrading from 1.x](#upgrading-from-1x)); it never clears a store. `copy` also writes the
   layout marker and the identity, from a 1.x database
   ([Copying a 1.x database](#copying-a-1x-database)). A host started on a
   store without the marker logs `Bundle recovery mode` with the reason
@@ -388,10 +384,10 @@ and each pool tries to create a sandbox at most 3 times
 (`maxCreateAttempts`) before it fails the waiting acquisitions
 ([`sandpool.ts`](../../../packages/sandpool/src/lib/sandpool.ts)).
 
-Compose also reads `DORIC_POSTGRES_USER`, `DORIC_POSTGRES_PASSWORD`,
-`DORIC_POSTGRES_DB` and `DORIC_POSTGRES_PORT` (default `5432`) from the
-environment file to start PostgreSQL and build `DORIC_DATABASE_URL`
-([`compose.yaml`](compose.yaml)).
+Compose passes `migrate` two variables of a 1.x environment file, empty when
+unset, so that `init` refuses a 1.x deployment that has not been copied
+([`compose.yaml`](compose.yaml),
+[Upgrading from 1.x](#upgrading-from-1x)).
 
 ## How the host is built
 
@@ -2341,7 +2337,7 @@ filesystem
 
 ### Copying a 1.x database
 
-`node dist/storage-migrate.mjs copy [--source <URL>] [--replace]`, built beside `init` and `check-source`, copies a 1.x PostgreSQL database into the store at `DORIC_STORAGE_PATH`. It starts the staged `sqlite` engine as the caller `doric` and reads the 1.x database as `check-source` does, read-only, so the 1.x tables are never written. The URL is `--source`, or else `DORIC_V1_DATABASE_URL`, and is never printed; with neither, or an empty one, it exits 1 with `No 1.x database: pass --source <URL> or set DORIC_V1_DATABASE_URL.` before the store is opened. Bad arguments print `usage: node storage-migrate.mjs copy [--source <URL>] [--replace]` and exit 1; an unset or empty `DORIC_STORAGE_PATH` exits 1 with `DORIC_STORAGE_PATH is not set.` The staged bundles are `DORIC_BUNDLES_PATH`, or else `bundles/` beside the script. The step-by-step upgrade with Compose, "Upgrading from 1.x", comes with a later slice (S89).
+`node dist/storage-migrate.mjs copy [--source <URL>] [--replace]`, built beside `init` and `check-source`, copies a 1.x PostgreSQL database into the store at `DORIC_STORAGE_PATH`. It starts the staged `sqlite` engine as the caller `doric` and reads the 1.x database as `check-source` does, read-only, so the 1.x tables are never written. The URL is `--source`, or else `DORIC_V1_DATABASE_URL`, and is never printed; with neither, or an empty one, it exits 1 with `No 1.x database: pass --source <URL> or set DORIC_V1_DATABASE_URL.` before the store is opened. Bad arguments print `usage: node storage-migrate.mjs copy [--source <URL>] [--replace]` and exit 1; an unset or empty `DORIC_STORAGE_PATH` exits 1 with `DORIC_STORAGE_PATH is not set.` The staged bundles are `DORIC_BUNDLES_PATH`, or else `bundles/` beside the script. The step-by-step upgrade with Compose is [Upgrading from 1.x](#upgrading-from-1x).
 
 In order, it:
 
@@ -2464,6 +2460,124 @@ Two traps break the image build or the deployed catalog:
   `Missing: <package> from lock file`; regenerate it with
   `npx npm@11 install --package-lock-only`.
 
+## Upgrading from 1.x
+
+Version 2.0.0 stores its data in a SQLite file in the volume `doric-data`, not
+in PostgreSQL. A 1.x deployment is copied once, before the first start of
+2.0.0, with `storage-migrate.mjs` ([Checking a 1.x database](#checking-a-1x-database),
+[Copying a 1.x database](#copying-a-1x-database)); the copy only reads the 1.x
+tables. Run every command from `app/backend/doric-host`, where Compose reads
+`.env` on its own and names the project `doric-sandbox`, the name 1.x used, so
+1.x's volume `doric-sandbox_postgres-data` is found again.
+
+1. On 1.x: update to the last 1.x release (the last `main` before 2.0.0; 1.x
+   has no release tag) and start it once, so its `prisma migrate deploy`
+   brings the database to the last 1.x schema; then `docker compose down`
+   (without `-v`, which would delete the volumes). On a database short of the
+   last 1.x migration, `copy` refuses with exit 2 and
+   `Upgrade to the last 1.x release first.`; `check-source` refuses it the
+   same way.
+2. Check out 2.0.0 and keep `.env`. Build the 2.0.0 images first with
+   `docker compose --profile docker build`: `run` builds only a missing image,
+   and 1.x's `migrate` image has the same name and holds no
+   `storage-migrate.mjs`. Run
+   `docker compose -f compose.yaml -f compose.postgres-v1.yaml run --rm migrate node app/backend/doric-host/dist/storage-migrate.mjs check-source`
+   and read the report. A `firecracker` deployment uses
+   `--profile firecracker` in place of `--profile docker`, here and in step 4.
+3. Run the same with `copy`. The overlay
+   [`compose.postgres-v1.yaml`](compose.postgres-v1.yaml) starts 1.x's
+   `postgres` on its volume and gives `migrate` the variable
+   `DORIC_V1_DATABASE_URL`.
+4. Run `docker compose -f compose.yaml -f compose.postgres-v1.yaml stop postgres`,
+   then start 2.0.0 as usual (`docker compose --profile docker up -d`); `init`
+   finds the marker.
+5. Optionally, `docker compose run --rm migrate node app/backend/doric-host/dist/storage-inspect.mjs check`
+   ([Inspecting a store](#inspecting-a-store)).
+
+The overlay declares 1.x's `postgres` service as 1.x's `compose.yaml` did (the
+image digest, `DORIC_POSTGRES_USER`, `DORIC_POSTGRES_PASSWORD` and
+`DORIC_POSTGRES_DB` from `.env`, the health check and the volume
+`postgres-data`), without the published port, and adds to `migrate`
+`DORIC_V1_DATABASE_URL`, built from the same three values, and a wait for
+`postgres` to be healthy. `migrate` keeps its command, `DORIC_STORAGE_PATH`
+and the `doric-data` mount. Use the overlay only for the upgrade.
+
+**`.env`.** [`compose.yaml`](compose.yaml) passes `DORIC_POSTGRES_USER` and
+`DORIC_DATABASE_URL` to `migrate`, empty when unset. While either is set and
+not empty and the store is empty, `init` exits 2 with
+`A 1.x database is configured: copy it first …`, so 2.0.0 never starts empty
+beside an uncopied 1.x database. To start empty instead, remove the
+`DORIC_POSTGRES_*` entries and `DORIC_DATABASE_URL` from `.env`. That start
+writes a layout marker that records no 1.x database, so a later plain `copy`
+exits 2 with `The 1.x database changed after the migration …`, and
+`copy --replace` discards everything 2.0.0 wrote before copying 1.x.
+
+**Project names.** Run every command with the project name 1.x used. If you
+started 1.x with `npm run doric:docker:build`, which uses `-p doric`
+([`package.json`](../../../package.json)), add `-p doric` after
+`docker compose` in every command above and below; your volume is
+`doric_postgres-data`.
+
+**A database elsewhere.** A 1.x database on another server is copied without
+the overlay: `docker compose run --rm migrate node app/backend/doric-host/dist/storage-migrate.mjs copy --source <URL>`,
+or natively
+`node app/backend/doric-host/dist/storage-migrate.mjs copy --source <URL>`
+with `DORIC_STORAGE_PATH` set. `check-source` takes `--source` the same way.
+
+**A native (macOS) deployment.** 1.x's native host used the Compose
+`postgres`, published on `127.0.0.1:5432` (`DORIC_POSTGRES_PORT`); the overlay
+publishes no port. From the 1.x checkout, start that database with
+`docker compose up -d postgres` in `app/backend/doric-host`. Then, from the
+2.0.0 checkout's root, with the native section's variables loaded, build the
+host and copy natively:
+
+```sh
+npx nx build doric-host
+node app/backend/doric-host/dist/storage-migrate.mjs copy --source "postgresql://$DORIC_POSTGRES_USER:$DORIC_POSTGRES_PASSWORD@127.0.0.1:5432/$DORIC_POSTGRES_DB"
+```
+
+`DORIC_STORAGE_PATH` must name the store's existing directory. Stop the 1.x
+database afterwards with `docker compose stop postgres` from the 1.x checkout.
+
+**Exit 2.** `copy` exits 2, writing nothing, when a host uses the store (stop
+it first), when the 1.x database is short of the last 1.x migration (step 1),
+when the store holds data but no layout marker
+(`The store holds data but no layout marker; nothing was written.`), and when
+the 1.x database changed after a copy, or after 2.0.0 started empty (see
+`.env`): then `copy --replace` discards what 2.0.0 wrote and copies 1.x again.
+
+**The stopped `postgres`.** Later `up` calls without the overlay warn about
+the stopped `postgres` container as an orphan.
+`docker compose -f compose.yaml -f compose.postgres-v1.yaml rm postgres`
+removes the container, not its volume.
+
+### Rolling back
+
+2.0.0 cannot be undone in place: 1.x cannot read the `sqlite` store, and the
+desktop and the host must have the same major version. The copy left the 1.x
+tables as they were at the upgrade. To roll back:
+
+1. Stop 2.0.0 with `docker compose down`, without `-v`.
+2. Check out the last 1.x release (the last `main` before 2.0.0). 1.x and
+   2.0.0 share local image names, so build the 1.x images first with
+   `docker compose --profile docker build` (`--profile firecracker` for a
+   `firecracker` deployment), then start it as before: its `compose.yaml` runs
+   `postgres` on the unchanged volume `postgres-data`. Install the 1.x desktop
+   on each machine.
+
+Everything written on 2.0.0 is lost: Threads, events, settings and
+credentials changed since the upgrade. The desktop needs no step; views
+changed on 2.0.0 are not kept. The volume `doric-data` is left;
+`docker volume rm doric-sandbox_doric-data` (`doric_doric-data` under
+`-p doric`) removes it.
+
+To upgrade again after 1.x has written, run `copy --replace`: without it
+`copy` exits 2, since the 1.x database changed after the migration.
+
+Once a rollback is no longer wanted, remove the 1.x data with
+`docker volume rm doric-sandbox_postgres-data` (`doric_postgres-data` under
+`-p doric`), or drop the database on its other server.
+
 ## Provider kinds
 
 The provider kinds are the ones the provider bundles of the default
@@ -2517,7 +2631,7 @@ the marker stops the host with `storage_not_migrated`.
 | `runtime.thread/v1` document           | the Thread id                                           | `byProject`, `byParent`, `byOpen` | [`runtime/src/contracts/storage.ts`](../../../bundles/runtime/runtime/src/contracts/storage.ts)        |
 | `runtime.history/v1` document          | `<threadId>:<part>`, one provider-history part          | `byThread`                        | [`runtime/src/contracts/storage.ts`](../../../bundles/runtime/runtime/src/contracts/storage.ts)        |
 | `runtime.attachment/v1` document       | `<threadId>:<attachmentId>`; the bytes are a blob       | `byProject`, `byThread`, `byBlob` | [`runtime/src/contracts/storage.ts`](../../../bundles/runtime/runtime/src/contracts/storage.ts)        |
-| `runtime.migration/v1` document        | `legacy-prisma`                                         | none                              | [`runtime/src/contracts/storage.ts`](../../../bundles/runtime/runtime/src/contracts/storage.ts)        |
+| `runtime.migration/v1` document        | the fixed id `migrationDocumentId`                      | none                              | [`runtime/src/contracts/storage.ts`](../../../bundles/runtime/runtime/src/contracts/storage.ts)        |
 | `mcp.server/v1` document               | the server id                                           | `byProject`                       | [`mcp/src/host/store.ts`](../../../bundles/features/mcp/src/host/store.ts)                             |
 | Thread event stream                    | `runtime.thread.events/<threadId>`                      | none                              | [`runtime/src/host/store/events.ts`](../../../bundles/runtime/runtime/src/host/store/events.ts)        |
 
@@ -2743,16 +2857,17 @@ Run each command from the repository root. The host's targets are in
 [`project.json`](project.json), plus `typecheck` from the `@nx/js/typescript`
 plugin of [`nx.json`](../../../nx.json).
 
-| Command                                          | What it does and checks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npx nx run doric-host:build`                    | Builds every project the host depends on, runs `build-bundles`, then compiles `src/` with `tsc` into `dist/`; a type error fails it.                                                                                                                                                                                                                                                                                                                                                                                |
-| `npx nx run doric-host:typecheck`                | Runs `tsc --build tsconfig.json --emitDeclarationOnly` after `build` and every dependency's `typecheck`; checks `src/` only.                                                                                                                                                                                                                                                                                                                                                                                        |
-| `npx nx run doric-host:build-bundles`            | Builds every Nx project tagged `type:bundle` and stages every bundle into `dist/bundles` with `stage --dev`; never cached.                                                                                                                                                                                                                                                                                                                                                                                          |
-| `npx nx run doric-host:test`                     | Builds the host, compiles `src/` and `tests/` into `dist-tests/` (`tsconfig.spec.json`), and runs `dist-tests/tests/*.test.js` and `dist-tests/tests/storage/*.test.js` with `node --test`; never cached.                                                                                                                                                                                                                                                                                                           |
-| `npx nx run doric-host:migrate`                  | Runs `storage-migrate.mjs init` on the store at `DORIC_STORAGE_PATH` ([Database](#database)); it checks nothing else.                                                                                                                                                                                                                                                                                                                                                                                               |
-| `npx nx run doric-host-e2e:e2e`                  | Runs the host workflow over `doric.api.*` on a disposable store and Docker sandbox; needs `DORIC_TEST_SANDBOX=true`, and creates a sandbox container and volume per case that creates a Project (the flow, AC3.5 and T6, a repository created through a terminal reaching `Watch` as `cwdRepo` after `GetGit`). The sandbox cases need `nft` and `CAP_NET_ADMIN` in the Docker host's network namespace and fail with `sandbox_acquisition_failed` otherwise; a failed Project stops the case with its `errorCode`. |
-| `npx nx run agent:test`                          | The reusable agent loop the host depends on.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `node --test scripts/tests/spawn-agent.test.mjs` | The [command-line client](#command-line-client).                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Command                                          | What it does and checks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npx nx run doric-host:build`                    | Builds every project the host depends on, runs `build-bundles`, then compiles `src/` with `tsc` into `dist/`; a type error fails it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `npx nx run doric-host:typecheck`                | Runs `tsc --build tsconfig.json --emitDeclarationOnly` after `build` and every dependency's `typecheck`; checks `src/` only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `npx nx run doric-host:build-bundles`            | Builds every Nx project tagged `type:bundle` and stages every bundle into `dist/bundles` with `stage --dev`; never cached.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `npx nx run doric-host:test`                     | Builds the host, compiles `src/` and `tests/` into `dist-tests/` (`tsconfig.spec.json`), and runs `dist-tests/tests/*.test.js` and `dist-tests/tests/storage/*.test.js` with `node --test`; never cached.                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `npx nx run doric-host:test-compose`             | T4.12 ([`tests/compose/upgrade.test.mjs`](tests/compose/upgrade.test.mjs)): a fresh 2.0.0 Compose deployment, and a 1.x volume, made by 1.x's own Compose at `4677b54c` and loaded with [`seed-v1.sql`](tests/fixtures/postgres-v1/seed-v1.sql), upgraded following the steps of [Upgrading from 1.x](#upgrading-from-1x) (building only `migrate`, after a refusal run). It needs Docker Engine with Compose v2, network access, port 3000 free and `4677b54c` in the clone, takes up to an hour, uses the project `doric-t412` and removes its containers, volumes and images; never cached. CI's `compose-upgrade` job runs it. |
+| `npx nx run doric-host:migrate`                  | Runs `storage-migrate.mjs init` on the store at `DORIC_STORAGE_PATH` ([Database](#database)); it checks nothing else.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `npx nx run doric-host-e2e:e2e`                  | Runs the host workflow over `doric.api.*` on a disposable store and Docker sandbox; needs `DORIC_TEST_SANDBOX=true`, and creates a sandbox container and volume per case that creates a Project (the flow, AC3.5 and T6, a repository created through a terminal reaching `Watch` as `cwdRepo` after `GetGit`). The sandbox cases need `nft` and `CAP_NET_ADMIN` in the Docker host's network namespace and fail with `sandbox_acquisition_failed` otherwise; a failed Project stops the case with its `errorCode`.                                                                                                                |
+| `npx nx run agent:test`                          | The reusable agent loop the host depends on.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `node --test scripts/tests/spawn-agent.test.mjs` | The [command-line client](#command-line-client).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 `tests/` is type-checked only by `doric-host:test`. It covers
 ([`tests/`](tests)): the boot and stop of the
@@ -2778,10 +2893,10 @@ replacement in flight with
 holds `openrouter`'s `GET /v1/models`. Only the 1.x migration's tests,
 [`stage7-migration.test.ts`](tests/stage7-migration.test.ts),
 [`provider-migration.test.ts`](tests/provider-migration.test.ts) and the
-`check-source` cases S1–S5 of [`storage/migrate.test.ts`](tests/storage/migrate.test.ts) and the `copy` cases of [`storage/copy.test.ts`](tests/storage/copy.test.ts), Y13 and Y14 among them, need `DORIC_TEST_DATABASE_URL`, a PostgreSQL server whose role may create schemas, and skip without it; for them [`helpers/persistence-fixture.ts`](tests/helpers/persistence-fixture.ts)
+`check-source` cases S1–S6 of [`storage/migrate.test.ts`](tests/storage/migrate.test.ts) (S6 loads T4.12's [`seed-v1.sql`](tests/fixtures/postgres-v1/seed-v1.sql) and checks that it gives the seeded fixture's report) and the `copy` cases of [`storage/copy.test.ts`](tests/storage/copy.test.ts), Y13 and Y14 among them, need `DORIC_TEST_DATABASE_URL`, a PostgreSQL server whose role may create schemas, and skip without it; for them [`helpers/persistence-fixture.ts`](tests/helpers/persistence-fixture.ts)
 creates a schema per case, applies the 1.x SQL of
 [`tests/fixtures/postgres-v1/migrations/`](tests/fixtures/postgres-v1/migrations/)
-in name order, records them in `_prisma_migrations` (its `applied` option,
+in name order, records them as applied in 1.x's migrations table (its `applied` option,
 by default every name of `migrationNames()`), and answers a `pg` client. Y11's argument and environment checks need no database, nor does `storage/inspect.test.ts` (the shared helpers are in [`storage/support.ts`](tests/storage/support.ts)). `DORIC_TEST_SANDBOX=true` also runs the
 cases that start a sandbox. `doric-host-e2e:e2e` requires it and fails before
 running any test without it

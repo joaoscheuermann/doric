@@ -264,18 +264,22 @@ repository root in a POSIX shell.
 
 ### 1. Prepare the checkout
 
+Upgrading a 1.x deployment? Keep its `app/backend/doric-host/.env` and skip
+the `cp` below, which is for a new deployment; copy the 1.x database before
+the first start of 2.0.0
+([Upgrading from 1.x](app/backend/doric-host/README.md#upgrading-from-1x));
+until then `migrate` refuses and the host does not start.
+
 ```sh
 npm ci
 cp app/backend/doric-host/.env.example app/backend/doric-host/.env
-openssl rand -hex 24
 openssl rand -base64 32
 ```
 
-In `app/backend/doric-host/.env`, set `DORIC_POSTGRES_PASSWORD` to the first
-value and `DORIC_CREDENTIAL_KEY` to the second, and keep `doric` as the user
-and database ([`.env.example`](app/backend/doric-host/.env.example)). Git
-ignores the file. Keep the credential key: the host cannot decrypt a stored
-secret without it, and refuses to start when a stored credential holds a
+In `app/backend/doric-host/.env`, set `DORIC_CREDENTIAL_KEY` to that value
+([`.env.example`](app/backend/doric-host/.env.example)). Git ignores the file.
+Keep the credential key: the host cannot decrypt a stored secret without it,
+and refuses to start when a stored credential holds a
 secret and the key is missing
 ([`records.ts`](bundles/foundation/core/src/host/secrets/records.ts),
 [Credentials](docs/features/credentials.md)).
@@ -348,7 +352,6 @@ the store, and run the host:
 set -a
 . ./app/backend/doric-host/.env
 set +a
-unset DORIC_POSTGRES_USER DORIC_POSTGRES_PASSWORD DORIC_POSTGRES_DB
 export DORIC_STORAGE_PATH="$HOME/.doric/data"
 mkdir -p "$DORIC_STORAGE_PATH"
 export DORIC_HOST=127.0.0.1
@@ -362,9 +365,10 @@ Keep this terminal open, and load the variables again in every new shell that
 starts the host. `npx nx run doric-host:migrate` builds the host and runs
 `storage-migrate.mjs init`, which writes the store's identity once and exits 0
 on a store it already prepared
-([`index.ts`](app/backend/doric-host/src/storage/migrate/index.ts)); a 1.x
-database, whose values `.env` keeps and the `unset` line clears, is covered in
-"Upgrading from 1.x" (S89). The store
+([`index.ts`](app/backend/doric-host/src/storage/migrate/index.ts)). It
+refuses a 1.x deployment until its database is copied
+([Upgrading from 1.x](app/backend/doric-host/README.md#upgrading-from-1x)).
+The store
 is `$DORIC_STORAGE_PATH/doric.sqlite3`; the directory must exist
 ([`sqlite`](bundles/foundation/sqlite/README.md#the-file)). The Docker provider reads `DORIC_SANDBOX_IMAGE` (default
 `node:22-bookworm`), `DORIC_SANDBOX_SSH` and `DORIC_SANDBOX_DOCKER_SOCKET`,
@@ -678,7 +682,8 @@ npx nx run-many -t build typecheck
 `buf breaking` runs only on a pull request whose base has a `buf.yaml` and
 `.proto` files; otherwise CI skips it with a message.
 
-Besides these, the jobs below run `bundle:conformance` and `bundle:bench-rk4`.
+Besides these, the jobs below run `bundle:conformance`, `bundle:bench-rk4` and
+`doric-host:test-compose`.
 CI runs no other test target: not the tests of `doric-renderer`, `tool-okf`
 and the packages other than `agent`, `bundle`, `desktop` and `storage`, nor
 [`spawn-agent.test.mjs`](scripts/tests/spawn-agent.test.mjs). Run a package's
@@ -700,6 +705,14 @@ fixture, and, on `ubuntu-latest`
 only, `npx nx run bundle:bench-rk4` with `RK4_NO_FAIL=1`, which reports RK4's
 numbers without failing the job ([`ci.yml`](.github/workflows/ci.yml),
 [Bundle processes](docs/features/bundle-processes.md)).
+
+A fourth job, `compose-upgrade`, runs on `ubuntu-latest` with a 90-minute
+timeout and the full history, which holds the 1.x commit `4677b54c`: it runs
+`npx nx run doric-host:test-compose`, T4.12, which starts a fresh 2.0.0
+Compose deployment and upgrades a 1.x volume following the host README's
+steps, building only `migrate` and running a refusal first
+([`ci.yml`](.github/workflows/ci.yml),
+[Validation](app/backend/doric-host/README.md#validation)).
 
 Tests that store data run on `storage/testing`, a `sqlite` engine in a
 temporary directory, with no database variable; their targets depend on

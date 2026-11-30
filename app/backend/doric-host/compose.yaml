@@ -9,6 +9,10 @@ services:
     command: node app/backend/doric-host/dist/storage-migrate.mjs init
     environment:
       DORIC_STORAGE_PATH: /var/lib/doric/data
+      # 1.x's variables, empty when unset: `init` refuses a configured 1.x
+      # database that has not been copied (README, "Upgrading from 1.x").
+      DORIC_POSTGRES_USER: ${DORIC_POSTGRES_USER:-}
+      DORIC_DATABASE_URL: ${DORIC_DATABASE_URL:-}
     volumes:
       - doric-data:/var/lib/doric/data
     restart: 'no'

@@ -67,6 +67,13 @@
         "command": "node app/backend/doric-host/dist/storage-migrate.mjs init"
       }
     },
+    "test-compose": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node --test --test-timeout=3600000 app/backend/doric-host/tests/compose/upgrade.test.mjs"
+      }
+    },
     "run": {
       "executor": "nx:run-commands",
       "dependsOn": ["build"],

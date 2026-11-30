@@ -168,6 +168,11 @@ Run each command from the repository root.
   sandbox and a generation respawn, as
   [`integration.test.ts`](../doric-host-e2e/tests/integration.test.ts) has;
   it fails without the variable.
+- `npx nx run doric-host:test-compose`: run it after a change to
+  [`compose.yaml`](compose.yaml),
+  [`compose.postgres-v1.yaml`](compose.postgres-v1.yaml),
+  [`.Dockerfile`](.Dockerfile) or the storage scripts' commands, when Docker
+  Compose v2 is available; CI's `compose-upgrade` job runs it (T4.12).
 - `npm run lint:test`: run it after a change to an import in `src/`, to
   [`composition.json`](composition.json), to
   [`project.json`](project.json) or to [`.Dockerfile`](.Dockerfile).
