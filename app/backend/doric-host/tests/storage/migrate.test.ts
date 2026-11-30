@@ -57,7 +57,10 @@ import {
 import {
   documents,
   entries,
+  largeEventEntry,
+  longOutputEntry,
   seedLegacy,
+  stillLargeEntry,
   thread,
   threadStream,
 } from './persisted-v1.js';
@@ -853,6 +856,90 @@ describe('storage-migrate.mjs check-source', () => {
       );
       assertHas(lines, 'blobs: 1');
       assert.equal(lines.at(-1), '5 rows do not convert; nothing was written.');
+    },
+  );
+
+  test(
+    'S5: over the oversized entries it prints each cut after the dropped lines, counts them, and exits 0',
+    needsDatabase,
+    async (t) => {
+      const fixture = await legacyFixture(t);
+
+      await seedLegacy(fixture.client, { oversized: true });
+
+      const run = await checkSource(['--source', fixture.url]);
+
+      assert.equal(run.code, 0, run.output);
+
+      const lines = linesOf(run.stdout);
+      const cutLines = lines.filter((line) => line.startsWith('cut '));
+
+      assertHas(
+        lines,
+        `cut output ${threadStream} ${longOutputEntry.sequence}: 600000 characters`,
+      );
+      assertHas(
+        lines,
+        `cut output ${threadStream} ${stillLargeEntry.sequence}: 600000 characters`,
+      );
+
+      const eventCut = /^cut event (\S+) (\d+): (\d+) bytes to (\d+) bytes$/;
+      const events = cutLines.flatMap((line) => {
+        const match = eventCut.exec(line);
+
+        return match === null
+          ? []
+          : [
+              {
+                stream: match[1],
+                sequence: Number(match[2]),
+                from: Number(match[3]),
+                to: Number(match[4]),
+              },
+            ];
+      });
+
+      assert.deepEqual(
+        events.map(({ stream, sequence }) => [stream, sequence]),
+        [
+          [threadStream, largeEventEntry.sequence],
+          [threadStream, stillLargeEntry.sequence],
+        ],
+        run.stdout,
+      );
+      for (const { from, to } of events) {
+        assert.ok(from > 3_145_728 && 3_145_728 >= to, run.stdout);
+      }
+      assert.deepEqual(
+        cutLines.map((line) => line.split(' ').slice(1, 4).join(' ')),
+        [
+          `output ${threadStream} ${longOutputEntry.sequence}:`,
+          `event ${threadStream} ${largeEventEntry.sequence}:`,
+          `output ${threadStream} ${stillLargeEntry.sequence}:`,
+          `event ${threadStream} ${stillLargeEntry.sequence}:`,
+        ],
+        `the cut lines in walk order, an output cut before its event cut; ${run.stdout}`,
+      );
+      assertHas(lines, 'tool outputs cut: 2');
+      assertHas(lines, 'events cut: 2');
+      assert.deepEqual(
+        lines.filter((line) => line.startsWith('dropped ')).sort(),
+        seededDropped().sort(),
+      );
+      assert.deepEqual(
+        lines.filter((line) => line.startsWith('failed ')),
+        [],
+      );
+      const droppedAt = lines.flatMap((line, index) =>
+        line.startsWith('dropped ') ? [index] : [],
+      );
+
+      assert.ok(
+        Math.max(...droppedAt) <
+          lines.findIndex((line) => line.startsWith('cut ')),
+        `the cut lines follow the dropped lines; ${run.stdout}`,
+      );
+      assert.equal(lines.at(-1), everyRowConverts);
     },
   );
 });

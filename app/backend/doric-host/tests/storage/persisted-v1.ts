@@ -506,6 +506,63 @@ export const entries: readonly EntryFixture[] = [
   },
 ];
 
+/** One entry over the 2.0 limits (plan S87, Q9), seeded after `entries`. */
+export interface OversizedEntry {
+  readonly name: string;
+  readonly sequence: number;
+  readonly value: Json;
+}
+
+const mib = 1_048_576;
+
+/** A `tool.finished` event whose `record.output` holds 600,000 characters. */
+export const longOutputEntry: OversizedEntry = {
+  name: 'tool.finished with a 600,000-character record.output',
+  sequence: entries.length + 1,
+  value: envelope('tool.finished', {
+    type: 'tool.finished',
+    call: { id: 'call-2', name: 'terminal' },
+    record: { id: 'call-2', output: 'o'.repeat(600_000) },
+  }),
+};
+
+/** An executor event of 4 MiB of text across three strings (2, 1.5 and 0.5 MiB). */
+export const largeEventEntry: OversizedEntry = {
+  name: 'an executor event of 4 MiB',
+  sequence: entries.length + 2,
+  value: envelope('tool.output', {
+    toolCallId: 'call-3',
+    stdout: 'a'.repeat(2 * mib),
+    stderr: 'b'.repeat(1.5 * mib),
+    log: 'c'.repeat(0.5 * mib),
+  }),
+};
+
+/**
+ * A `tool.finished` event with a 600,000-character `record.output` and a
+ * 3 MiB `record.input`: still over 3 MiB after the output cut.
+ */
+export const stillLargeEntry: OversizedEntry = {
+  name: 'tool.finished still over 3 MiB after the output cut',
+  sequence: entries.length + 3,
+  value: envelope('tool.finished', {
+    type: 'tool.finished',
+    call: { id: 'call-4', name: 'terminal' },
+    record: {
+      id: 'call-4',
+      input: 'i'.repeat(3 * mib),
+      output: 'o'.repeat(600_000),
+    },
+  }),
+};
+
+/** The oversized entries, in sequence order. */
+export const oversizedEntries: readonly OversizedEntry[] = [
+  longOutputEntry,
+  largeEventEntry,
+  stillLargeEntry,
+];
+
 /** One `credential` row, as `LegacyCredential` reads it (P6). */
 export interface CredentialFixture {
   readonly id: string;
@@ -550,9 +607,16 @@ export const blobHash = `sha256:${createHash('sha256').update(blobBytes).digest(
  * `search_path` of `client`): every document (upserting the chain's own
  * `core.settings/v1`, `core.settings-generation/v1` and
  * `runtime.migration/v1`), the thread's stream with its entries, both
- * credentials, and one blob.
+ * credentials, and one blob. With `oversized`, `oversizedEntries` follow
+ * `entries` on the thread's stream, and its `last_sequence` counts them.
  */
-export const seedLegacy = async (client: pg.Client): Promise<void> => {
+export const seedLegacy = async (
+  client: pg.Client,
+  options: { readonly oversized?: boolean } = {},
+): Promise<void> => {
+  const streamEntries: readonly { sequence: number; value: Json }[] =
+    options.oversized === true ? [...entries, ...oversizedEntries] : entries;
+
   for (const { type, id, value } of documents) {
     await client.query(
       `INSERT INTO "storage_document" ("type", "id", "revision", "value", "updated_at")
@@ -564,10 +628,10 @@ export const seedLegacy = async (client: pg.Client): Promise<void> => {
 
   await client.query(
     'INSERT INTO "storage_stream" ("stream", "last_sequence") VALUES ($1, $2)',
-    [threadStream, entries.length],
+    [threadStream, streamEntries.length],
   );
 
-  for (const { sequence, value } of entries) {
+  for (const { sequence, value } of streamEntries) {
     await client.query(
       `INSERT INTO "storage_stream_entry" ("stream", "sequence", "value", "created_at")
        VALUES ($1, $2, $3::jsonb, $4)`,

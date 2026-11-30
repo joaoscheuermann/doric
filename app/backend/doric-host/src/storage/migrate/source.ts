@@ -5,7 +5,14 @@
 
 import { createHash } from 'node:crypto';
 
-import type { LegacySource } from '../legacy/read.js';
+import type {
+  LegacyBlob,
+  LegacyCredential,
+  LegacyDocument,
+  LegacyEntry,
+  LegacySource,
+  LegacyStream,
+} from '../legacy/read.js';
 import {
   ConversionError,
   type Converted,
@@ -16,6 +23,7 @@ import {
   type StoredMessages,
   streamPrefix,
 } from '../persisted-json.js';
+import { type Cut, documentLimit, fitEntry } from './cut.js';
 
 /** One key a conversion dropped. */
 export interface DroppedKey {
@@ -43,6 +51,14 @@ export interface FailedRow {
   readonly error: string;
 }
 
+/** One cut of one entry, with the entry's key. */
+export interface CutRecord extends Cut {
+  /** The entry's full stream name, e.g. `runtime.thread.events/<id>`. */
+  readonly stream: string;
+  /** The entry's sequence. */
+  readonly sequence: number;
+}
+
 /** What the walk found. Counts cover only rows that converted. */
 export interface SourceReport {
   /** Converted documents per type; converted credentials count under `core.credential/v1`. */
@@ -62,10 +78,65 @@ export interface SourceReport {
   readonly dropped: readonly DroppedKey[];
   /**
    * Every row that does not convert, in walk order: documents, credentials,
-   * entries, blobs. It is empty when every row converts. The walk never stops
-   * at a failure (Q4).
+   * entries, blobs. It is empty when every row converts. Without `failFast`
+   * the walk never stops at a failure (Q4).
    */
   readonly failures: readonly FailedRow[];
+  /**
+   * Every cut of an entry that converted, in walk order (by stream, then
+   * sequence), an entry's `output` cut before its `event` cut. An entry that
+   * fails records no cut. It is empty when no entry was cut.
+   */
+  readonly cuts: readonly CutRecord[];
+}
+
+/**
+ * One row that converted, as `walkSource` hands it to `visit`. Truncation marks
+ * join in S87c (`{ kind: 'truncation'; row: LegacyTruncation }`).
+ */
+export type WalkedRow =
+  /** A document within `documentLimit`. */
+  | {
+      readonly kind: 'document';
+      readonly row: LegacyDocument;
+      readonly converted: Converted;
+    }
+  /** A credential as a `core.credential/v1` document within `documentLimit`. */
+  | {
+      readonly kind: 'credential';
+      readonly row: LegacyCredential;
+      readonly converted: Converted;
+    }
+  /** A `storage_stream` row whose stream has a prefix. */
+  | {
+      readonly kind: 'stream';
+      readonly row: LegacyStream;
+      readonly prefix: string;
+    }
+  /** An entry after `fitEntry`: its `converted.bytes` is at most `eventLimit`. */
+  | {
+      readonly kind: 'entry';
+      readonly row: LegacyEntry;
+      readonly converted: Converted & { readonly prefix: string };
+    }
+  /** A blob whose bytes hash to its key. */
+  | { readonly kind: 'blob'; readonly row: LegacyBlob };
+
+/**
+ * The first failing row of a `failFast` walk. `message` is the row's report
+ * line without its `failed ` prefix: `<what> <key>: <error>`. `report` is the
+ * walk up to and including that row: its `failures` holds exactly `failure`,
+ * and its counts, `dropped` and `cuts` cover the rows before it.
+ */
+export class RowFailure extends Error {
+  readonly failure: FailedRow;
+  readonly report: SourceReport;
+
+  constructor(failure: FailedRow, report: SourceReport) {
+    super(`${failure.what} ${failure.key}: ${failure.error}`);
+    this.failure = failure;
+    this.report = report;
+  }
 }
 
 /**
@@ -88,44 +159,101 @@ const errorText = (error: unknown): string => {
 
 /**
  * Reads, through `source`, every document (by type, id), credential (by id),
- * stream, entry (by stream, sequence) and blob (by hash). It converts each
- * value with `persisted-json.ts`, and checks that each blob's bytes hash to
- * its key (`sha256:` plus the lowercase hex SHA-256).
+ * stream, entry (by stream, sequence) and blob (by hash), in that order, and
+ * converts each as `checkSource` did in S86. After each conversion it applies
+ * the size limits (`migrate/cut.ts`):
+ * - a document or credential whose `converted.bytes` is over `documentLimit`
+ *   fails with `The document is <n> bytes, over 16777216.` (`what` the type,
+ *   `core.credential/v1` for a credential; `key` the id);
+ * - an entry goes through `fitEntry`: its cuts are recorded in `cuts` with the
+ *   entry's stream and sequence, and its stops fail the entry (`what` the
+ *   stream, `key` the sequence in decimal) with `fitEntry`'s message.
  *
- * It does not check migrations (the caller runs
- * `source.missingMigrations()` first) and does not close `source`.
+ * A row that fails is not counted, records no dropped key and no cut, and is
+ * not visited. A row that converts records its dropped keys (as in S86) and
+ * its cuts, is counted, and is then passed to `visit`, which is awaited before
+ * the next row is read. `visit` sees rows in walk order and sees each row once.
  *
- * It resolves with the report whatever rows fail. It rejects only with the
- * reader's error when a read fails. No call writes.
+ * Without `failFast`, every failure is collected in `failures` and the walk
+ * goes on (`check-source`). With `failFast`, the first failure rejects with
+ * `RowFailure`, and no later row is read (`copy`).
+ *
+ * It does not check migrations (the caller runs `source.missingMigrations()`
+ * first) and does not close `source`. It rejects with the reader's error when
+ * a read fails, and with `visit`'s error when `visit` rejects; neither is
+ * recorded as a failed row. Nothing it does writes; `visit` may.
  */
-export const checkSource = async (input: {
+export const walkSource = async (input: {
   readonly source: LegacySource;
   readonly messages: StoredMessages;
+  readonly visit?: (row: WalkedRow) => Promise<void>;
+  readonly failFast?: boolean;
 }): Promise<SourceReport> => {
-  const { source, messages } = input;
+  const { source, messages, failFast = false } = input;
+  const visit = input.visit ?? (() => Promise.resolve());
   const types = new Map<string, number>();
   const streams = new Map<string, { streams: number; entries: number }>();
   const dropped: DroppedKey[] = [];
+  const cuts: CutRecord[] = [];
   const failures: FailedRow[] = [];
   let blobs = 0;
 
-  /** Runs `convert`; records its dropped keys, or its failure. */
+  /** Records `failure`; with `failFast`, rejects with it instead. */
+  const fail = (failure: FailedRow): void => {
+    if (failFast) {
+      throw new RowFailure(failure, {
+        types: new Map(types),
+        streams: new Map(
+          [...streams].map(([prefix, counts]) => [prefix, { ...counts }]),
+        ),
+        blobs,
+        dropped: [...dropped],
+        cuts: [...cuts],
+        failures: [failure],
+      });
+    }
+
+    failures.push(failure);
+  };
+
+  /** Runs `convert`; records its dropped keys and cuts, or its failure. */
   const attempt = <T extends Converted>(
     at: string,
     key: string,
-    convert: () => T,
+    convert: () => { readonly converted: T; readonly cuts: readonly Cut[] },
   ): T | undefined => {
+    let result: { readonly converted: T; readonly cuts: readonly Cut[] };
+
     try {
-      const converted = convert();
-
-      for (const path of converted.dropped) dropped.push({ at, key, path });
-
-      return converted;
+      result = convert();
     } catch (error) {
-      failures.push({ what: at, key, error: errorText(error) });
+      fail({ what: at, key, error: errorText(error) });
 
       return undefined;
     }
+
+    for (const path of result.converted.dropped) {
+      dropped.push({ at, key, path });
+    }
+
+    for (const cut of result.cuts) {
+      cuts.push({ ...cut, stream: at, sequence: Number(key) });
+    }
+
+    return result.converted;
+  };
+
+  /** `converted` within `documentLimit`, without cuts; throws `ConversionError` over it. */
+  const fitDocument = (
+    converted: Converted,
+  ): { readonly converted: Converted; readonly cuts: readonly Cut[] } => {
+    if (converted.bytes.length > documentLimit) {
+      throw new ConversionError(
+        `The document is ${converted.bytes.length} bytes, over ${documentLimit}.`,
+      );
+    }
+
+    return { converted, cuts: [] };
   };
 
   const count = (type: string): void => {
@@ -140,49 +268,66 @@ export const checkSource = async (input: {
     return counts;
   };
 
-  for await (const { type, id, value } of source.documents()) {
-    if (attempt(type, id, () => convertDocument(messages, type, id, value))) {
+  for await (const row of source.documents()) {
+    const { type, id, value } = row;
+    const converted = attempt(type, id, () =>
+      fitDocument(convertDocument(messages, type, id, value)),
+    );
+
+    if (converted !== undefined) {
       count(type);
+      await visit({ kind: 'document', row, converted });
     }
   }
 
   for await (const row of source.credentials()) {
-    if (
-      attempt(credentialType, row.id, () => convertCredential(messages, row))
-    ) {
+    const converted = attempt(credentialType, row.id, () =>
+      fitDocument(convertCredential(messages, row)),
+    );
+
+    if (converted !== undefined) {
       count(credentialType);
+      await visit({ kind: 'credential', row, converted });
     }
   }
 
-  for await (const { stream } of source.streams()) {
+  for await (const row of source.streams()) {
+    const { stream } = row;
     const prefix = streamPrefix(messages, stream);
 
     if (prefix === undefined) {
-      failures.push({
+      fail({
         what: stream,
         key: streamRowKey,
         error: `No stream_entry message declares a prefix of ${stream}.`,
       });
     } else {
       streamCount(prefix).streams += 1;
+      await visit({ kind: 'stream', row, prefix });
     }
   }
 
-  for await (const { stream, sequence, value } of source.entries()) {
+  for await (const row of source.entries()) {
+    const { stream, sequence, value } = row;
     const converted = attempt(stream, String(sequence), () =>
-      convertEntry(messages, stream, value),
+      fitEntry(messages, convertEntry(messages, stream, value)),
     );
 
-    if (converted !== undefined) streamCount(converted.prefix).entries += 1;
+    if (converted !== undefined) {
+      streamCount(converted.prefix).entries += 1;
+      await visit({ kind: 'entry', row, converted });
+    }
   }
 
-  for await (const { hash, bytes } of source.blobs()) {
+  for await (const row of source.blobs()) {
+    const { hash, bytes } = row;
     const actual = `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
 
     if (actual === hash) {
       blobs += 1;
+      await visit({ kind: 'blob', row });
     } else {
-      failures.push({
+      fail({
         what: 'blob',
         key: hash,
         error: `bytes hash to ${actual}`,
@@ -190,29 +335,49 @@ export const checkSource = async (input: {
     }
   }
 
-  return { types, streams, blobs, dropped, failures };
+  return { types, streams, blobs, dropped, cuts, failures };
 };
+
+/**
+ * `walkSource` without `visit` and without `failFast`: it resolves with the
+ * report whatever rows fail, and rejects only with the reader's error. No call
+ * writes.
+ */
+export const checkSource = (input: {
+  readonly source: LegacySource;
+  readonly messages: StoredMessages;
+}): Promise<SourceReport> =>
+  walkSource({ source: input.source, messages: input.messages });
 
 /** Bytewise order of two strings (their UTF-8 bytes). */
 const bytewise = (left: string, right: string): number =>
   Buffer.compare(Buffer.from(left, 'utf8'), Buffer.from(right, 'utf8'));
 
 /**
- * The report's lines (Q8), without newlines, in this order:
+ * The report's lines (S86's Q8, S87's Q10), without newlines, in this order:
  * 1. `<type>: <n> documents`, one per key of `types`, in bytewise order.
  * 2. `<prefix>: <s> streams, <n> entries`, one per key of `streams`, in
  *    bytewise order.
  * 3. `blobs: <n>`.
  * 4. `dropped <at> <key> <path>`, one per `dropped` item, in its order.
- * 5. `failed <what> <key>: <error>`, one per `failures` item, in its order
- *    (`failed blob <hash>: <error>` for a blob).
- * 6. The last line: `Every 1.x row converts; nothing was written.` when
- *    `failures` is empty, or else
- *    `<failures.length> rows do not convert; nothing was written.`.
+ * 5. One per `cuts` item, in its order:
+ *    - `cut output <stream> <sequence>: <from> characters` for an `output` cut;
+ *    - `cut event <stream> <sequence>: <from> bytes to <to> bytes` for an
+ *      `event` cut.
+ * 6. `tool outputs cut: <n>`, `n` the `output` cuts; always printed, `0`
+ *    included.
+ * 7. `events cut: <n>`, `n` the `event` cuts; always printed, `0` included.
+ * 8. `failed <what> <key>: <error>`, one per `failures` item, in its order.
+ * 9. The last line: `ending` when given; otherwise S86's,
+ *    `Every 1.x row converts; nothing was written.` when `failures` is empty,
+ *    or else `<failures.length> rows do not convert; nothing was written.`.
  *
- * It is pure and total. S87 adds the cut lines between steps 4 and 5.
+ * Numbers are decimal with no separators. It is pure and total.
  */
-export const formatReport = (report: SourceReport): readonly string[] => [
+export const formatReport = (
+  report: SourceReport,
+  ending?: string,
+): readonly string[] => [
   ...[...report.types.keys()]
     .sort(bytewise)
     .map((type) => `${type}: ${report.types.get(type) ?? 0} documents`),
@@ -224,10 +389,18 @@ export const formatReport = (report: SourceReport): readonly string[] => [
     ),
   `blobs: ${report.blobs}`,
   ...report.dropped.map(({ at, key, path }) => `dropped ${at} ${key} ${path}`),
+  ...report.cuts.map(({ kind, stream, sequence, from, to }) =>
+    kind === 'output'
+      ? `cut output ${stream} ${sequence}: ${from} characters`
+      : `cut event ${stream} ${sequence}: ${from} bytes to ${to} bytes`,
+  ),
+  `tool outputs cut: ${report.cuts.filter(({ kind }) => kind === 'output').length}`,
+  `events cut: ${report.cuts.filter(({ kind }) => kind === 'event').length}`,
   ...report.failures.map(
     ({ what, key, error }) => `failed ${what} ${key}: ${error}`,
   ),
-  report.failures.length === 0
-    ? 'Every 1.x row converts; nothing was written.'
-    : `${report.failures.length} rows do not convert; nothing was written.`,
+  ending ??
+    (report.failures.length === 0
+      ? 'Every 1.x row converts; nothing was written.'
+      : `${report.failures.length} rows do not convert; nothing was written.`),
 ];

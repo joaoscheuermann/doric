@@ -2,8 +2,8 @@
 
 - Status: `accepted` (phases 0–3 built; phase 3 closed by the owner's decision
   A75 with T8, AC3.6 and the host and desktop end-to-end tests on `postgres`
-  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S87a built (S87a not yet
-  committed), the host booting on `sqlite` since S84, see "Phase 4"; phases
+  not run, see "Phase 3: what was not run"; phase 4 in progress, S72–S87b built (S87a committed in
+  `8aaabcd0`, S87b not yet committed), the host booting on `sqlite` since S84, see "Phase 4"; phases
   5–8 to come)
 
 ## Problem
@@ -2370,7 +2370,8 @@ each type's message from the staged bundles' descriptors (`DORIC_BUNDLES_PATH`,
 else `bundles/` beside the script) and connects with a 10 s timeout. Decisions
 (coordinator, deviations from the spec): the cut of oversized events and the
 size and index-key limits wait for S87, so `check-source` prints no cut counts
-until then; the walk is the new file `source.ts`; an event type with no
+until then (superseded by S87b's Q11: S87b adds the cut and the size stops;
+the index-key limits and `unique_conflict` stay with `copy`'s `Import`); the walk is the new file `source.ts`; an event type with no
 message is kept whole, and the spec's stop list is reworded to match; a 1.x
 migration counts as applied when `finished_at` is set and `rolled_back_at` is
 null; a stream row with no declared prefix fails as `failed <stream> 0:`; an
@@ -2379,8 +2380,8 @@ event envelope is recognized by its descriptor's shape (a scalar `type` and a
 `PendingPrompts { prompts }`, and its dropped keys are reported in the 1.x
 shape, `pending[].…` (Q9).
 
-Slice S87a (spec version 6.84; S86 committed in `631e9c58`, S87a not yet
-committed) builds the engine's side of the copy: `storage/v2`'s `Import` and
+Slice S87a (spec version 6.84; S86 committed in `631e9c58`, S87a in
+`8aaabcd0`) builds the engine's side of the copy: `storage/v2`'s `Import` and
 `Inspect` in `doric-storage`'s `admin` module, served to the caller `doric`
 only (`not_owner` for any other). `Import` writes one owner's documents,
 entries, stream heads, truncation marks and blobs with the values given, in one
@@ -2394,6 +2395,26 @@ stream's head answers nothing. `build.rs` writes the layout's descriptors for
 `record_json`. S87 is split into S87a, S87b (the conversion's limits) and S87c
 (`copy`); `Check` and T4.10's `check` cases move to S88. RK27 (c) closes
 AC4.25, see "Phase 4: write stalls".
+
+Slice S87b (spec version 6.85, not yet committed; S87a committed in
+`8aaabcd0`) adds the conversion's limits
+to the walk `check-source` and `copy` share (`migrate/cut.ts`): a
+`tool.finished` event's `record.output` over 524,288 code units is cut to
+524,288 with `capOutput`'s marker; a Thread event still over 3,145,728 bytes
+has its longest string halved, never below 1,024 units (1,023 when the cut would split a surrogate pair), until it fits, and
+fails when it cannot; another entry over 3,145,728 bytes and a document or credential over
+16,777,216 bytes fail. The output cut and the event cut apply to any
+`stream_entry` message with the envelope shape (`isEnvelope`); today that is
+only `ThreadEventEnvelope`. `check-source` prints one line per cut and the counts
+`tool outputs cut:` and `events cut:`; `copy` will stop at the first failing
+row (`RowFailure`). Decisions: `check-source` does not check the index-key
+limits or `unique_conflict`, which only the engine computes (Q11); a string
+already cut is measured by the units it kept and cut again from its original
+value, so the cut terminates; a tie goes to the first string depth-first, a `Struct`'s keys in stored
+order except that integer-like keys (such as `"0"` or `"10"`) come first, in
+ascending order, as JavaScript orders object keys; no
+cut leaves a lone surrogate; each cut step re-encodes the event, a cost
+accepted for a one-time migration.
 
 ## Evolution
 
@@ -3827,3 +3848,12 @@ sandbox pool` then `Sandbox pool configured` with the `logSandboxPool`
   one `Import` of 10,000 documents and 64 MiB in at most 2,256 ms, closing
   AC4.25. Decisions: S87 split into S87a–S87c; `Check` and `tuples`/`raw` to
   S88; one truncation mark per stream per call; item keys in error details.
+- 2026-11-30: phase 4, slice S87b, of
+  [the spec](../designs/grpc-processes.md) (version 6.85), not yet committed;
+  S87a committed in `8aaabcd0`.
+  S87b adds the output cut (524,288 code units), the event cut (3,145,728
+  bytes), the 16 MiB document stop and the 3 MiB stop for other entries to the
+  migration's walk, and the cut lines and counts to `check-source`'s report.
+  Decisions: no index-key or `unique_conflict` check in `check-source` (Q11);
+  a cut string re-cut from its original value; `RowFailure.report`; the
+  exported `cutFloor`.

@@ -219,7 +219,7 @@ const legacyShapes: ReadonlyMap<
 ]);
 
 /** A protovalidate field path in `jsonCodec`'s syntax. */
-const pathOf = (path: Path): string =>
+export const pathOf = (path: Path): string =>
   path.reduce((text, element) => {
     switch (element.kind) {
       case 'field':
@@ -402,8 +402,16 @@ export const convertDocument = (
   );
 };
 
-/** Whether `schema` is an event envelope: a string `type` and a `Struct` `event`. */
-const isEnvelope = (schema: DescMessage): boolean =>
+/**
+ * Whether `schema` is an event envelope: a field whose JSON name is `type` and
+ * which is a scalar, and a field whose JSON name is `event` and whose message
+ * is `google.protobuf.Struct`.
+ *
+ * It is pure and total, and reads only `schema.fields`. `convertEntry` rewrites
+ * `event` only inside such a message, and `fitEntry` (`migrate/cut.ts`) cuts
+ * only such a message (the S86 coordinator's shape rule).
+ */
+export const isEnvelope = (schema: DescMessage): boolean =>
   schema.fields.some(
     (field) => field.jsonName === 'type' && field.fieldKind === 'scalar',
   ) &&
